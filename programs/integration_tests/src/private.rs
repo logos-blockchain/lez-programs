@@ -144,6 +144,7 @@ pub struct PrivateCall<'a> {
     signers: Vec<&'a TestSigner>,
     seals: Vec<RecipientEncryption>,
     recoveries: Vec<RecipientEncryption>,
+    promoted: Vec<AccountId>,
     presentation: SenderPresentation,
 }
 
@@ -165,6 +166,7 @@ impl<'a> PrivateCall<'a> {
             signers: Vec::new(),
             seals: Vec::new(),
             recoveries: Vec::new(),
+            promoted: Vec::new(),
             presentation: SenderPresentation::Canonical,
         }
     }
@@ -212,6 +214,14 @@ impl<'a> PrivateCall<'a> {
         self
     }
 
+    /// Runs async messages to `account`, which takes part in the call, in this transaction
+    /// instead of publishing them.
+    #[must_use]
+    pub fn promote(mut self, account: &PrivateAccount) -> Self {
+        self.promoted.push(account.id());
+        self
+    }
+
     /// Shows private senders to public actors under a blinded alias instead of their id.
     #[must_use]
     pub fn blinded(mut self) -> Self {
@@ -235,6 +245,7 @@ impl<'a> PrivateCall<'a> {
             signers,
             seals,
             recoveries,
+            promoted,
             presentation,
         } = self;
         let catalog: ProgramCatalog = programs
@@ -303,7 +314,7 @@ impl<'a> PrivateCall<'a> {
             &simulation,
             &catalog,
             |_| presentation,
-            |_, _| false,
+            |_, body| promoted.contains(&body.to.account_id),
             |bodies| {
                 bodies
                     .iter()

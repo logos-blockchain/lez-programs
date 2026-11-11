@@ -1,61 +1,41 @@
 {
-  "version": "0.1.0",
+  "version": "2",
   "name": "ata",
-  "instructions": [
+  "messages": [
     {
-      "name": "create",
-      "accounts": [
-        {
-          "name": "owner",
-          "writable": true,
-          "signer": false,
-          "init": false
-        },
-        {
-          "name": "token_definition",
-          "writable": false,
-          "signer": false,
-          "init": false
-        },
-        {
-          "name": "ata_account",
-          "writable": true,
-          "signer": false,
-          "init": false
-        }
-      ],
-      "args": [
+      "name": "Create",
+      "tag": 0,
+      "docs": "Initialize `owner`'s derived holding of `definition`. Declare the holding's and the\ndefinition's token actors. Repeated creation keeps an existing balance.",
+      "fields": [
         {
           "name": "token_program_id",
+          "type": "account_id"
+        },
+        {
+          "name": "owner",
+          "type": "account_id"
+        },
+        {
+          "name": "definition",
           "type": "account_id"
         }
       ]
     },
     {
-      "name": "transfer",
-      "accounts": [
-        {
-          "name": "owner",
-          "writable": false,
-          "signer": true,
-          "init": false
-        },
-        {
-          "name": "sender_ata",
-          "writable": true,
-          "signer": false,
-          "init": false
-        },
-        {
-          "name": "recipient",
-          "writable": true,
-          "signer": false,
-          "init": false
-        }
-      ],
-      "args": [
+      "name": "Transfer",
+      "tag": 1,
+      "docs": "Move `amount` from the owner's derived holding to the holding `to`, which must hold\nthe same token.",
+      "fields": [
         {
           "name": "token_program_id",
+          "type": "account_id"
+        },
+        {
+          "name": "definition",
+          "type": "account_id"
+        },
+        {
+          "name": "to",
           "type": "account_id"
         },
         {
@@ -65,30 +45,73 @@
       ]
     },
     {
-      "name": "burn",
-      "accounts": [
-        {
-          "name": "owner",
-          "writable": false,
-          "signer": true,
-          "init": false
-        },
-        {
-          "name": "holder_ata",
-          "writable": true,
-          "signer": false,
-          "init": false
-        },
-        {
-          "name": "token_definition",
-          "writable": true,
-          "signer": false,
-          "init": false
-        }
-      ],
-      "args": [
+      "name": "Burn",
+      "tag": 2,
+      "docs": "Burn `amount` from the owner's derived holding. Declare the holding's and the\ndefinition's token actors.",
+      "fields": [
         {
           "name": "token_program_id",
+          "type": "account_id"
+        },
+        {
+          "name": "definition",
+          "type": "account_id"
+        },
+        {
+          "name": "amount",
+          "type": "u128"
+        }
+      ]
+    },
+    {
+      "name": "CreateNft",
+      "tag": 3,
+      "docs": "Initialize `owner`'s derived NFT holding of `definition`. Declare the holding's and the\ndefinition's NFT actors.",
+      "fields": [
+        {
+          "name": "nft_program_id",
+          "type": "account_id"
+        },
+        {
+          "name": "owner",
+          "type": "account_id"
+        },
+        {
+          "name": "definition",
+          "type": "account_id"
+        }
+      ]
+    },
+    {
+      "name": "TransferNft",
+      "tag": 4,
+      "docs": "Move the owner's whole master or copy to the holding `to`. NFT printing is not\nexposed by the ATA.",
+      "fields": [
+        {
+          "name": "nft_program_id",
+          "type": "account_id"
+        },
+        {
+          "name": "definition",
+          "type": "account_id"
+        },
+        {
+          "name": "to",
+          "type": "account_id"
+        }
+      ]
+    },
+    {
+      "name": "BurnNft",
+      "tag": 5,
+      "docs": "Burn master units or the owner's copy. Declare the holding's and the definition's NFT\nactors.",
+      "fields": [
+        {
+          "name": "nft_program_id",
+          "type": "account_id"
+        },
+        {
+          "name": "definition",
           "type": "account_id"
         },
         {
@@ -97,149 +120,5 @@
         }
       ]
     }
-  ],
-  "accounts": [
-    {
-      "name": "TokenDefinition",
-      "type": {
-        "kind": "enum",
-        "variants": [
-          {
-            "name": "Fungible",
-            "fields": [
-              {
-                "name": "name",
-                "type": "string"
-              },
-              {
-                "name": "total_supply",
-                "type": "u128"
-              },
-              {
-                "name": "metadata_id",
-                "type": {
-                  "option": "account_id"
-                }
-              },
-              {
-                "name": "authority",
-                "type": {
-                  "option": "account_id"
-                }
-              }
-            ]
-          },
-          {
-            "name": "NonFungible",
-            "fields": [
-              {
-                "name": "name",
-                "type": "string"
-              },
-              {
-                "name": "printable_supply",
-                "type": "u128"
-              },
-              {
-                "name": "metadata_id",
-                "type": "account_id"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "TokenHolding",
-      "type": {
-        "kind": "enum",
-        "variants": [
-          {
-            "name": "Fungible",
-            "fields": [
-              {
-                "name": "definition_id",
-                "type": "account_id"
-              },
-              {
-                "name": "balance",
-                "type": "u128"
-              }
-            ]
-          },
-          {
-            "name": "NftMaster",
-            "fields": [
-              {
-                "name": "definition_id",
-                "type": "account_id"
-              },
-              {
-                "name": "print_balance",
-                "type": "u128"
-              }
-            ]
-          },
-          {
-            "name": "NftPrintedCopy",
-            "fields": [
-              {
-                "name": "definition_id",
-                "type": "account_id"
-              },
-              {
-                "name": "owned",
-                "type": "bool"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "TokenMetadata",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "definition_id",
-            "type": "account_id"
-          },
-          {
-            "name": "standard",
-            "type": {
-              "defined": "MetadataStandard"
-            }
-          },
-          {
-            "name": "uri",
-            "type": "string"
-          },
-          {
-            "name": "creators",
-            "type": "string"
-          },
-          {
-            "name": "primary_sale_date",
-            "type": "u64"
-          }
-        ]
-      }
-    }
-  ],
-  "types": [
-    {
-      "name": "MetadataStandard",
-      "kind": "enum",
-      "variants": [
-        {
-          "name": "Simple"
-        },
-        {
-          "name": "Expanded"
-        }
-      ]
-    }
-  ],
-  "instruction_type": "ata_core::Instruction"
+  ]
 }

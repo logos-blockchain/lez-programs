@@ -8,8 +8,8 @@ risc0_tag="${RISC0_DOCKER_CONTAINER_TAG:-r0.1.91.1}"
 cache_id="${RISC0_BUILD_CACHE_ID:-lez-programs-risc0-guests}"
 network_mode="${RISC0_DOCKER_BUILD_NETWORK:-}"
 staging_dir="$(mktemp -d)"
-# amm, ata and stablecoin return with their ports (.github/known-broken.txt).
-all_programs="nft token twap_oracle token_mint_authority"
+# amm and stablecoin return with their ports (.github/known-broken.txt).
+all_programs="nft token twap_oracle token_mint_authority ata"
 programs="${*:-${all_programs}}"
 
 cleanup() {
