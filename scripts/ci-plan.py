@@ -92,7 +92,8 @@ COMPONENTS = [
     {
         "kind": "single",
         "name": "benchmark",
-        "paths": ["programs/benchmark/", "programs/twap_oracle/core/"],
+        # It runs the TWAP guest, through twap-oracle-methods.
+        "paths": ["programs/benchmark/", "programs/twap_oracle/"],
     },
     {"kind": "single", "name": "tools", "paths": ["tools/"]},
     {
