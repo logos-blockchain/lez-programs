@@ -12,6 +12,7 @@ members = [
     "programs/token_mint_authority/core",
     "programs/token_mint_authority",
     "programs/token_mint_authority/methods",
+    "programs/stablecoin/core",
     "programs/integration_tests",
     "programs/integration_tests/methods",
     "tools/risc0-packager",
@@ -28,7 +29,6 @@ members = [
     "programs/ata/core",
     "programs/ata",
     "programs/ata/methods",
-    # "programs/stablecoin/core",
     # "programs/stablecoin",
     # "programs/stablecoin/methods",
 ]
