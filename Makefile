@@ -43,7 +43,7 @@ fmt:
 # IDLs of the programs ported to the actor model, generated from their core crates, which mark
 # their message enum, state types and event trait. The others keep their v1 IDLs in artifacts/
 # until their ports. `make idl PROGRAM=<name>` generates only that one.
-IDL_PROGRAMS := token nft twap_oracle token_mint_authority ata amm
+IDL_PROGRAMS := token nft twap_oracle token_mint_authority ata amm stablecoin
 
 idl:
 	@if [ -n "$(PROGRAM)" ] && ! echo " $(IDL_PROGRAMS) " | grep -q " $(PROGRAM) "; then \
