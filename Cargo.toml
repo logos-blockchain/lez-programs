@@ -6,7 +6,11 @@ members = [
     "programs/nft/core",
     "programs/nft",
     "programs/nft/methods",
+    "programs/twap_oracle/core",
+    "programs/twap_oracle",
+    "programs/twap_oracle/methods",
     "programs/integration_tests",
+    "programs/integration_tests/methods",
     "tools/risc0-packager",
     "tools/idl-gen",
     # Not yet ported to LEZ's actor model.
@@ -21,9 +25,6 @@ members = [
     # "programs/ata/core",
     # "programs/ata",
     # "programs/ata/methods",
-    # "programs/twap_oracle/core",
-    # "programs/twap_oracle",
-    # "programs/twap_oracle/methods",
     # "programs/stablecoin/core",
     # "programs/stablecoin",
     # "programs/stablecoin/methods",
@@ -32,6 +33,7 @@ members = [
     # "programs/token_mint_authority/methods",
 ]
 exclude = [
+    "programs/integration_tests/methods/guest",
     "programs/token/methods/guest",
     "programs/nft/methods/guest",
     "programs/amm/methods/guest",

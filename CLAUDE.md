@@ -49,7 +49,8 @@ cargo risczero build --manifest-path programs/<program>/methods/guest/Cargo.toml
 ```
 
 `make build-programs` uses `scripts/build-guests.sh` and
-`scripts/build-guests.Dockerfile` to compile every guest crate in one Docker
+`scripts/build-guests.Dockerfile` to compile every guest crate ported to the actor
+model (`make build-programs PROGRAMS="token nft"` builds some) in one Docker
 BuildKit build. Cargo git, registry, and target artifacts are shared through
 BuildKit cache mounts. Each raw guest ELF is packaged into the deployable RISC
 Zero `.bin` format, and only those final program binaries are exported.
@@ -148,13 +149,14 @@ programs/
     src/                # Program logic: open_position, repay_debt, withdraw_collateral
     methods/            # Host-side zkVM method embedding
     methods/guest/      # Guest binary (separate workspace)
-  twap_oracle/
-    core/src/lib.rs     # Data types & Instruction enum
-    src/                # Program logic: noop (price account initialization)
+  twap_oracle/          # Ported to the actor model
+    core/src/           # OracleState, Message/Internal, ReadPrice/PriceReply, addresses, events, price math
+    src/                # Router and one module per operation; the current-tick actor reads the clock
     methods/            # Host-side zkVM method embedding
-    methods/guest/      # Guest binary (separate workspace)
+    methods/guest/      # Guest binary on actor_entrypoint!(raw ..) (separate workspace)
   integration_tests/
-    tests/              # End-to-end tests through the zkVM (token, amm, ata)
+    tests/              # Through the real guests on a V03State (token, nft, twap_oracle)
+    methods/guest/      # Test-only guests: a price source standing in for the AMM
 apps/
   amm/                  # QML-based UI for the AMM program (Nix flake)
 ```
@@ -181,6 +183,6 @@ Each program follows a layered pattern:
 
 **`Instruction` variants and guest entries must land together**: `#[lez_program]` generates an exhaustive `match` over the program's `Instruction` enum, so every variant needs a matching `#[instruction]` guest function. Adding a variant to a `*_core` crate without its guest entry fails the guest build with `error[E0004]: non-exhaustive patterns`. Split work so the variant, host function, and guest entry ship in the same PR.
 
-**Verify guest builds before pushing**: `make clippy` runs with `RISC0_SKIP_BUILD=1` and never compiles the guests, so guest-only breakage (see above) passes locally and fails CI in both `Build Guest Programs` and `Lint`. Run `make clippy-guest` as well — it is the only local check that compiles guest crates.
+**Verify guest builds before pushing**: `make clippy` runs with `RISC0_SKIP_BUILD=1` and never compiles the guests, so guest-only breakage (see above) passes locally and fails CI in both `Build Guest Programs` and `Lint`. Run `make clippy-guest` as well — it is the only local check that compiles guest crates (the ported ones, listed in the Makefile's `GUEST_PROGRAMS`).
 
 **Testing**: Tests call program functions directly (no zkVM overhead). Set `RISC0_DEV_MODE=1` to skip ZK proof generation when running integration tests that go through the zkVM. The Rust toolchain version is pinned in `rust-toolchain.toml`.
