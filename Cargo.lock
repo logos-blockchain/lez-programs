@@ -2252,6 +2252,7 @@ dependencies = [
  "ata_core",
  "borsh",
  "clock_core",
+ "fee_core",
  "integration-test-methods",
  "lee",
  "lee_core",
