@@ -40,6 +40,6 @@ nft-methods = { path = "../nft/methods" }
 twap_oracle_core = { workspace = true }
 twap-oracle-methods = { path = "../twap_oracle/methods" }
 integration-test-methods = { path = "methods" }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc3" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
 # LEZ's system programs, prebuilt (`artifacts`): the tests deploy its clock.
-programs = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc3", features = ["artifacts"] }
+programs = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6", features = ["artifacts"] }

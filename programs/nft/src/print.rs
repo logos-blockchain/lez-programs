@@ -14,7 +14,7 @@ use crate::{assert_holds_nothing_of, nft_actor};
 
 /// At the master. Its own unit is not printable, so it prints while above 1.
 pub(crate) fn print_nft(input: &ReceiveInput, to: AccountId) -> Response {
-    assert!(input.is_authorized, "master must authorize the print");
+    assert!(input.is_authorized(), "master must authorize the print");
     let mut master = match NftState::decode(&input.pre_state) {
         Some(NftState::Master(master)) => master,
         Some(NftState::Copy(_) | NftState::Definition(_)) | None => {

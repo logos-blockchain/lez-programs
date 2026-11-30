@@ -14,7 +14,7 @@ use crate::{definition_state, nft_actor};
 /// At the holding: ask `definition` to initialize it.
 pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) -> Response {
     assert!(
-        input.is_authorized,
+        input.is_authorized(),
         "holding account must authorize its initialization"
     );
     match NftState::decode(&input.pre_state) {
@@ -48,7 +48,7 @@ pub(crate) fn request_holding(input: &ReceiveInput, from: Actor) -> Response {
 pub(crate) fn init_holding(input: &ReceiveInput, from: Actor, definition: AccountId) -> Response {
     assert!(input.pre_state.is_empty(), "holding account must be empty");
     assert!(
-        input.is_authorized,
+        input.is_authorized(),
         "holding account must authorize its initialization"
     );
     assert!(
@@ -82,7 +82,7 @@ mod tests {
             );
         }
 
-        /// ATA forwards with its seed: the NFT program only sees `is_authorized`.
+        /// ATA forwards with its seed: the NFT program only sees `is_authorized()`.
         #[test]
         fn may_be_sent_by_another_program() {
             let response = run(

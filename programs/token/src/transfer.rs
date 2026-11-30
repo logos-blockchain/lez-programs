@@ -16,7 +16,7 @@ use crate::{holding_state, token_actor};
 /// At the sender's holding.
 pub(crate) fn transfer(input: &ReceiveInput, to: AccountId, amount: u128) -> Response {
     assert!(
-        input.is_authorized,
+        input.is_authorized(),
         "sender holding must authorize the transfer"
     );
     let mut holding = holding_state(input);

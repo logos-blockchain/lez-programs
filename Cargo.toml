@@ -49,8 +49,8 @@ resolver = "2"
 
 [workspace.dependencies]
 # LEZ actor model (v0.4.0).
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc3", features = ["host"] }
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc3", features = ["test-utils"] }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6", features = ["host"] }
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6", features = ["test-utils"] }
 token_core = { path = "programs/token/core" }
 token_program = { path = "programs/token" }
 nft_core = { path = "programs/nft/core" }
@@ -67,7 +67,7 @@ token_mint_authority_core = { path = "programs/token_mint_authority/core" }
 token_mint_authority_program = { path = "programs/token_mint_authority" }
 serde = { version = "1.0", features = ["derive"] }
 borsh = { version = "1.5", features = ["derive"] }
-risc0-zkvm = { version = "=3.0.5" }
+risc0-zkvm = { version = "=3.1.0" }
 serde_json = "1.0"
 tokio = { version = "1.28.2", features = ["net", "rt-multi-thread", "sync", "macros"] }
 

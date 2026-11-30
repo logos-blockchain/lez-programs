@@ -16,7 +16,7 @@ use crate::{definition_state, token_actor};
 /// At the holding: ask `definition` to initialize it.
 pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) -> Response {
     assert!(
-        input.is_authorized,
+        input.is_authorized(),
         "holding account must authorize its initialization"
     );
     match TokenState::decode(&input.pre_state) {
@@ -53,7 +53,7 @@ pub(crate) fn init_holding(
 ) -> Response {
     assert!(input.pre_state.is_empty(), "holding account must be empty");
     assert!(
-        input.is_authorized,
+        input.is_authorized(),
         "holding account must authorize its initialization"
     );
     assert!(
@@ -87,7 +87,7 @@ mod tests {
             );
         }
 
-        /// ATA forwards with its seed: the token program only sees `is_authorized`.
+        /// ATA forwards with its seed: the token program only sees `is_authorized()`.
         #[test]
         fn may_be_sent_by_another_program() {
             let response = run(

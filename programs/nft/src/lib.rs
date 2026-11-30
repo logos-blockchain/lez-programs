@@ -15,7 +15,7 @@
 //!   one;
 //! - a holding sends `DecreaseSupply` only to its own definition, after burning the amount.
 //!
-//! Owner operations check `is_authorized` and nothing about the sender, as in the token
+//! Owner operations check `is_authorized()` and nothing about the sender, as in the token
 //! program: a signature and a seed grant look the same here.
 
 use lee_core::{

@@ -13,7 +13,7 @@
 //! - a definition sends `InitHolding` with its supply only at creation, otherwise with 0 and only
 //!   to the holding that asked (`RequestHolding`).
 //!
-//! Owner operations check `is_authorized` and nothing about the sender: a signature, an ATA
+//! Owner operations check `is_authorized()` and nothing about the sender: a signature, an ATA
 //! seed grant and an AMM vault seed all look the same here.
 
 use lee_core::{
@@ -124,6 +124,6 @@ fn forward_as_authority(
     definition: AccountId,
     message: &Internal,
 ) -> Response {
-    assert!(input.is_authorized, "mint authority must authorize");
+    assert!(input.is_authorized(), "mint authority must authorize");
     Response::keep_state().send_sync(token_actor(input, definition), message)
 }

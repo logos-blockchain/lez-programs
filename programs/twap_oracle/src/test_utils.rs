@@ -78,7 +78,12 @@ pub(crate) fn run(
     let input = ReceiveInput {
         receiver: oracle(receiver),
         from,
-        is_authorized,
+        // Authorized: the delivery carries a grant over the receiver.
+        grants: if is_authorized {
+            [oracle(receiver)].into()
+        } else {
+            Default::default()
+        },
         pre_state: ActorState::from(pre.map(OracleState::encode).unwrap_or_default()),
         message: borsh::to_vec(message).expect("test message encodes"),
     };

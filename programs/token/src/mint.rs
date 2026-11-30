@@ -21,7 +21,7 @@ pub(crate) fn mint(
 ) -> Response {
     if definition == input.receiver.account_id {
         assert!(
-            input.is_authorized,
+            input.is_authorized(),
             "definition must authorize minting as its own authority"
         );
         let state = definition_state(input);

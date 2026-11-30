@@ -28,7 +28,7 @@ pub(crate) fn create_current_tick_account(input: &ReceiveInput, initial_price: u
         }
         None => {
             assert!(
-                input.is_authorized,
+                input.is_authorized(),
                 "a key source must sign for its own account"
             );
             PriceSource::Key(input.receiver.account_id)

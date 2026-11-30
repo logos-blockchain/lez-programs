@@ -172,7 +172,7 @@ fn assert_source(input: &ReceiveInput, source: &PriceSource) {
         Some(actor) => assert!(input.from == Some(actor), "sender is not the price source"),
         None => assert!(
             input.from.is_none()
-                && input.is_authorized
+                && input.is_authorized()
                 && input.receiver.account_id == source.account_id(),
             "the price source must sign the transaction's root message"
         ),

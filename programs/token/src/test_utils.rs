@@ -44,7 +44,12 @@ pub(crate) fn run(
     let input = ReceiveInput {
         receiver: token(receiver),
         from,
-        is_authorized,
+        // Authorized: the delivery carries a grant over the receiver.
+        grants: if is_authorized {
+            [token(receiver)].into()
+        } else {
+            Default::default()
+        },
         pre_state: ActorState::from(pre.map(TokenState::encode).unwrap_or_default()),
         message: borsh::to_vec(message).expect("test message encodes"),
     };

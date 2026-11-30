@@ -15,7 +15,7 @@ use crate::{assert_holds_nothing_of, nft_actor};
 /// At the sender's holding: a master moves its whole print balance, a copy itself.
 pub(crate) fn transfer(input: &ReceiveInput, to: AccountId) -> Response {
     assert!(
-        input.is_authorized,
+        input.is_authorized(),
         "sender holding must authorize the transfer"
     );
     let (definition, value, emptied) = match NftState::decode(&input.pre_state) {

@@ -56,11 +56,6 @@ name = "price_source"
 path = "src/bin/price_source.rs"
 
 [dependencies]
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc3" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
 borsh = { version = "1.5", features = ["derive"] }
-risc0-zkvm = { version = "=3.0.5", default-features = false }
-# Pin ruint (transitive via risc0-binfmt) below 1.18, which raised its MSRV to
-# rustc 1.90. The risc0 guest toolchain ships rustc 1.88, so 1.18+ fails the
-# guest build. 1.17.0 (MSRV 1.85) is the newest compatible release. Remove this
-# pin once the risc0 guest toolchain advances past 1.90.
-ruint = { version = "=1.17.0", default-features = false }
+risc0-zkvm = { version = "=3.1.0", default-features = false }

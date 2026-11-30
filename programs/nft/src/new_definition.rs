@@ -25,7 +25,7 @@ pub(crate) fn new_definition(
         "definition account must be empty"
     );
     assert!(
-        input.is_authorized,
+        input.is_authorized(),
         "definition account must authorize its creation"
     );
     assert!(
@@ -78,7 +78,7 @@ pub(crate) fn init_master(
 ) -> Response {
     assert!(input.pre_state.is_empty(), "master account must be empty");
     assert!(
-        input.is_authorized,
+        input.is_authorized(),
         "master account must authorize its creation"
     );
     assert!(

@@ -14,7 +14,7 @@ use crate::{definition_state, nft_actor};
 /// At the holding: up to the print balance of a master (down to 0, as in v0.2.5), exactly 1
 /// of an owned copy.
 pub(crate) fn burn(input: &ReceiveInput, amount: u128) -> Response {
-    assert!(input.is_authorized, "holding must authorize the burn");
+    assert!(input.is_authorized(), "holding must authorize the burn");
     let (definition, burned) = match NftState::decode(&input.pre_state) {
         Some(NftState::Master(master)) => {
             let print_balance = master

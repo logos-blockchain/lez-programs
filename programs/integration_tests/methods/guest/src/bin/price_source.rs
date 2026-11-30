@@ -31,5 +31,7 @@ fn handle_message(input: &ReceiveInput) -> Response {
         to,
         message,
         pda_seeds: seeds.into_iter().collect(),
+        // A seed grants its destination on its own: nothing to attach.
+        grants: Default::default(),
     })
 }

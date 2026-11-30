@@ -43,7 +43,12 @@ pub(crate) fn run(
     let input = ReceiveInput {
         receiver: nft(receiver),
         from,
-        is_authorized,
+        // Authorized: the delivery carries a grant over the receiver.
+        grants: if is_authorized {
+            [nft(receiver)].into()
+        } else {
+            Default::default()
+        },
         pre_state: ActorState::from(pre.map(NftState::encode).unwrap_or_default()),
         message: borsh::to_vec(message).expect("test message encodes"),
     };

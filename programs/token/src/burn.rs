@@ -13,7 +13,7 @@ use crate::{definition_state, holding_state, token_actor};
 
 /// At the holding.
 pub(crate) fn burn(input: &ReceiveInput, amount: u128) -> Response {
-    assert!(input.is_authorized, "holding must authorize the burn");
+    assert!(input.is_authorized(), "holding must authorize the burn");
     let mut holding = holding_state(input);
     holding.balance = holding
         .balance

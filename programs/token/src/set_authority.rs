@@ -20,7 +20,7 @@ pub(crate) fn set_authority(
     assert_not_zero(new_authority);
     if definition == input.receiver.account_id {
         assert!(
-            input.is_authorized,
+            input.is_authorized(),
             "definition must authorize changing its own authority"
         );
         let state = definition_state(input);

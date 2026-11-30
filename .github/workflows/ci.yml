@@ -257,17 +257,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-benchmark-
 
-      # The benchmark enables risc0-zkvm's `prove` feature, whose recursion circuit build
-      # script downloads this zip from risc0's S3 bucket, which now answers 403. Fetch the
-      # same file from risc0's repo instead; the build script re-checks the hash.
-      - name: Fetch risc0 recursion circuit
-        run: |
-          zip="${RUNNER_TEMP}/recursion_zkr.zip"
-          curl -fsSL -o "${zip}" \
-            https://media.githubusercontent.com/media/risc0/risc0/v3.0.5/risc0/circuit/recursion/src/recursion_zkr.zip
-          echo "744b999f0a35b3c86753311c7efb2a0054be21727095cf105af6ee7d3f4d8849  ${zip}" | sha256sum -c -
-          echo "RECURSION_SRC_PATH=${zip}" >> "${GITHUB_ENV}"
-
       # Excluded from the workspace, so no other job compiles it.
       - name: Check benchmark
         run: make check-benchmark

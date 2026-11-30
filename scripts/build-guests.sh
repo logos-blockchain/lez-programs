@@ -4,7 +4,7 @@ set -euo pipefail
 # Usage: build-guests.sh [program...] (default: every program ported to the actor model)
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-risc0_tag="${RISC0_DOCKER_CONTAINER_TAG:-r0.1.88.0}"
+risc0_tag="${RISC0_DOCKER_CONTAINER_TAG:-r0.1.91.1}"
 cache_id="${RISC0_BUILD_CACHE_ID:-lez-programs-risc0-guests}"
 network_mode="${RISC0_DOCKER_BUILD_NETWORK:-}"
 staging_dir="$(mktemp -d)"
