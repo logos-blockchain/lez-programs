@@ -5,7 +5,7 @@
 
 use lee_core::{
     account::{AccountId, Actor},
-    program::{ReceiveInput, Response},
+    program::{ReceiveInput, Response, SyncMessage},
 };
 use nft_core::{Internal, NftCopy, NftMaster, NftState};
 
@@ -18,8 +18,11 @@ pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) ->
         "holding account must authorize its initialization"
     );
     match NftState::decode(&input.pre_state) {
-        None => Response::keep_state()
-            .send_sync(nft_actor(input, definition), &Internal::RequestHolding),
+        // Lends the definition this holding's grant, for the definition to hand back.
+        None => Response::keep_state().send(
+            SyncMessage::new(nft_actor(input, definition), &Internal::RequestHolding)
+                .with_grants([input.receiver]),
+        ),
         // Idempotent, so ATA `Create` can be repeated.
         Some(NftState::Master(NftMaster { definition_id, .. }))
         | Some(NftState::Copy(NftCopy { definition_id, .. }))
@@ -36,11 +39,15 @@ pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) ->
 /// At the definition: prove it exists by answering. It never takes a target from the message.
 pub(crate) fn request_holding(input: &ReceiveInput, from: Actor) -> Response {
     let _ = definition_state(input);
-    Response::keep_state().send_sync(
-        from,
-        &Internal::InitHolding {
-            definition: input.receiver.account_id,
-        },
+    // Hands back the grant over the sender, which only the sender can have lent it.
+    Response::keep_state().send(
+        SyncMessage::new(
+            from,
+            &Internal::InitHolding {
+                definition: input.receiver.account_id,
+            },
+        )
+        .with_lent_grant(input),
     )
 }
 
@@ -78,7 +85,10 @@ mod tests {
             let response = run(HOLDING, None, true, None, &message(DEFINITION));
             assert_eq!(
                 response,
-                Response::keep_state().send_sync(nft(DEFINITION), &Internal::RequestHolding)
+                Response::keep_state().send(
+                    SyncMessage::new(nft(DEFINITION), &Internal::RequestHolding)
+                        .with_grants([nft(HOLDING)])
+                )
             );
         }
 
@@ -94,7 +104,10 @@ mod tests {
             );
             assert_eq!(
                 response,
-                Response::keep_state().send_sync(nft(DEFINITION), &Internal::RequestHolding)
+                Response::keep_state().send(
+                    SyncMessage::new(nft(DEFINITION), &Internal::RequestHolding)
+                        .with_grants([nft(HOLDING)])
+                )
             );
         }
 
@@ -169,7 +182,31 @@ mod tests {
         use crate::test_utils::*;
 
         #[test]
-        fn the_definition_replies_to_the_sender() {
+        fn the_definition_hands_back_the_grant_the_holding_lent() {
+            let response = run_granted(
+                DEFINITION,
+                Some(nft(HOLDING)),
+                &[nft(HOLDING)],
+                Some(&definition(100)),
+                &Internal::RequestHolding,
+            );
+            assert_eq!(
+                response,
+                Response::keep_state().send(
+                    SyncMessage::new(
+                        nft(HOLDING),
+                        &Internal::InitHolding {
+                            definition: DEFINITION
+                        }
+                    )
+                    .with_grants([nft(HOLDING)])
+                )
+            );
+        }
+
+        /// The holding then refuses to initialize (`init_holding`).
+        #[test]
+        fn without_a_lent_grant_the_reply_carries_none() {
             let response = run(
                 DEFINITION,
                 Some(nft(HOLDING)),

@@ -5,7 +5,7 @@
 pub(crate) use borsh::BorshSerialize;
 pub(crate) use lee_core::{
     account::{AccountId, Actor, ActorState},
-    program::{ProgramEvent, ReceiveInput, Response, StateReply},
+    program::{ProgramEvent, ReceiveInput, Response, StateReply, SyncMessage},
 };
 pub(crate) use token_core::{
     event::{AuthorityChanged, Burned, Minted, NewDefinition, TokenEvent, Transferred},
@@ -34,6 +34,7 @@ pub(crate) fn outsider(account_id: AccountId) -> Actor {
     Actor::new(account_id, OTHER_PROGRAM)
 }
 
+/// Runs `message` at `receiver`; `is_authorized` gives the delivery a grant over the receiver.
 pub(crate) fn run(
     receiver: AccountId,
     from: Option<Actor>,
@@ -41,15 +42,26 @@ pub(crate) fn run(
     pre: Option<&TokenState>,
     message: &impl BorshSerialize,
 ) -> Response {
+    let grants: &[Actor] = if is_authorized {
+        &[token(receiver)]
+    } else {
+        &[]
+    };
+    run_granted(receiver, from, grants, pre, message)
+}
+
+/// Runs `message` at `receiver`, whose delivery carries `grants`.
+pub(crate) fn run_granted(
+    receiver: AccountId,
+    from: Option<Actor>,
+    grants: &[Actor],
+    pre: Option<&TokenState>,
+    message: &impl BorshSerialize,
+) -> Response {
     let input = ReceiveInput {
         receiver: token(receiver),
         from,
-        // Authorized: the delivery carries a grant over the receiver.
-        grants: if is_authorized {
-            [token(receiver)].into()
-        } else {
-            Default::default()
-        },
+        grants: grants.iter().copied().collect(),
         pre_state: ActorState::from(pre.map(TokenState::encode).unwrap_or_default()),
         message: borsh::to_vec(message).expect("test message encodes"),
     };

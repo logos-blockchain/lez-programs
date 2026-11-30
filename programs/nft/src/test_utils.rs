@@ -5,7 +5,7 @@
 pub(crate) use borsh::BorshSerialize;
 pub(crate) use lee_core::{
     account::{AccountId, Actor, ActorState},
-    program::{ProgramEvent, ReceiveInput, Response, StateReply},
+    program::{ProgramEvent, ReceiveInput, Response, StateReply, SyncMessage},
 };
 pub(crate) use nft_core::{
     event::{Burned, NewDefinition, NftEvent, Printed, Transferred},
@@ -33,6 +33,7 @@ pub(crate) fn outsider(account_id: AccountId) -> Actor {
     Actor::new(account_id, OTHER_PROGRAM)
 }
 
+/// Runs `message` at `receiver`; `is_authorized` gives the delivery a grant over the receiver.
 pub(crate) fn run(
     receiver: AccountId,
     from: Option<Actor>,
@@ -40,15 +41,22 @@ pub(crate) fn run(
     pre: Option<&NftState>,
     message: &impl BorshSerialize,
 ) -> Response {
+    let grants: &[Actor] = if is_authorized { &[nft(receiver)] } else { &[] };
+    run_granted(receiver, from, grants, pre, message)
+}
+
+/// Runs `message` at `receiver`, whose delivery carries `grants`.
+pub(crate) fn run_granted(
+    receiver: AccountId,
+    from: Option<Actor>,
+    grants: &[Actor],
+    pre: Option<&NftState>,
+    message: &impl BorshSerialize,
+) -> Response {
     let input = ReceiveInput {
         receiver: nft(receiver),
         from,
-        // Authorized: the delivery carries a grant over the receiver.
-        grants: if is_authorized {
-            [nft(receiver)].into()
-        } else {
-            Default::default()
-        },
+        grants: grants.iter().copied().collect(),
         pre_state: ActorState::from(pre.map(NftState::encode).unwrap_or_default()),
         message: borsh::to_vec(message).expect("test message encodes"),
     };

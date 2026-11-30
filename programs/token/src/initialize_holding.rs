@@ -1,13 +1,13 @@
 //! `InitializeHolding`: holding → definition → holding, so a holding only ever exists for a
 //! definition that does.
 //!
-//! The first message goes to the holding because a seed grant authorizes only the account it
-//! is addressed to; the holding's authorization then travels down the sync chain to the
-//! definition and back.
+//! The first message goes to the holding because a seed grant authorizes only the actor it
+//! is addressed to. The holding lends the definition its grant, and the definition hands it
+//! back with its answer: authority passes only by explicit grants.
 
 use lee_core::{
     account::{AccountId, Actor},
-    program::{ReceiveInput, Response},
+    program::{ReceiveInput, Response, SyncMessage},
 };
 use token_core::{Internal, TokenHolding, TokenState};
 
@@ -20,8 +20,11 @@ pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) ->
         "holding account must authorize its initialization"
     );
     match TokenState::decode(&input.pre_state) {
-        None => Response::keep_state()
-            .send_sync(token_actor(input, definition), &Internal::RequestHolding),
+        // Lends the definition this holding's grant, for the definition to hand back.
+        None => Response::keep_state().send(
+            SyncMessage::new(token_actor(input, definition), &Internal::RequestHolding)
+                .with_grants([input.receiver]),
+        ),
         // Idempotent, so ATA `Create` can be repeated.
         Some(TokenState::Holding(holding)) if holding.definition_id == definition => {
             Response::keep_state()
@@ -35,12 +38,16 @@ pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) ->
 /// At the definition: prove it exists by answering. It never takes a target from the message.
 pub(crate) fn request_holding(input: &ReceiveInput, from: Actor) -> Response {
     let _ = definition_state(input);
-    Response::keep_state().send_sync(
-        from,
-        &Internal::InitHolding {
-            definition: input.receiver.account_id,
-            amount: 0,
-        },
+    // Hands back the grant over the sender, which only the sender can have lent it.
+    Response::keep_state().send(
+        SyncMessage::new(
+            from,
+            &Internal::InitHolding {
+                definition: input.receiver.account_id,
+                amount: 0,
+            },
+        )
+        .with_lent_grant(input),
     )
 }
 
@@ -83,7 +90,10 @@ mod tests {
             let response = run(HOLDING, None, true, None, &message(DEFINITION));
             assert_eq!(
                 response,
-                Response::keep_state().send_sync(token(DEFINITION), &Internal::RequestHolding)
+                Response::keep_state().send(
+                    SyncMessage::new(token(DEFINITION), &Internal::RequestHolding)
+                        .with_grants([token(HOLDING)])
+                )
             );
         }
 
@@ -99,7 +109,10 @@ mod tests {
             );
             assert_eq!(
                 response,
-                Response::keep_state().send_sync(token(DEFINITION), &Internal::RequestHolding)
+                Response::keep_state().send(
+                    SyncMessage::new(token(DEFINITION), &Internal::RequestHolding)
+                        .with_grants([token(HOLDING)])
+                )
             );
         }
 
@@ -149,8 +162,33 @@ mod tests {
     mod request_holding {
         use crate::test_utils::*;
 
+        fn zero_holding() -> Internal {
+            Internal::InitHolding {
+                definition: DEFINITION,
+                amount: 0,
+            }
+        }
+
         #[test]
-        fn the_definition_replies_with_a_zero_holding_to_the_sender() {
+        fn the_definition_hands_back_the_grant_the_holding_lent() {
+            let response = run_granted(
+                DEFINITION,
+                Some(token(HOLDING)),
+                &[token(HOLDING)],
+                Some(&definition(1_000, None)),
+                &Internal::RequestHolding,
+            );
+            assert_eq!(
+                response,
+                Response::keep_state().send(
+                    SyncMessage::new(token(HOLDING), &zero_holding()).with_grants([token(HOLDING)])
+                )
+            );
+        }
+
+        /// The holding then refuses to initialize (`init_holding`).
+        #[test]
+        fn without_a_lent_grant_the_reply_carries_none() {
             let response = run(
                 DEFINITION,
                 Some(token(HOLDING)),

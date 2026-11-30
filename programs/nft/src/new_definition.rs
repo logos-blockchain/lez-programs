@@ -2,7 +2,7 @@
 
 use lee_core::{
     account::{AccountId, Actor},
-    program::{ReceiveInput, Response},
+    program::{ReceiveInput, Response, SyncMessage},
 };
 use nft_core::{
     event::{NewDefinition, NftEvent as _},
@@ -59,12 +59,17 @@ pub(crate) fn new_definition(
         metadata,
     });
     Response::set_state(state.encode())
-        .send_sync(
-            nft_actor(input, master),
-            &Internal::InitMaster {
-                definition,
-                print_balance: printable_supply,
-            },
+        // The master must authorize too: lends the grant over it the root call holds when the
+        // master signs.
+        .send(
+            SyncMessage::new(
+                nft_actor(input, master),
+                &Internal::InitMaster {
+                    definition,
+                    print_balance: printable_supply,
+                },
+            )
+            .with_lent_grant(input),
         )
         .event(event.to_program_event())
 }
@@ -133,6 +138,30 @@ mod tests {
                     .to_program_event(),
                 );
             assert_eq!(response, expected);
+        }
+
+        /// The master signed: the root call holds the grant over it and lends it on.
+        #[test]
+        fn lends_the_grant_over_the_master() {
+            let response = run_granted(
+                DEFINITION,
+                None,
+                &[nft(DEFINITION), nft(MASTER)],
+                None,
+                &message("Art"),
+            );
+            let [init] = &response.sync_messages[..] else {
+                panic!("one sync message, to the master")
+            };
+            assert_eq!(init.to, nft(MASTER));
+            assert_eq!(init.grants, [nft(MASTER)].into());
+        }
+
+        /// The master then refuses to initialize (`init_master`).
+        #[test]
+        fn lends_nothing_without_the_grant_over_the_master() {
+            let response = run(DEFINITION, None, true, None, &message("Art"));
+            assert!(response.sync_messages[0].grants.is_empty());
         }
 
         #[test]
