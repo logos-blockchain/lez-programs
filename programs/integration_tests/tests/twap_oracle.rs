@@ -7,7 +7,7 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use clock_core::clock_actor;
 use integration_test_methods::PRICE_SOURCE_ELF;
 use integration_tests::{account, assert_refused, deploy_at, key, submit, tick, with_clock};
-use lee::{error::LeeError, PrivateKey, V03State};
+use lee::{error::LeeError, test_utils::TestSigner, V03State};
 use lee_core::{
     account::{Account, AccountId, Actor},
     program::{PdaSeed, TransactionEvent},
@@ -57,7 +57,7 @@ fn price_id(current_tick: AccountId) -> AccountId {
 /// A program source: the price source guest's actor on a key's account (the key signs, which
 /// admits the account).
 struct Source {
-    key: PrivateKey,
+    key: TestSigner,
     program: AccountId,
 }
 
@@ -157,7 +157,7 @@ impl Chain {
         &mut self,
         to: AccountId,
         declared: &[Actor],
-        signers: &[&PrivateKey],
+        signers: &[&TestSigner],
         message: &impl BorshSerialize,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         submit(&mut self.state, oracle(to), declared, signers, message)

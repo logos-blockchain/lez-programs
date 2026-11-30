@@ -4,7 +4,7 @@
 //! conversations between token actors.
 
 use integration_tests::{account, assert_refused, deploy, deploy_at, key, submit};
-use lee::{error::LeeError, PrivateKey, V03State};
+use lee::{error::LeeError, test_utils::TestSigner, V03State};
 use lee_core::{
     account::{AccountId, Actor},
     program::TransactionEvent,
@@ -43,7 +43,7 @@ impl Chain {
         &mut self,
         root: AccountId,
         declared: &[AccountId],
-        signers: &[&PrivateKey],
+        signers: &[&TestSigner],
         message: &Message,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         self.submit_to(self.token, root, declared, signers, message)
@@ -55,7 +55,7 @@ impl Chain {
         program: AccountId,
         root: AccountId,
         declared: &[AccountId],
-        signers: &[&PrivateKey],
+        signers: &[&TestSigner],
         message: &Message,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         let declared: Vec<Actor> = declared.iter().map(|id| Actor::new(*id, program)).collect();
@@ -98,8 +98,8 @@ impl Chain {
     /// Creates a token with `supply` held by `holder`.
     fn create(
         &mut self,
-        definition: &PrivateKey,
-        holder: &PrivateKey,
+        definition: &TestSigner,
+        holder: &TestSigner,
         supply: u128,
         mint_authority: Option<AccountId>,
     ) -> Vec<TransactionEvent> {
@@ -119,7 +119,7 @@ impl Chain {
 
     fn initialize(
         &mut self,
-        holder: &PrivateKey,
+        holder: &TestSigner,
         definition: AccountId,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         self.submit(

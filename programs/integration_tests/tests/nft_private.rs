@@ -10,7 +10,7 @@ use integration_tests::{
     private::{Pending, PrivateAccount, PrivateCall},
     submit,
 };
-use lee::{error::LeeError, PrivateKey, V03State};
+use lee::{error::LeeError, test_utils::TestSigner, V03State};
 use lee_core::{
     account::{AccountId, Actor},
     program::TransactionEvent,
@@ -26,7 +26,7 @@ struct Chain {
 impl Chain {
     /// The NFT program, with a public NFT of `supply` created by `definition` whose master is
     /// `master`'s public account.
-    fn new(definition: &PrivateKey, master: &PrivateKey, supply: u128) -> Self {
+    fn new(definition: &TestSigner, master: &TestSigner, supply: u128) -> Self {
         let (state, ids) = deploy(&[nft_methods::NFT_ELF]);
         let [nft] = ids[..] else {
             panic!("one program deployed")
@@ -56,7 +56,7 @@ impl Chain {
         &mut self,
         root: AccountId,
         declared: &[AccountId],
-        signers: &[&PrivateKey],
+        signers: &[&TestSigner],
         message: &Message,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         let declared: Vec<Actor> = declared.iter().map(|id| self.actor(*id)).collect();
@@ -129,7 +129,7 @@ impl Chain {
 
     /// A private holding that owns a copy printed from `master`'s public master, which then
     /// has `balance` left.
-    fn private_copy(&mut self, byte: u8, master: &PrivateKey) -> PrivateAccount {
+    fn private_copy(&mut self, byte: u8, master: &TestSigner) -> PrivateAccount {
         let mut holder = PrivateAccount::new(byte);
         self.initialize(&mut holder);
         let call = PrivateCall::to(

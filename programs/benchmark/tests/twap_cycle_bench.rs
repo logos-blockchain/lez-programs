@@ -25,8 +25,9 @@ use clock_core::{clock_account_id, clock_actor, ClockAccountData, CLOCK_PROGRAM_
 use fee_core::market::MAX_GAS_EXEC;
 use lee::{
     program::Program,
-    public_transaction::{Message as TxMessage, WitnessSet},
-    PrivateKey, PublicKey, PublicTransaction, V03State, ValidatedStateDiff,
+    public_transaction::Message as TxMessage,
+    test_utils::{signed_by, witness_for, TestSigner},
+    PublicTransaction, V03State, ValidatedStateDiff,
 };
 use lee_core::{
     account::{Account, AccountId, Actor, ActorState},
@@ -35,8 +36,8 @@ use lee_core::{
 use risc0_zkvm::{ExecutorEnv, ExecutorImpl, ExitCode};
 use twap_oracle_core::{
     compute_oracle_price_account_pda, compute_price_observations_pda, CurrentTickState, Internal,
-    Message, ObservationEntry, OraclePrice, OracleState, PriceObservations,
-    PriceSource, OBSERVATIONS_CAPACITY,
+    Message, ObservationEntry, OraclePrice, OracleState, PriceObservations, PriceSource,
+    OBSERVATIONS_CAPACITY,
 };
 use twap_oracle_methods::TWAP_ORACLE_ELF;
 
@@ -52,16 +53,12 @@ const UNLIMITED: u64 = 1 << 36;
 const CAPACITIES: [usize; 7] = [512, 1024, 2048, 4096, 6396, 8192, 16_384];
 
 /// A key source: its current-tick actor lives on its account.
-fn source_key() -> PrivateKey {
-    PrivateKey::try_new([7; 32]).expect("a valid key")
-}
-
-fn account_of(key: &PrivateKey) -> AccountId {
-    AccountId::from(&PublicKey::new_from_private_key(key))
+const fn source_key() -> TestSigner {
+    TestSigner::new(7)
 }
 
 fn source() -> AccountId {
-    account_of(&source_key())
+    source_key().account_id()
 }
 
 fn min_interval() -> u64 {
@@ -138,12 +135,13 @@ fn with_current_tick(now: u64) -> V03State {
         pending: None,
     });
     V03State::new()
-        .with_named_programs([
+        .with_programs_at([
             (
                 ORACLE,
                 Program::new(Cow::Borrowed(TWAP_ORACLE_ELF)).expect("the oracle guest loads"),
+                true,
             ),
-            (clock_account_id(), programs::clock()),
+            (clock_account_id(), programs::clock(), true),
         ])
         .with_public_accounts([
             (
@@ -166,15 +164,19 @@ fn chain(len: usize, used: usize, now: u64) -> V03State {
 fn transaction(
     message: &Message,
     declared: &[Actor],
-    signers: &[&PrivateKey],
+    signers: &[&TestSigner],
 ) -> PublicTransaction {
     let nonces: BTreeMap<_, _> = signers
         .iter()
-        .map(|key| (account_of(key), Default::default()))
+        .map(|signer| (signer.account_id(), Default::default()))
         .collect();
-    let message = TxMessage::try_new(oracle(source()), declared.iter().copied(), nonces, message)
+    let declared = signed_by(
+        declared.iter().copied(),
+        signers.iter().map(|s| s.account_id()),
+    );
+    let message = TxMessage::try_new(oracle(source()), declared, nonces, message)
         .expect("the transaction encodes");
-    let witness_set = WitnessSet::for_message(&message, signers);
+    let witness_set = witness_for(&message, signers);
     PublicTransaction::new(message, witness_set)
 }
 
@@ -234,7 +236,7 @@ fn observations_step(len: usize, used: usize, message: &Internal) -> Split {
     let input = ReceiveInput {
         receiver: oracle(observations_id()),
         from: Some(oracle(source())),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::from(observations(len, used).encode()),
         message: borsh::to_vec(message).expect("the message encodes"),
     };
@@ -351,12 +353,7 @@ fn twap_record_and_publish_cycle_report() {
         );
         println!(
             "{len:>6} | {:>10} {:>10} {:>10} | {:>12} {:>10} {:>10}",
-            sample.total,
-            sample.user,
-            sample.paging,
-            compute.total,
-            compute.user,
-            compute.paging
+            sample.total, sample.user, sample.paging, compute.total, compute.user, compute.paging
         );
     }
     println!();

@@ -11,7 +11,8 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
+# test-utils: LEZ's test signers (key rotation) and program seeding.
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6", features = ["test-utils"] }
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6", features = ["host"] }
 clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
 # `MAX_GAS_EXEC`: the cap on a transaction's `gas_limit` and on a block's execution gas.

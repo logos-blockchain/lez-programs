@@ -4,7 +4,7 @@
 //! conversations between NFT actors.
 
 use integration_tests::{account, assert_refused, deploy, deploy_at, key, submit};
-use lee::{error::LeeError, PrivateKey, V03State};
+use lee::{error::LeeError, test_utils::TestSigner, V03State};
 use lee_core::{
     account::{AccountId, Actor},
     program::TransactionEvent,
@@ -40,7 +40,7 @@ impl Chain {
         &mut self,
         root: AccountId,
         declared: &[AccountId],
-        signers: &[&PrivateKey],
+        signers: &[&TestSigner],
         message: &Message,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         self.submit_to(self.nft, root, declared, signers, message)
@@ -52,7 +52,7 @@ impl Chain {
         program: AccountId,
         root: AccountId,
         declared: &[AccountId],
-        signers: &[&PrivateKey],
+        signers: &[&TestSigner],
         message: &Message,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         let declared: Vec<Actor> = declared.iter().map(|id| Actor::new(*id, program)).collect();
@@ -84,8 +84,8 @@ impl Chain {
     /// Creates an NFT of `supply` units, all on `master`.
     fn create(
         &mut self,
-        definition: &PrivateKey,
-        master: &PrivateKey,
+        definition: &TestSigner,
+        master: &TestSigner,
         supply: u128,
     ) -> Vec<TransactionEvent> {
         self.create_in(self.nft, definition, master, supply)
@@ -96,8 +96,8 @@ impl Chain {
     fn create_in(
         &mut self,
         program: AccountId,
-        definition: &PrivateKey,
-        master: &PrivateKey,
+        definition: &TestSigner,
+        master: &TestSigner,
         supply: u128,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         self.submit_to(
@@ -111,7 +111,7 @@ impl Chain {
 
     fn initialize(
         &mut self,
-        holder: &PrivateKey,
+        holder: &TestSigner,
         definition: AccountId,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         self.submit(
@@ -124,7 +124,7 @@ impl Chain {
 
     fn transfer(
         &mut self,
-        from: &PrivateKey,
+        from: &TestSigner,
         to: AccountId,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         self.submit(
@@ -137,7 +137,7 @@ impl Chain {
 
     fn print(
         &mut self,
-        master: &PrivateKey,
+        master: &TestSigner,
         to: AccountId,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         self.submit(
@@ -150,7 +150,7 @@ impl Chain {
 
     fn burn(
         &mut self,
-        holder: &PrivateKey,
+        holder: &TestSigner,
         definition: AccountId,
         amount: u128,
     ) -> Result<Vec<TransactionEvent>, LeeError> {

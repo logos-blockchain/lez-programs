@@ -10,22 +10,19 @@ use std::{borrow::Cow, collections::BTreeSet};
 use lee::{
     error::LeeError,
     execute_and_prove,
-    privacy_preserving_transaction::{
-        circuit::ProgramCatalog, message::Message, witness_set::WitnessSet,
-    },
+    privacy_preserving_transaction::{circuit::ProgramCatalog, message::Message},
     program::Program,
-    test_utils::TestPrivateKeys,
-    DummyOutput, MessageWitness, PrivacyPreservingTransaction, PrivateKey, ProvingInput,
+    test_utils::{privacy_witness_for, signed_by, TestPrivateKeys, TestSigner},
+    DummyOutput, MessageWitness, PrivacyPreservingTransaction, ProvingInput,
     PublicExecutionContext, Publication, RecipientEncryption, RootCall, SenderPresentation,
     Simulation, TransactionEntry, V03State,
 };
 use lee_core::{
     account::{Account, AccountId, Actor},
     AuthorizationSecretKey, Commitment, EphemeralSecretKey, MembershipProof, NullifierWitness,
-    PrivateAccountKind, PrivateWitness, Recipient, RegularKey, WitnessKind, DUMMY_COMMITMENT_HASH,
+    PrivateAccountKind, PrivateWitness, PublicationMode, Recipient, RegularKey, WitnessKind,
+    DUMMY_COMMITMENT_HASH,
 };
-
-use crate::account;
 
 /// A private account: its keys and the account the chain committed to last, if any.
 pub struct PrivateAccount {
@@ -96,9 +93,14 @@ impl PrivateAccount {
     }
 
     /// The witness proving this account in a transaction: with its authorization key when
-    /// `authorized`, else with its nullifier key only, so its actors can be credited but not
-    /// debited.
-    fn witness(&self, state: &V03State, authorized: bool) -> PrivateWitness {
+    /// `authorized`, granting its actors under `programs` on the root call, else with its
+    /// nullifier key only, so its actors can be credited but not debited.
+    fn witness(
+        &self,
+        state: &V03State,
+        authorized: bool,
+        programs: &BTreeSet<AccountId>,
+    ) -> PrivateWitness {
         let kind = if authorized {
             RegularKey::Authorized(self.keys.ask)
         } else {
@@ -121,6 +123,11 @@ impl PrivateAccount {
             kind: WitnessKind::Regular(kind),
             nullifier,
             address_openings: BTreeSet::new(),
+            signer_programs: if authorized {
+                programs.clone()
+            } else {
+                BTreeSet::new()
+            },
         }
     }
 
@@ -134,7 +141,7 @@ pub struct PrivateCall<'a> {
     root: TransactionEntry<MessageWitness>,
     private: Vec<(&'a PrivateAccount, bool)>,
     public: Vec<Actor>,
-    signers: Vec<&'a PrivateKey>,
+    signers: Vec<&'a TestSigner>,
     seals: Vec<RecipientEncryption>,
     recoveries: Vec<RecipientEncryption>,
     presentation: SenderPresentation,
@@ -183,10 +190,10 @@ impl<'a> PrivateCall<'a> {
         self
     }
 
-    /// Signs with `key`, authorizing its public account.
+    /// Signs with `signer`, authorizing its public account's declared actors.
     #[must_use]
-    pub fn signer(mut self, key: &'a PrivateKey) -> Self {
-        self.signers.push(key);
+    pub fn signer(mut self, signer: &'a TestSigner) -> Self {
+        self.signers.push(signer);
         self
     }
 
@@ -252,14 +259,35 @@ impl<'a> PrivateCall<'a> {
                 .collect(),
             admitted_accounts: None,
         };
-        let signer_ids: Vec<AccountId> = signers.iter().map(|key| account(key)).collect();
+        let signer_ids: Vec<AccountId> = signers.iter().map(|signer| signer.account_id()).collect();
+        // An authorized private account authorizes its actors under every program the call can
+        // reach, as a signature does its declared actors.
+        let program_ids: BTreeSet<AccountId> = programs.iter().map(|(id, _)| *id).collect();
+        let mut public_context = PublicExecutionContext::new(
+            signed_by(public.iter().copied(), signer_ids.iter().copied()),
+            signer_ids.iter().copied(),
+        );
+        // A public root holds those grants under the private actors' canonical addresses.
+        if let TransactionEntry::Sync(call) = &root {
+            if public_context.runs_publicly(call.to) {
+                public_context.private_signers = private
+                    .iter()
+                    .filter(|(_, authorized)| *authorized)
+                    .flat_map(|(account, _)| {
+                        program_ids
+                            .iter()
+                            .map(move |program| Actor::new(account.id(), *program))
+                    })
+                    .collect();
+            }
+        }
         let input = ProvingInput {
             claims: Vec::new(),
             root,
-            public_context: PublicExecutionContext::new(public, signer_ids.iter().copied()),
+            public_context,
             private_witnesses: private
                 .iter()
-                .map(|(account, authorized)| account.witness(state, *authorized))
+                .map(|(account, authorized)| account.witness(state, *authorized, &program_ids))
                 .collect(),
             dummy_inputs: Vec::new(),
             ciphertext_padding: None,
@@ -276,12 +304,20 @@ impl<'a> PrivateCall<'a> {
             &catalog,
             |_| presentation,
             |_, _| false,
-            |body| {
-                seals
+            |bodies| {
+                bodies
                     .iter()
-                    .find(|seal| seal.recipient.address() == body.to.account_id)
-                    .cloned()
-                    .ok_or_else(|| LeeError::InvalidInput(format!("no seal for {:?}", body.to)))
+                    .map(|body| {
+                        seals
+                            .iter()
+                            .find(|seal| seal.recipient.address() == body.to.account_id)
+                            .cloned()
+                            .map(PublicationMode::Sealed)
+                            .ok_or_else(|| {
+                                LeeError::InvalidInput(format!("no seal for {:?}", body.to))
+                            })
+                    })
+                    .collect()
             },
         )?;
         let nonces = signer_ids
@@ -289,7 +325,7 @@ impl<'a> PrivateCall<'a> {
             .map(|id| (*id, state.get_account_by_id(*id).nonce))
             .collect();
         let message = Message::from_circuit_output(nonces, output);
-        let witness_set = WitnessSet::for_message(&message, proof, &signers);
+        let witness_set = privacy_witness_for(&message, proof, &signers);
         state.transition_from_privacy_preserving_transaction(
             &PrivacyPreservingTransaction::new(message, witness_set),
             1,
@@ -346,7 +382,7 @@ impl Pending {
 
     fn open(&self, account: &PrivateAccount) -> Option<(lee::MessageBody, Option<[u8; 32]>)> {
         match &self.publication {
-            Publication::Clear { body, .. } => Some((body.clone(), None)),
+            Publication::Clear(body) => Some((body.clone(), None)),
             Publication::Sealed(sealed) => sealed
                 .open(account.keys.npk(), &account.keys.d, &account.keys.z)
                 .map(|(body, _, rho)| (body, Some(rho))),

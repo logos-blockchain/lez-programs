@@ -10,7 +10,7 @@ use integration_tests::{
     private::{Pending, PrivateAccount, PrivateCall},
     submit,
 };
-use lee::{error::LeeError, PrivateKey, V03State};
+use lee::{error::LeeError, test_utils::TestSigner, V03State};
 use lee_core::{
     account::{AccountId, Actor},
     program::TransactionEvent,
@@ -26,8 +26,8 @@ impl Chain {
     /// The token program, with a public token of `supply` created by `definition` and held by
     /// `holder`, mintable by `mint_authority`.
     fn new(
-        definition: &PrivateKey,
-        holder: &PrivateKey,
+        definition: &TestSigner,
+        holder: &TestSigner,
         supply: u128,
         mint_authority: Option<AccountId>,
     ) -> Self {
@@ -61,7 +61,7 @@ impl Chain {
         &mut self,
         root: AccountId,
         declared: &[AccountId],
-        signers: &[&PrivateKey],
+        signers: &[&TestSigner],
         message: &Message,
     ) -> Result<Vec<TransactionEvent>, LeeError> {
         let declared: Vec<Actor> = declared.iter().map(|id| self.actor(*id)).collect();
@@ -140,7 +140,7 @@ fn assert_fails(result: &Result<(), LeeError>, reason: &str) {
 /// `balance`: published with a recovery binding, then received.
 fn pay(
     chain: &mut Chain,
-    payer: &PrivateKey,
+    payer: &TestSigner,
     holder: &mut PrivateAccount,
     amount: u128,
     balance: u128,
@@ -172,7 +172,7 @@ fn funded(
     chain: &mut Chain,
     byte: u8,
     definition: AccountId,
-    payer: &PrivateKey,
+    payer: &TestSigner,
     balance: u128,
 ) -> PrivateAccount {
     let mut holder = PrivateAccount::new(byte);
