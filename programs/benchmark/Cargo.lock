@@ -4609,11 +4609,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "spel-attrs"
-version = "0.7.0"
-source = "git+https://github.com/logos-co/spel.git?rev=04da7da2a08ce45bab9a5ad2b5cf905ddf81e328#04da7da2a08ce45bab9a5ad2b5cf905ddf81e328"
-
-[[package]]
 name = "spin"
 version = "0.9.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5080,7 +5075,6 @@ dependencies = [
  "lee_core",
  "risc0-zkvm",
  "serde",
- "spel-attrs",
  "uniswap_v3_math",
 ]
 

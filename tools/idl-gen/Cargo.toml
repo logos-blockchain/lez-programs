@@ -11,5 +11,4 @@ name = "idl-gen"
 path = "src/main.rs"
 
 [dependencies]
-# The actor-model generator (IDL v2), on spel's refactor/lez-v0.4.x.
-spel-framework-core = { git = "https://github.com/logos-co/spel.git", rev = "04da7da2a08ce45bab9a5ad2b5cf905ddf81e328", package = "spel-framework-core", features = ["idl-gen"] }
+spel-framework-core = { workspace = true, features = ["idl-gen"] }

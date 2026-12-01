@@ -82,7 +82,9 @@ It generates the programs ported to the actor model, listed in the Makefile's
 `IDL_PROGRAMS`, from their core crates; `make idl PROGRAM=<program>` generates one.
 Each core crate marks its message enum, state type and event trait with
 `#[spel_attrs::message]`, `#[spel_attrs::state]` and `#[spel_attrs::event]`, so the
-generator needs no flags. Or individually:
+generator needs no flags. The markers sit behind the crate's `idl` feature
+(`#[cfg_attr(feature = "idl", ...)]`), so guests don't build `spel-attrs`; the
+generator reads them from source either way. Or individually:
 
 ```bash
 cargo run -p idl-gen -- programs/<program>/core > artifacts/<program>-idl.json
@@ -94,7 +96,7 @@ Alternatively, using the `spel` CLI (same output):
 spel generate-idl programs/<program>/core > artifacts/<program>-idl.json
 ```
 
-Generated IDL files live in `artifacts/`. CI runs `make idl PROGRAM=<program>` in each program's job and fails if `artifacts/` changes. Unported programs keep their v1 IDLs until their ports. `tools/idl-gen` pins spel's actor-model generator from its `refactor/lez-v0.4.x` branch.
+Generated IDL files live in `artifacts/`. CI runs `make idl PROGRAM=<program>` in each program's job and fails if `artifacts/` changes. Unported programs keep their v1 IDLs until their ports. The workspace `Cargo.toml` pins spel's `spel-attrs` and actor-model generator (`spel-framework-core`, used by `tools/idl-gen`) from its `refactor/lez-v0.4.x` branch.
 
 ## Deployment
 

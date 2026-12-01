@@ -48,6 +48,9 @@ exclude = [
 resolver = "2"
 
 [workspace.dependencies]
+# SPEL client tooling for the LEZ actor model.
+spel-attrs = { git = "https://github.com/logos-co/spel.git", rev = "04da7da2a08ce45bab9a5ad2b5cf905ddf81e328" }
+spel-framework-core = { git = "https://github.com/logos-co/spel.git", rev = "04da7da2a08ce45bab9a5ad2b5cf905ddf81e328" }
 # LEZ actor model (v0.4.0).
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6", features = ["host"] }
 lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6", features = ["test-utils"] }
