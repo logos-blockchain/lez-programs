@@ -568,10 +568,6 @@
               "type": "u128"
             },
             {
-              "name": "from_holding",
-              "type": "account_id"
-            },
-            {
               "name": "normalized_debt_amount",
               "type": "u128"
             }
@@ -640,6 +636,13 @@
           "name": "normalized_debt_amount",
           "type": "u128",
           "docs": "Debt divided by the stability fee accumulator at the time it was taken, so the debt\ngrows with the accumulator without touching the position."
+        },
+        {
+          "name": "pending_burn",
+          "type": {
+            "option": "u128"
+          },
+          "docs": "The stablecoin a repayment must still burn: set when the engine has repaid the debt,\ntaken by the position's own `SettleRepay` later in the same transaction. Always `None`\nbetween transactions."
         }
       ]
     },
