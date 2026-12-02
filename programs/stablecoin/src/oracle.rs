@@ -350,7 +350,7 @@ mod tests {
         let input = ReceiveInput {
             receiver: self::engine(),
             from: None,
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: lee_core::account::ActorState::default(),
             message: Vec::new(),
         };
@@ -376,7 +376,7 @@ mod tests {
         let input = ReceiveInput {
             receiver: engine(),
             from: None,
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: lee_core::account::ActorState::default(),
             message: Vec::new(),
         };

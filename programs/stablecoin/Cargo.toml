@@ -8,8 +8,8 @@ workspace = true
 
 [dependencies]
 # Not `workspace = true`: that would inherit the `host` feature into the guest build.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc3" }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc3" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
 stablecoin_core = { path = "core" }
 token_core = { path = "../token/core" }
 twap_oracle_core = { path = "../twap_oracle/core" }
@@ -18,4 +18,4 @@ alloy-primitives = { version = "1", default-features = false }
 
 [dev-dependencies]
 # `host` derives `Debug`/`PartialEq` on `Response`, for assertions.
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc3", features = ["host"] }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6", features = ["host"] }

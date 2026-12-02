@@ -37,7 +37,7 @@ use crate::{checks, clock, engine_actor, program_id, save_engine, stablecoin_act
 pub(crate) fn initialize(input: &ReceiveInput, args: InitializeArgs) -> Response {
     assert!(
         input.receiver.account_id == input.receiver.program_account_id
-            && input.is_authorized
+            && input.is_authorized()
             && input.from.is_none(),
         "only the program's own account may initialize it"
     );

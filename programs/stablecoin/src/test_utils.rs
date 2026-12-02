@@ -74,6 +74,7 @@ pub(crate) fn outsider(account_id: AccountId) -> Actor {
     Actor::new(account_id, OTHER_PROGRAM)
 }
 
+/// Runs `message` at `receiver`; `is_authorized` gives the delivery a grant over the receiver.
 pub(crate) fn run<M: BorshSerialize>(
     receiver: Actor,
     from: Option<Actor>,
@@ -84,7 +85,11 @@ pub(crate) fn run<M: BorshSerialize>(
     let input = ReceiveInput {
         receiver,
         from,
-        is_authorized,
+        grants: if is_authorized {
+            [receiver].into()
+        } else {
+            Default::default()
+        },
         pre_state: ActorState::from(pre.map(StablecoinState::encode).unwrap_or_default()),
         message: borsh::to_vec(message).expect("test message encodes"),
     };

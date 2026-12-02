@@ -20,7 +20,7 @@ use crate::engine_actor;
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
 pub(crate) fn assert_owner(input: &ReceiveInput) {
     assert!(
-        input.is_authorized && input.from.is_none(),
+        input.is_authorized() && input.from.is_none(),
         "only the account's owner may send this"
     );
 }
@@ -159,7 +159,11 @@ mod tests {
         ReceiveInput {
             receiver: stablecoin(OWNER),
             from,
-            is_authorized,
+            grants: if is_authorized {
+                [stablecoin(OWNER)].into()
+            } else {
+                Default::default()
+            },
             pre_state: ActorState::default(),
             message: Vec::new(),
         }

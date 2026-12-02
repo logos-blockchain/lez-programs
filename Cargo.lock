@@ -4156,7 +4156,6 @@ dependencies = [
  "borsh",
  "lee_core",
  "risc0-zkvm",
- "ruint",
  "serde",
  "spel-attrs",
  "twap_oracle_core",

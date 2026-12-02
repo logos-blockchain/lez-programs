@@ -7,9 +7,8 @@ build-programs:
 clippy:
 	RISC0_SKIP_BUILD=1 cargo clippy --workspace --all-targets -- -D warnings
 
-# The guests ported to the actor model; the others return with their ports
-# (.github/known-broken.txt).
-GUEST_PROGRAMS := nft token twap_oracle token_mint_authority ata amm integration_tests
+# Every guest crate, all ported to the actor model.
+GUEST_PROGRAMS := nft token twap_oracle token_mint_authority ata amm stablecoin integration_tests
 
 clippy-guest:
 	for program in $(GUEST_PROGRAMS); do \

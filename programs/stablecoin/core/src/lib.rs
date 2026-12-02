@@ -72,7 +72,7 @@ const POSITION_VAULT_PDA_DOMAIN: &[u8] = b"POSITION_VAULT";
 /// The stablecoin's state on one account.
 ///
 /// An empty actor state means "nothing here yet" and is not a `StablecoinState`.
-#[spel_attrs::state]
+#[cfg_attr(feature = "idl", spel_attrs::state)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 #[expect(
     clippy::large_enum_variant,
@@ -108,7 +108,7 @@ impl StablecoinState {
 // ──────────────────────────────────────────────────────────────────────────────
 
 /// Messages anyone may send: a transaction author or another program.
-#[spel_attrs::message]
+#[cfg_attr(feature = "idl", spel_attrs::message)]
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[expect(
     clippy::large_enum_variant,
