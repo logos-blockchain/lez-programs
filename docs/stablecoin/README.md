@@ -3,7 +3,7 @@
 **RFP:** [RFP-013 Reflexive Stablecoin Protocol](https://github.com/logos-co/rfp/blob/master/RFPs/RFP-013-reflexive-stablecoin-protocol.md)
 
 **Verified against:** the stablecoin program on `refactor/stablecoin-lez-v0.4`, LEZ
-`v0.4.0-rc3` (LEZ's actor model). The end-to-end tests in
+`v0.4.0-rc6` (LEZ's actor model). The end-to-end tests in
 `programs/integration_tests/tests/stablecoin.rs` run every conversation below through the
 real guests.
 
@@ -137,13 +137,13 @@ The stablecoin program's actors:
 | **Position** | the owner's own account | `StablecoinState::Position` (§4.6), or empty when the account has no position |
 | **Seat** | the admin's or the freeze authority's own account | whatever is there; a seat only forwards and never changes it |
 | **Program account** | the program's header account | none; it is the root of `Initialize` |
-| **Surplus relay** | the surplus-holding PDA | none; it relays one message during `Initialize` (§10.1) |
 
 The token-program actors on stablecoin PDAs:
 
 | Actor | What it is |
 |---|---|
 | **Stablecoin definition** (`definition@token`) | the stablecoin's token definition, created by `Initialize` with supply 0 and **itself** as mint authority |
+| **Program account's holding** (`program@token`) | the definition's initial holding, created empty by `Initialize` (§10.1); the program never uses it again |
 | **Surplus holding** (`surplus@token`) | a stablecoin holding that receives every accrued fee (§6.6) and through which every repayment is burned (§10.9) |
 | **Vault** (`vault@token`, one per owner) | a collateral holding that custodies one position's collateral |
 
@@ -185,7 +185,6 @@ flowchart TB
         Pos[owner@stablecoin<br/>Position state]
         Seat[admin / freeze authority<br/>@stablecoin, seat]
         Prog[program account<br/>Initialize root]
-        Relay[surplus relay<br/>surplus@stablecoin]
     end
     subgraph TK["token program"]
         Def[stablecoin definition<br/>own mint authority]
@@ -200,14 +199,14 @@ flowchart TB
     Engine -- replies --> Pos
     Seat -- Admin --> Engine
     Prog -- InitializeEngine --> Engine
-    Prog -- CreateStablecoinToken --> Relay
-    Relay -- NewDefinition --> Def
+    Prog -- NewDefinition --> Def
+    Prog -- InitializeHolding --> Surplus
     Engine -- ReadTimestamp --> Clock
     Engine -- ReadPrice --> Oracle
     Engine -- Mint --> Def
-    Engine -- Burn --> Surplus
-    Engine -- Transfer (repayment) --> Holdings
-    Pos -- InitializeHolding / Transfer --> Vault
+    Pos -- SettleRepay / FundPosition --> Pos
+    Pos -- Burn --> Surplus
+    Pos -- InitializeHolding --> Vault
     Pos -- Transfer --> Holdings
 ```
 
@@ -217,8 +216,9 @@ A walkthrough of who sends what. The exact message sequences are in §10.
 
 **Day 0 — setup.** The deployer deploys the binary to a header account whose key they hold,
 then sends `Initialize` (§10.1) to the program's own actor, signed by the header account. That
-one transaction creates the stablecoin definition (supply 0, its own mint authority) with the
-surplus holding as its first holding, and writes the engine: the chosen admin and freeze
+one transaction creates the stablecoin definition (supply 0, its own mint authority) with an
+empty holding on the program account as its first holding, initializes the surplus holding,
+and writes the engine: the chosen admin and freeze
 authority, the token program, the collateral definition, the oracle, the initial redemption
 price, fee rate, controller gains, safety ratio, timing parameters, and the explicit position
 debt floor and global debt ceiling. Aggregate normalized debt starts at zero. The selected
@@ -265,7 +265,8 @@ They cost fees and earn no reward — anyone with money in the protocol wants th
 **A user opens a position and borrows.** The user sends `OpenPosition` (§10.5) to their own
 stablecoin actor, signed by their account. The engine approves unless the protocol is frozen,
 the position is written on the user's account, a vault (a collateral holding on a stablecoin
-PDA derived from the owner) is initialized, and the initial collateral moves into it. The user
+PDA derived from the owner) is initialized, and the initial collateral moves into it. The
+collateral holding's account signs too, since the transfer spends from it. The user
 then sends `GenerateDebt` (§10.8) to mint stablecoin into a stablecoin holding. The engine
 accrues fees, prices the new debt, checks the debt floor, the debt ceiling and
 collateralization, and mints.
@@ -277,7 +278,7 @@ no position is written (the RAI accumulator, §6.1). Users can:
 - `WithdrawCollateral` (§10.7) to take some back — indebted positions must stay above the safety
   ratio (for withdrawals while frozen, see §10.14).
 - `RepayDebt` (§10.9) to burn stablecoin and lower the debt. To pay off accrued interest, users
-  may need to buy extra stablecoin on the market.
+  may need to buy extra stablecoin on the market. The stablecoin holding's account signs too.
 
 **Closing out.** When a position's debt and collateral are both zero, `ClosePosition` (§10.10)
 empties the owner's stablecoin actor. The empty vault holding stays; opening again on the same
@@ -323,6 +324,13 @@ fails the transaction:
 - every other step runs in the same transaction, and any failure anywhere fails it as a whole,
   so no half-finished state is committed.
 
+A position uses the same depth-first order for itself. When a step needs a grant that only the
+root run holds, but also something the engine has not answered yet, the root run sends itself a
+second message carrying that grant, after its request to the engine: `SettleRepay` (§10.9) and
+`FundPosition` (§10.5). It runs after the engine's whole subtree, so the engine's reply has
+already been applied. `Position.pending_burn` (§4.6) carries the one value that crosses between
+the two, and is empty again when the transaction ends.
+
 Most of those steps are synchronous messages. The exception is a token credit: `Transfer` and
 `Mint` credit the recipient with an async `IncreaseBalance`. LEZ delivers a credit to a
 **declared** public actor in the same transaction, right after the sender's sync messages, so a
@@ -335,7 +343,7 @@ actor (`UndeclaredActor`):
 | Credit the program relies on | Sync message that forces the recipient to be declared |
 |---|---|
 | the vault, on `OpenPosition` (§10.5) and `DepositCollateral` (§10.6) | the position's `InitializeHolding` to `vault@token`, with the vault seed, sent before the transfer |
-| the surplus holding, on `RepayDebt` (§10.9) | the engine's `Burn` to `surplus@token`, with the surplus-holding seed |
+| the surplus holding, on `RepayDebt` (§10.9) | the position's `Burn` to `surplus@token`, with the surplus-holding seed |
 
 ## 4. State
 
@@ -422,6 +430,7 @@ The current price at `now` is
 | `collateral_definition_id` | `AccountId` | the collateral token's definition, pinned when the position opened; a deposit names it to pin the vault into the transaction (§10.6) |
 | `collateral_amount` | `u128` | collateral moved into the vault and not withdrawn, raw collateral units |
 | `normalized_debt_amount` | `u128` | debt divided by the accumulator at the time it was taken: nominal debt is `normalized_debt_amount × accumulator / FIXED_POINT_ONE` (§6.1) |
+| `pending_burn` | `Option<u128>` | the stablecoin a repayment still has to burn: set by the engine's `DebtRepaid`, taken by the position's own `SettleRepay` later in the same transaction (§10.9); always `None` between transactions |
 
 A position lives on its owner's account, so the owner is the account itself: there is no owner
 field, no nonce, and no stored vault id (the vault derives from the owner, §3.1). The position
@@ -440,7 +449,7 @@ What the engine is waiting on (§3.3). One at a time.
 | `SetStabilityFee { new_rate }` | §10.13 | the clock |
 | `ResetController` | §10.15 | the clock |
 | `GenerateDebt { position, amount, to, collateral_amount, normalized_debt_amount }` | §10.8 | the clock |
-| `RepayDebt { position, maximum_amount, from_holding, normalized_debt_amount }` | §10.9 | the clock |
+| `RepayDebt { position, maximum_amount, normalized_debt_amount }` | §10.9 | the clock |
 | `Withdraw { position, amount, to, collateral_after, normalized_debt_amount }` | §10.7 | the clock |
 | `OraclePrice { now, hard }` | §10.3, §10.4 | the oracle; `now` is the clock time already read; `hard` makes an unusable price a failure |
 
@@ -472,7 +481,9 @@ State and messages are Borsh. Integers are little-endian with no padding. Every 
 (`StablecoinState`, `Message`, `Internal`, `AdminAction`, `Pending`) is **append-only**: Borsh
 writes a variant's index as its first byte, and state and in-flight messages outlive code, so a
 changed layout must be a new variant, never an edit of an existing one. That is the program's
-versioning; the state carries no version field.
+versioning; the state carries no version field. `Internal` messages and `Pending` are the
+exception: neither outlives a transaction (`pending` is `None` between transactions, §7
+invariant 12), so their variants and fields may change.
 
 The IDL, `artifacts/stablecoin-idl.json`, is generated from `stablecoin_core` by `make idl` and
 lists the messages, the state types and the events.
@@ -966,25 +977,29 @@ admin's or freeze authority's own account. Bytes that do not decode as a `Messag
 
 Stablecoin actors talk to each other with `stablecoin_core::Internal`. It is decoded only when
 the sender is an actor of this program (`"internal stablecoin message must decode"` otherwise
-fails). Engine replies are accepted at a position only from the engine; the initialization steps
-only from the program account; `AssertOracleReplied` only from the engine itself. The engine
+fails). Engine replies are accepted at a position only from the engine; `InitializeEngine` only
+from the program account; `AssertOracleReplied` only from the engine itself; `SettleRepay` and
+`FundPosition` only from the position itself. The engine
 accepts the position requests and `Admin` from any actor of this program, and reads the
 requesting account from the sender (§9.3).
 
 | Message | From → to | Purpose |
 |---|---|---|
-| `CreateStablecoinToken { name, token_program_id }` | program account → surplus relay | create the stablecoin token (§10.1) |
 | `InitializeEngine(InitializeArgs)` | program account → engine | write the engine (§10.1) |
 | `Admin(AdminAction)` | seat → engine | one of the eleven seat messages, with the same fields (§10.11) |
 | `OpenRequest { collateral_holding, initial_collateral_amount }` | position → engine | §10.5 |
 | `GenerateDebtRequest { amount, to, collateral_amount, normalized_debt_amount }` | position → engine | §10.8 |
-| `RepayDebtRequest { maximum_amount, from_holding, normalized_debt_amount }` | position → engine | §10.9 |
+| `RepayDebtRequest { maximum_amount, normalized_debt_amount }` | position → engine | §10.9 |
 | `WithdrawRequest { amount, to, collateral_after, normalized_debt_amount }` | position → engine | §10.7 |
 | `OpenApproved { token_program_id, collateral_definition_id, collateral_holding, initial_collateral_amount }` | engine → position | §10.5 |
 | `DebtGenerated { normalized_debt_delta }` | engine → position | §10.8 |
-| `DebtRepaid { normalized_debt_delta }` | engine → position | §10.9 |
+| `DebtRepaid { normalized_debt_delta, amount_to_burn }` | engine → position | §10.9 |
 | `WithdrawApproved { amount, to }` | engine → position | §10.7 |
 | `AssertOracleReplied` | engine → engine | sent right after `ReadPrice`: the oracle must have replied (§10.3) |
+| `SettleRepay { stablecoin_holding }` | position → position | burn `pending_burn` from the holding whose grant it carries (§10.9) |
+| `FundPosition { collateral_holding, amount }` | position → position | pull the initial collateral into the vault under the grant it carries (§10.5) |
+
+The tags are the variants' indexes, from `InitializeEngine` (0) to `FundPosition` (12).
 
 ### 9.3 Authorization rules
 
@@ -993,27 +1008,39 @@ Four facts about LEZ shape every rule here:
 - **A handler sees only its own actor.** The engine cannot look at a position, a holding, or
   who signed the transaction. It learns things from messages, and the one thing about a message
   it can trust is its sender, `from`, which LEZ sets and nobody can forge.
-- **A signature authorizes an account, not a message.** `is_authorized` is true when the
-  receiving account signed the transaction, or when a program granted it a PDA seed; once
-  authorized, an account stays authorized for every sync message further down that chain.
-  So `is_authorized` alone does not mean "the owner sent this": a signature the owner gave for
-  some other purpose would make a nested message from any program look authorized.
+- **Authority travels only as explicit grants.** Each delivery carries a set of grants
+  (`ReceiveInput.grants`), each over one actor, and `is_authorized()` says whether it holds one
+  over the receiver. A signature grants only the actors the transaction marks
+  `Authority::Signer` on an account that signed, and only to the transaction's **root** call. A
+  sync message carries exactly the grants its sender attaches (`SyncMessage::with_grants`, or
+  `with_lent_grant`, which attaches the grant over the destination if the sender holds it);
+  attaching a grant the sender does not hold fails the transaction (`UnheldGrant`). A PDA seed on
+  a sync message grants its receiver when the receiver is that PDA under the sending program.
+  Async messages carry none, and a reply from another program carries only what that program
+  attaches: the clock's reply lends back only the grant over the asker.
 - **A PDA cannot sign.** The engine lives on a PDA, so no user's signature ever reaches it; the
   identity of a user has to arrive as the `from` of a message sent by a stablecoin actor that
   checked the signature.
 - **`from` is `None` only for the transaction's root message.**
 
+So a holding the stablecoin spends from must authorize the token's step at that holding, and
+only the owner's root run can hold that grant. The position lends it to the token itself, from
+the root run (`DepositCollateral`) or from a self-message the root run sent with the grant
+(`SettleRepay`, `FundPosition`). The engine never holds a user's grant and never moves a user's
+tokens.
+
 The rules:
 
 | Who | Rule | Refusal |
 |---|---|---|
-| Owner messages (4–9) | accepted at the owner's actor only when `is_authorized && from.is_none()`: signed by the owner **and** the root message, so the owner chose this exact message | `"only the account's owner may send this"` |
+| Owner messages (4–9) | accepted at the owner's actor only when `is_authorized() && from.is_none()`: signed by the owner **and** the root message, so the owner chose this exact message | `"only the account's owner may send this"` |
 | Seat messages (10–20) | the same check at the seat; the seat then forwards `Internal::Admin(action)` to the engine without changing its own state | `"only the account's owner may send this"` |
 | Role checks | the engine compares the seat's account id (`from.account_id`) with `admin_account_id` (setters), `freeze_authority_account_id` (`Freeze` / `Unfreeze`), or either (`ResetRedemptionRateController`) | `"Signer is not the protocol's admin"`, `"Signer is not the protocol's freeze authority"`, `"Signer is neither the protocol's admin nor its freeze authority"` |
 | Position requests | accepted at the engine from any actor of this program; the requesting position is `from.account_id`, and the reply goes back to `from` | — |
 | Engine replies | accepted at a position only when `from` is the engine actor | `"only the engine may send this"` |
 | `Initialize` | accepted only when the receiver is the program account (`receiver.account_id == program_account_id`), signed, and the root | `"only the program's own account may initialize it"` |
-| Initialization steps | the relay and the engine accept `CreateStablecoinToken` / `InitializeEngine` only from `Actor(program, program)` | `"only the program account may send this"` |
+| Engine initialization | the engine accepts `InitializeEngine` only from `Actor(program, program)` | `"only the program account may send this"` |
+| Position self-messages | `SettleRepay` and `FundPosition` are accepted at a position only when `from` is that position itself; only its own root run sends them, after the owner check | `"only the position itself may send this"` |
 | Pokes (1–3) | no signature; the receiver must hold engine state | `"this actor is not the engine"` |
 | Clock and oracle replies | §9.4 | — |
 
@@ -1055,35 +1082,44 @@ the whole transaction (`UndeclaredActor`, or `UnboundAsyncDestination` for the r
 token credit that no sync message reaches; leaving out the vault of a deposit fails with
 `UndeclaredActor`, because the deposit's `InitializeHolding` reaches it first). The root must
 be declared too. The table lists, for each message, the full set
-to declare and the accounts that must sign; it was verified end to end by removing one actor at
-a time.
+to declare and the actors that must be marked `Authority::Signer`, on accounts that sign the
+transaction; it was verified end to end by removing one actor at a time.
+
+A signature grants only the actors marked `Signer` on its account (§9.3). Marking a declared
+actor of a signing account `Signer` is harmless when it is not needed; the integration tests'
+harness marks every declared actor of each signing account. An actor that must be a signer but is
+not marked leaves the root run without its grant: the holding's token step refuses
+(`"sender holding must authorize the transfer"`,
+`"holding account must authorize its initialization"`), or, where the position attaches the
+grant itself, LEZ refuses the transaction (`UnheldGrant`).
 
 Notation: `X@stablecoin` / `X@token` is account `X` under that program; `engine`, `definition`,
 `surplus` and `vault` are the stablecoin PDAs of §3.1 (`vault` is the owner's); "clock" is the
 clock actor; "oracle" is the configured oracle price actor; "program" is the stablecoin's header
 account.
 
-| Message | Root | Also declare | Must sign |
+| Message | Root | Also declare | Mark `Signer` (and sign) |
 |---|---|---|---|
-| `Initialize` | `program@stablecoin` | `surplus@stablecoin`, `definition@token`, `surplus@token`, `engine@stablecoin`, clock | the program account |
+| `Initialize` | `program@stablecoin` | `definition@token`, `program@token`, `surplus@token`, `engine@stablecoin`, clock | `program@stablecoin`, `program@token` (the program account) |
 | `AccrueStabilityFee`, `RefreshGlobals { consult_oracle: false }` | `engine@stablecoin` | clock, `definition@token`†, `surplus@token`† | nobody |
 | `RefreshGlobals { consult_oracle: true }` | `engine@stablecoin` | clock, `definition@token`†, `surplus@token`†, oracle‡ | nobody |
 | `UpdateRedemptionRate` | `engine@stablecoin` | clock, oracle | nobody |
-| `OpenPosition` | `owner@stablecoin` | `engine@stablecoin`, `vault@token`, `collateral_definition@token`, `collateral_holding@token`§ | the owner; the collateral holding's account§ |
-| `DepositCollateral` | `owner@stablecoin` | `collateral_holding@token`, `vault@token` | the owner; the collateral holding's account |
-| `WithdrawCollateral` | `owner@stablecoin` | `engine@stablecoin`, clock¶, `vault@token`#, `to@token`# | the owner |
-| `GenerateDebt` | `owner@stablecoin` | `engine@stablecoin`, clock, `definition@token`, `surplus@token`†, `to@token` | the owner |
-| `RepayDebt` | `owner@stablecoin` | `engine@stablecoin`, clock, `definition@token`, `surplus@token`, `stablecoin_holding@token` | the owner; the stablecoin holding's account |
-| `ClosePosition` | `owner@stablecoin` | — | the owner |
-| setters, `SetDebtLimits`, `Freeze`, `Unfreeze` | `seat@stablecoin` | `engine@stablecoin` | the seat's account |
-| `SetStabilityFeePerMillisecond` | `seat@stablecoin` | `engine@stablecoin`, clock, `definition@token`†, `surplus@token`† | the seat's account |
-| `ResetRedemptionRateController` | `seat@stablecoin` | `engine@stablecoin`, clock | the seat's account |
+| `OpenPosition` | `owner@stablecoin` | `engine@stablecoin`, `vault@token`, `collateral_definition@token`, `collateral_holding@token`§ | `owner@stablecoin`; `collateral_holding@token`§ |
+| `DepositCollateral` | `owner@stablecoin` | `collateral_holding@token`, `vault@token` | `owner@stablecoin`; `collateral_holding@token` |
+| `WithdrawCollateral` | `owner@stablecoin` | `engine@stablecoin`, clock¶, `vault@token`#, `to@token`# | `owner@stablecoin` |
+| `GenerateDebt` | `owner@stablecoin` | `engine@stablecoin`, clock, `definition@token`, `surplus@token`†, `to@token` | `owner@stablecoin` |
+| `RepayDebt` | `owner@stablecoin` | `engine@stablecoin`, clock, `definition@token`, `surplus@token`, `stablecoin_holding@token` | `owner@stablecoin`; `stablecoin_holding@token`, even for a zero repayment |
+| `ClosePosition` | `owner@stablecoin` | — | `owner@stablecoin` |
+| setters, `SetDebtLimits`, `Freeze`, `Unfreeze` | `seat@stablecoin` | `engine@stablecoin` | `seat@stablecoin` |
+| `SetStabilityFeePerMillisecond` | `seat@stablecoin` | `engine@stablecoin`, clock, `definition@token`†, `surplus@token`† | `seat@stablecoin` |
+| `ResetRedemptionRateController` | `seat@stablecoin` | `engine@stablecoin`, clock | `seat@stablecoin` |
 
 † reached only when fees accrued (the surplus mint, §6.6). In `RepayDebt` the definition and
-the surplus holding are always reached: the repayment is credited to the surplus holding and
-burned there.
+the surplus holding are always reached: the position's settlement credits the repayment to the
+surplus holding and burns it there.
 ‡ reached only when the controller interval is due.
-§ reached, and the signature needed, only when `initial_collateral_amount > 0`.
+§ reached, and the signature needed, only when `initial_collateral_amount > 0`. The position
+also sends itself `FundPosition`; the root, `owner@stablecoin`, is already declared.
 ¶ reached only when the position has debt and `amount > 0`.
 \# reached only when `amount > 0`. Likewise a zero `DepositCollateral` reaches only its root.
 
@@ -1092,17 +1128,17 @@ Clients should declare the whole row and let the inputs decide what is reached.
 
 A holding is the whole token state of an account, so a user's collateral holding and their
 stablecoin holding are two accounts. Either may be the owner's own account (its token actor is
-separate from its stablecoin actor); then the owner's one signature covers both.
+separate from its stablecoin actor); then the owner's one signature covers both, with both
+actors marked `Signer`.
 
 The program requires no signature for the pokes. Fees are charged per transaction and paid by
 the client's fee payer, which signs for the fee, not for the program.
 
-**Keepers should poke from an account that holds no funds.** A poke that reads the price
-(`UpdateRedemptionRate`, `RefreshGlobals { consult_oracle: true }`) runs the configured
-oracle's code inside the keeper's transaction. A signature authorizes every actor on the signing
-account for the whole transaction (§9.3), so whatever the oracle's code sends on its way can act
-with that authorization. Pokes need no signature from the program's point of view; a keeper
-should not sign one with an account that holds funds.
+**The oracle's code runs in the keeper's transaction, without the keeper's authority.** A poke
+that reads the price (`UpdateRedemptionRate`, `RefreshGlobals { consult_oracle: true }`) runs the
+configured oracle's code inside the keeper's transaction. A signature grants only the root call,
+the engine here, and the engine attaches no grant to `ReadPrice` (§9.3), so the oracle's code
+cannot act with the keeper's or the fee payer's authorization.
 
 ## 10. Conversations
 
@@ -1137,19 +1173,22 @@ Initialize {
 ```
 
 The same fields, in the same order, form `InitializeArgs`, which the program account forwards
-to the engine. Sent to `program@stablecoin`, signed by the program (header) account.
+to the engine. Sent to `program@stablecoin`, signed by the program (header) account, with both
+`program@stablecoin` and `program@token` marked `Signer` (§9.5).
 
 1. **program@stablecoin** checks that it is the program account, that the message is signed
    and that it is the root (`"only the program's own account may initialize it"`). Its own
    state is left unchanged.
-2. **program → surplus@stablecoin**: `Internal::CreateStablecoinToken { name, token_program_id }`,
-   sync, granting the surplus-holding seed. The relay checks the sender is
-   `Actor(program, program)` (`"only the program account may send this"`).
-3. **surplus@stablecoin → definition@token**: token
-   `NewDefinition { name, total_supply: 0, mint_authority: Some(definition), holding: surplus }`,
-   sync, granting the definition seed. The token writes the definition (its own mint authority,
-   supply 0) and creates the surplus holding (`surplus@token`, balance 0). The token refuses a
-   non-empty definition or holding, so a second `Initialize` fails here.
+2. **program → definition@token**: token
+   `NewDefinition { name, total_supply: 0, mint_authority: Some(definition), holding: program }`,
+   sync, granting the definition seed and attaching the grant over `program@token`, which the
+   root run holds from the signature. The token writes the definition (its own mint authority,
+   supply 0) and lends that grant to its `InitHolding` at `program@token`, which creates the
+   program account's stablecoin holding (balance 0). The token refuses a non-empty definition
+   (`"definition account must be empty"`), so a second `Initialize` fails here.
+3. **program → surplus@token**: token `InitializeHolding { definition }`, sync, granting the
+   surplus-holding seed, which authorizes the holding. The token's holding asks the definition,
+   which exists since step 2, and creates the surplus holding (balance 0).
 4. **program → engine@stablecoin**: `Internal::InitializeEngine(args)`, sync, granting the engine
    seed. The engine checks the sender (`"only the program account may send this"`), that it has
    no state (`"the engine is already initialized"`), every band of §8, the name length, the debt
@@ -1165,14 +1204,13 @@ initial_admin_account_id`, `stablecoin_definition_id` = the definition PDA, `is_
 `redemption.redemption_price_at_last_update = initial_redemption_price`,
 `redemption_rate_per_millisecond = FIXED_POINT_ONE`, `controller_integral_term = 0`.
 
-**Why the surplus relay exists.** `NewDefinition` needs both the definition and its first
-holding authorized. In LEZ a seed on a sync message authorizes only the receiver of that one
-delivery, and only when the receiver is that PDA under the sending program; authorization then
-holds for everything further down the chain. The program account cannot authorize both PDAs in
-one message, so it first sends a message to its own actor on the surplus holding with the
-surplus seed. That actor, now authorized, sends `NewDefinition` to the definition with the
-definition seed, and the token's step at the surplus holding inherits the surplus holding's
-authorization.
+**Why the program account is the initial holding.** `NewDefinition` needs both the definition
+and its first holding authorized, and the holding's grant has to be attached by the
+definition's sender (§9.3). No stablecoin handler can ever hold a grant over the surplus holding:
+a PDA cannot sign, and a seed grants only the actor it is addressed to. The program account's
+own `program@token` is the one holding the root run holds a grant over, from the signature, so
+it takes the empty supply, and the surplus holding is initialized on its own with its seed. The
+program never uses `program@token` again.
 
 **Not checked:** `collateral_definition_id` (that it is a token definition, or the intended
 one), `market_price_oracle_id` (that it exists or quotes the right pair), and
@@ -1182,7 +1220,8 @@ makes every `OpenPosition` fail (the token refuses the vault's `InitializeHoldin
 `"receiver is not a token definition"`). A mistyped id that is a real definition of another
 token is accepted: positions open and that token silently becomes the collateral. A wrong pair
 makes every price reply unusable. The oracle may not exist yet ("Day 0", §3.2). The admin need not
-sign; the program account has no rights after `Initialize`.
+sign; the program account has no rights after `Initialize`, and its empty stablecoin holding
+is an ordinary holding.
 
 ### 10.2 `AccrueStabilityFee`
 
@@ -1275,38 +1314,51 @@ plus an oracle that does not reply at all (step 5). In each case a keeper falls 
 ### 10.5 `OpenPosition`
 
 `OpenPosition { collateral_holding, initial_collateral_amount }`, sent to `owner@stablecoin`,
-signed by the owner.
+signed by the owner and, when `initial_collateral_amount > 0`, by the collateral holding's
+account, with `collateral_holding@token` marked `Signer` (§9.5).
 
 1. **owner@stablecoin** must have no stablecoin state (`"this actor is the engine"`,
-   `"this account already has a position"`), and the owner check (`"only the account's owner may send this"`). Its state is not changed yet.
-2. **owner → engine**: `OpenRequest { collateral_holding, initial_collateral_amount }`. The engine
-   refuses while frozen (`"Protocol is frozen"`). No clock.
+   `"this account already has a position"`), and the owner check (`"only the account's owner may send this"`). Its state is not changed yet. It sends, in this order:
+   1. **owner → engine**: `OpenRequest { collateral_holding, initial_collateral_amount }`;
+   2. if `initial_collateral_amount > 0`, **owner → owner@stablecoin**:
+      `FundPosition { collateral_holding, amount: initial_collateral_amount }`, attaching every
+      grant the root run holds over an actor on `collateral_holding`'s account. The root run
+      cannot address the transfer itself: it does not know the token program yet, which arrives
+      with the engine's approval.
+2. **engine**, on `OpenRequest`: refuses while frozen (`"Protocol is frozen"`). No clock.
 3. **engine → owner@stablecoin** (the sender): `OpenApproved { token_program_id,
    collateral_definition_id, collateral_holding, initial_collateral_amount }`. The position checks
    it still has no state and that the sender is the engine (`"only the engine may send this"`),
    and writes `Position { token_program_id, collateral_definition_id, collateral_amount:
-   initial_collateral_amount, normalized_debt_amount: 0 }`.
+   initial_collateral_amount, normalized_debt_amount: 0, pending_burn: None }`.
 4. **owner@stablecoin → vault@token**: `InitializeHolding { definition: collateral_definition_id }`,
    granting the owner's vault seed. The token opens the vault as a collateral holding (asking
    `collateral_definition@token`). If the vault already holds the collateral (a position opened
    and closed before on this account), this is a no-op. Because this sync message goes to
    `vault@token` before the transfer, the transaction must declare the vault, so the transfer's
    credit to it is delivered, and a wrong token refused, inside the transaction (§3.3).
-5. If `initial_collateral_amount > 0`: **owner@stablecoin → collateral_holding@token**:
-   `Transfer { to: vault, amount: initial_collateral_amount }`. The token requires the holding's
-   account to have signed (`"sender holding must authorize the transfer"`), refuses more than the
-   balance (`"insufficient balance"`), and refuses to credit the vault with any token but the
-   collateral (`"recipient holds another token"`). A recipient with no token holding is refused
-   with `"recipient has no token holding; initialize it first"` (the vault was initialized in
-   step 4; in §10.6 it exists since the position opened).
+5. **owner@stablecoin**, on `FundPosition` (step 1.2, delivered after the engine's whole subtree,
+   steps 2–4): it accepts it only from itself (`"only the position itself may send this"`) and
+   only with a position (`"this account has no position"`), then sends
+   **owner@stablecoin → collateral_holding@token**:
+   `Transfer { to: vault, amount: initial_collateral_amount }` at the position's stored
+   `token_program_id`, lending only the grant over that actor (`with_lent_grant`). A grant over a
+   look-alike actor on the same account under another program reaches `FundPosition` but never
+   any transfer. The token requires the holding's grant
+   (`"sender holding must authorize the transfer"`), refuses more than the balance
+   (`"insufficient balance"`), and refuses to credit the vault with any token but the collateral (`"recipient holds another token"`). A recipient
+   with no token holding is refused with `"recipient has no token holding; initialize it first"`
+   (the vault was initialized in step 4; in §10.6 it exists since the position opened).
 
-The position emits `PositionOpened { owner, vault, collateral_amount }`. The engine's state does
-not change.
+The position emits `PositionOpened { owner, vault, collateral_amount }` in step 3. The engine's
+state does not change. Step 3 records the collateral before step 5 moves it; a refused transfer
+fails the whole transaction, so a position never counts collateral that did not arrive.
 
 ### 10.6 `DepositCollateral`
 
 `DepositCollateral { collateral_holding, amount }`, sent to `owner@stablecoin`, signed by the
-owner. Only the position is involved, so it works while frozen.
+owner and by the collateral holding's account, with `collateral_holding@token` marked `Signer`.
+Only the position is involved, so it works while frozen.
 
 1. **owner@stablecoin**: the owner check; the account must have a position
    (`"this account has no position"`). A zero `amount` stops here and changes nothing (no
@@ -1317,7 +1369,9 @@ owner. Only the position is involved, so it works while frozen.
    the collateral, so the token changes nothing and sends nothing; a vault holding another token
    would be refused (`"account already holds another token state"`).
 3. **owner@stablecoin → collateral_holding@token**: `Transfer { to: vault, amount }`, with no
-   seed, and the token's checks of §10.5 step 5.
+   seed, lending the grant over `collateral_holding@token` the root run holds when the holding's
+   account signed with that actor marked `Signer` (`with_lent_grant`), and the token's checks of
+   §10.5 step 5.
 
 The position emits `CollateralDeposited { owner, amount }`. The vault is not read: tokens sent to
 the vault outside this message are not counted (§7 invariant 1).
@@ -1401,12 +1455,22 @@ zero mint).
 ### 10.9 `RepayDebt`
 
 `RepayDebt { stablecoin_holding, maximum_amount }`, sent to `owner@stablecoin`, signed by the
-owner **and** by the stablecoin holding's account. `maximum_amount` is the most the owner
-authorizes to burn. Allowed while frozen and when the total debt is above the ceiling.
+owner **and** by the stablecoin holding's account, with `stablecoin_holding@token` marked
+`Signer` (§9.5). `maximum_amount` is the most the owner authorizes to burn. Allowed while frozen
+and when the total debt is above the ceiling.
 
-1. **owner@stablecoin**: the owner check; a position. It is not changed yet.
-2. **owner → engine**: `RepayDebtRequest { maximum_amount, from_holding: stablecoin_holding,
-   normalized_debt_amount }`. No freeze check. The engine parks `RepayDebt { position: owner, .. }`.
+The engine needs the clock before it knows how much to burn, and the clock's reply carries no
+grant over the owner's holding (§9.3). So the tokens move in a later run of the position, which
+receives the holding's grant from the root run: `SettleRepay`.
+
+1. **owner@stablecoin**: the owner check; a position. It is not changed yet. It sends, in this
+   order:
+   1. **owner → engine**: `RepayDebtRequest { maximum_amount, normalized_debt_amount }`;
+   2. **owner → owner@stablecoin**: `SettleRepay { stablecoin_holding }`, attaching the grant over
+      `stablecoin_holding@token` (at the position's stored `token_program_id`). The root run holds
+      it only when the holding's account signed with that actor marked `Signer`; otherwise LEZ
+      refuses the transaction (`UnheldGrant`) before anything moves.
+2. **engine**, on `RepayDebtRequest`: no freeze check. It parks `RepayDebt { position: owner, .. }`.
 3. **engine → clock**: `ReadTimestamp`.
 4. **clock → engine**: `Timestamp(now)`. The engine:
    - accrues (§6.6);
@@ -1416,33 +1480,43 @@ authorizes to burn. Allowed while frozen and when the total debt is above the ce
    - subtracts the decrement from `total_normalized_debt` (`"Total normalized debt underflow"`);
    - if the decrement is non-zero, the remaining debt must be zero or meet the floor
      (`"Position debt is below minimum_debt_amount"`). The ceiling is never checked.
-5. The engine sends, in this order:
-   1. the surplus mint (if any);
-   2. **engine → stablecoin_holding@token**: `Transfer { to: surplus, amount: amount_to_burn }`,
-      no seed — the holding's own signature authorizes it (`"sender holding must authorize the transfer"`, `"insufficient balance"`), and the token credits the surplus holding only with
-      the stablecoin (`"recipient holds another token"`);
-   3. **engine → surplus@token**: `Burn { amount: amount_to_burn }`, granting the surplus-holding
-      seed; the token lowers the definition's supply;
-   4. **engine → owner@stablecoin**: `DebtRepaid { normalized_debt_delta }`.
-6. **owner@stablecoin** checks the sender is the engine and subtracts the delta
-   (`"Repayment decrement is capped at outstanding normalized debt"` guards a mismatched reply).
+
+   It sends the surplus mint (if any), then **engine → owner@stablecoin**:
+   `DebtRepaid { normalized_debt_delta, amount_to_burn }`. It moves no tokens itself.
+5. **owner@stablecoin**, on `DebtRepaid`: checks the sender is the engine
+   (`"only the engine may send this"`) and that no repayment is parked already
+   (`"a repayment is already waiting to be settled"`), subtracts the delta
+   (`"Repayment decrement is capped at outstanding normalized debt"` guards a mismatched reply)
+   and sets `pending_burn = Some(amount_to_burn)`.
+6. **owner@stablecoin**, on `SettleRepay` (step 1.2, delivered after the engine's whole
+   subtree, steps 2–5): accepts it only from itself (`"only the position itself may send this"`),
+   with a position, and with a parked burn (`"no repayment is waiting to be settled"`). It takes
+   `pending_burn`, leaving it `None`, and sends, in this order:
+   1. **owner@stablecoin → stablecoin_holding@token**: `Transfer { to: surplus, amount:
+      amount_to_burn }`, lending the holding's grant (`with_lent_grant`). The token requires it
+      (`"sender holding must authorize the transfer"`), refuses more than the balance
+      (`"insufficient balance"`), and credits the surplus holding only with the stablecoin
+      (`"recipient holds another token"`);
+   2. **owner@stablecoin → surplus@token**: `Burn { amount: amount_to_burn }`, granting the
+      surplus-holding seed; the token lowers the definition's supply.
 
 The engine emits `StabilityFeeAccrued` and `DebtRepaid { owner, amount_burned,
 normalized_debt_delta }`. The transfer and the burn are sent even when `amount_to_burn` is zero
-(a zero maximum, or a debt-free position); the token accepts both.
+(a zero maximum, or a debt-free position); the token accepts both. Only `amount_to_burn` leaves
+the holding, so a holding with exactly the debt and less than `maximum_amount` repays.
 
-**Why the repayment goes through the surplus holding.** The engine cannot read
+**Why the repayment goes through the surplus holding.** The position cannot read
 `stablecoin_holding`: the caller names it, and the token program burns whatever token a holding
 contains. Burning directly at the caller's holding would let a signed holding of *any* token
 under the same token program — the owner's collateral holding, for instance — erase stablecoin
 debt. A transfer into the surplus holding is refused unless the source holds the stablecoin
-(`"recipient holds another token"`), and the engine then burns from its own holding under its
-own seed. The transfer's credit is delivered before the burn: LEZ delivers a credit to a
-declared public holding right after the sender's sync messages, ahead of the engine's next
-message. The surplus holding is always declared because the burn is a sync message to it
-(§3.3). The same token rule already protects deposits (the vault is a collateral holding, and
-the deposit's `InitializeHolding` forces it to be declared, §10.6) and mints (the credit comes
-from the stablecoin definition).
+(`"recipient holds another token"`), and the position then burns from the surplus holding under
+the program's seed. The transfer's credit is delivered before the burn: LEZ delivers a credit to
+a declared public holding right after the sender's sync messages, ahead of its next message. The
+surplus holding is always declared because the burn is a sync message to it (§3.3). The same
+token rule already protects deposits (the vault is a collateral holding, and the deposit's
+`InitializeHolding` forces it to be declared, §10.6) and mints (the credit comes from the
+stablecoin definition).
 
 ### 10.10 `ClosePosition`
 
@@ -1657,8 +1731,8 @@ addressed, authorized and composed:
 8. **No setup validation by reading.** `Initialize` no longer checks that the collateral definition is a fungible token definition or that an existing oracle has the right owner and pair, and `SetMarketPriceOracle` no longer checks the new oracle account. The collateral is checked when a vault is opened, the pair on every price reply. Unchanged from v0.2.5: both still reject an all-zero oracle program id (`"Market price oracle program must not be the default owner"`).
 9. **Owner and admin messages must be signed root messages.** v0.2.5 accepted any input account marked authorized. Now each such message must be sent by a transaction, to the signer's own stablecoin actor, signed by that account (§9.3). Programs cannot send them.
 10. **No `schema_version`.** v0.2.5's global accounts carried a version byte and rejected legacy layouts. The actor state is new and lives under a new program id; versioning is the append-only `StablecoinState` enum (§4.9).
-11. **Repayment through the surplus holding.** v0.2.5 burned at the user's holding. The engine now transfers the repayment into the surplus holding and burns it there, so only the stablecoin can repay stablecoin debt (§10.9). The repaying holding's account signs for the transfer.
-12. **`Initialize` at the program's own account.** v0.2.5's `initialize_program` took the header as a `deployment_authority` input among nine accounts. `Initialize` is now sent to the program's own actor, signed by it, and creates the token through the surplus relay (§10.1). `collateral_definition_id` and `market_price_oracle_id`, accounts before, are now fields; `token_program_id` is new; the field order differs from v0.2.5's `initialize_program`, so an old encoder cannot be reused.
+11. **Repayment through the surplus holding.** v0.2.5 burned at the user's holding. The position now transfers the repayment into the surplus holding and burns it there, in a `SettleRepay` run after the engine has priced it, so only the stablecoin can repay stablecoin debt (§10.9). The repaying holding's account signs for the transfer, as does the collateral holding's for a deposit or an open; on LEZ `v0.4.0-rc6` the transaction also marks each such holding's token actor `Signer` (§9.5).
+12. **`Initialize` at the program's own account.** v0.2.5's `initialize_program` took the header as a `deployment_authority` input among nine accounts. `Initialize` is now sent to the program's own actor, signed by it, and creates the token with an empty holding on the program account as its initial holding, then initializes the surplus holding (§10.1). `collateral_definition_id` and `market_price_oracle_id`, accounts before, are now fields; `token_program_id` is new; the field order differs from v0.2.5's `initialize_program`, so an old encoder cannot be reused.
 13. **Messages, not instructions.** There are no account lists, no `AccountWithMetadata` inputs, no post-states, no `ChainedCall`s and no `CLOCK_01` account input. Each message is Borsh with named fields; other actors are reached by messages, and the clock by a read (§5.4). The renamed fields: `RepayDebt`'s `amount` is `maximum_amount`; `SetMarketPriceOracle` takes `oracle_account_id` and `oracle_program_id` as fields; position messages name their holdings (`collateral_holding`, `to`, `stablecoin_holding`).
 14. **Vault seed.** The vault's seed pre-image is the owner's account id followed by `"POSITION_VAULT"` (v0.2.5 hashed the position PDA). The three fixed seeds are unchanged, so the engine, the stablecoin definition and the surplus holding (v0.2.5's master holding) keep their v0.2.5 seeds.
 15. **Events are new.** v0.2.5 emitted no program events; the program now emits the eleven events of §11.
@@ -1699,20 +1773,21 @@ addressed, authorized and composed:
 
    | Transaction | Cycles | Share of 10M |
    |---|---:|---:|
-   | `Initialize` | 124,117 | 1.2% |
-   | `OpenPosition` (with collateral) | 116,244 | 1.1% |
-   | `DepositCollateral` (`InitializeHolding` + transfer) | 60,451 | 0.6% |
-   | `GenerateDebt` (no time passed) | 141,744 | 1.4% |
-   | `GenerateDebt` (6 days, surplus mint) | 231,440 | 2.3% |
-   | `RepayDebt` (6 days, surplus mint; transfer + burn) | 249,769 | 2.4% |
-   | `WithdrawCollateral` (with debt, 6 days) | 210,085 | 2.1% |
-   | `AccrueStabilityFee` (6 days, surplus mint) | 156,866 | 1.5% |
-   | `RefreshGlobals { consult_oracle: true }` (6 days, price applied) | 237,886 | 2.3% |
-   | `UpdateRedemptionRate` (1 s after the refresh) | 171,152 | 1.7% |
+   | `Initialize` (definition, program-account holding, surplus holding, engine) | 175,863 | 1.7% |
+   | `OpenPosition` (with collateral; `FundPosition`) | 161,481 | 1.6% |
+   | `DepositCollateral` (`InitializeHolding` + transfer) | 71,747 | 0.7% |
+   | `GenerateDebt` (no time passed) | 157,043 | 1.5% |
+   | `GenerateDebt` (6 days, surplus mint) | 250,150 | 2.5% |
+   | `RepayDebt` (6 days, surplus mint; `SettleRepay`: transfer + burn) | 288,923 | 2.8% |
+   | `WithdrawCollateral` (with debt, 6 days) | 238,486 | 2.3% |
+   | `AccrueStabilityFee` (6 days, surplus mint) | 155,383 | 1.5% |
+   | `RefreshGlobals { consult_oracle: true }` (6 days, price applied) | 239,823 | 2.3% |
+   | `UpdateRedemptionRate` (1 s after the refresh) | 174,792 | 1.7% |
 
    Every transaction is far below the wallet's default `gas_limit` of 2,000,000 and the
    10,000,000 cap, so clients need not raise the default. The heaviest is `RepayDebt`
-   (249,769); the two oracle reads include the `AssertOracleReplied` self-check.
+   (288,923); the two oracle reads include the `AssertOracleReplied` self-check. Measured on LEZ
+   `v0.4.0-rc6` and risc0 3.1.
 7. **Two-step admin / freeze rotation.** `SetAdmin` / `SetFreezeAuthority` rotate in one step.
    A pending-plus-accept pair would protect against a mistyped id.
 8. **Promote `INTEGRAL_CLAMP` and `RATE_DELTA_CLAMP` to admin-tunable.** Constants in v1 to keep
@@ -1730,9 +1805,9 @@ addressed, authorized and composed:
 11. **Liquidation and spending the surplus.** Tracked under RFP-014. Accrued fees are minted into
     the surplus holding (§6.6) and stay there.
 12. **The oracle's code runs in a keeper's transaction.** A price-reading poke executes the
-    configured oracle program inside the keeper's transaction, and a signature authorizes every
-    actor on the signing account for the whole transaction. A keeper should not sign a poke with
-    an account that holds funds; the program needs no signature for pokes (§9.5).
+    configured oracle program inside the keeper's transaction. On LEZ `v0.4.0-rc6` a signature
+    grants only the root call and the engine attaches no grant to `ReadPrice`, so the oracle's
+    code cannot act with the keeper's authorization (§9.5). It can still make the poke fail.
 
 ## 17. Sample scenarios
 
