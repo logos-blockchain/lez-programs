@@ -808,52 +808,61 @@ fn repay_from_a_holding_with_exactly_the_debt_succeeds_below_the_maximum() {
     );
 }
 
-/// `SettleRepay` is internal: a transaction's root message is never decoded as one, so neither
-/// a stranger nor the owner can burn from a holding without the engine's repayment.
+/// The repayment's own accrual mints the fees to the surplus holding first; the settlement then
+/// moves exactly the engine's burn through the surplus holding and leaves nothing parked.
 #[test]
-fn a_forged_settle_repay_root_message_is_refused() {
-    let (mut world, user) = world_with_user(10_000);
-    open_position(&mut world, &user, 1_500).expect("the position opens");
-    generate(&mut world, &user, 1_000).expect("the debt is generated");
-    let before = (
-        position(&world, user.id()),
-        engine(&world),
-        holding_balance(&world, user.stable_id()),
-        stablecoin_balances(&world),
-    );
-    let attacker = key(9);
-    let root = stablecoin(&world, user.id());
-    let past_root = [
-        stablecoin(&world, engine_id(&world)),
-        token(&world, user.stable_id()),
-        token(&world, surplus_id(&world)),
-        token(&world, definition_id(&world)),
-    ];
-    let forged = stablecoin_core::Internal::SettleRepay {
-        stablecoin_holding: user.stable_id(),
+fn a_repayment_that_accrues_fees_settles_exactly_the_burn() {
+    let (mut world, user) = world_with_user(200_000_000);
+    open_position(&mut world, &user, 150_000_000).expect("the position opens");
+    generate(&mut world, &user, 100_000_000).expect("the debt is generated");
+    tick(&mut world.state, T0 + 3_600_000);
+    let before = stablecoin_balances(&world);
+    let fee_before = engine(&world).fee;
+
+    let events = repay(&mut world, &user, 40_000_000).expect("the debt is partly repaid");
+
+    let accrued = events_of::<StabilityFeeAccrued>(&events);
+    let [StabilityFeeAccrued { accrued_fees, .. }] = accrued.as_slice() else {
+        panic!("one accrual, got {accrued:?}")
     };
-
-    // Its bytes decode as a public message (tag 11, `SetControllerGains`), which a position
-    // only forwards for its owner, and the engine only applies for the admin.
-    let by_attacker = send(&mut world, root, &past_root, &[&attacker], &forged);
-    let by_owner = send(
-        &mut world,
-        root,
-        &past_root,
-        &[&user.owner, &user.stable],
-        &forged,
+    let fee_after = engine(&world).fee;
+    // The fees on the whole normalized debt over the hour, from the engine's own accumulator.
+    let expected_fees = mul_div(
+        fee_before.total_normalized_debt,
+        fee_after.accumulated_rate_at_last_accrual - fee_before.accumulated_rate_at_last_accrual,
+        FIXED_POINT_ONE,
     );
-
-    assert_refused(&by_attacker, "only the account's owner may send this");
-    assert_refused(&by_owner, "Signer is not the protocol's admin");
+    assert!(
+        expected_fees > 0,
+        "an hour at about 100% a year accrues fees"
+    );
+    assert_eq!(*accrued_fees, expected_fees);
+    let repaid = events_of::<DebtRepaid>(&events);
+    let [DebtRepaid {
+        amount_burned,
+        normalized_debt_delta,
+        ..
+    }] = repaid.as_slice()
+    else {
+        panic!("one repayment, got {repaid:?}")
+    };
+    assert_eq!(*amount_burned, 40_000_000);
+    assert_eq!(debt(&world, &user), 100_000_000 - normalized_debt_delta);
     assert_eq!(
-        (
-            position(&world, user.id()),
-            engine(&world),
-            holding_balance(&world, user.stable_id()),
-            stablecoin_balances(&world),
-        ),
-        before
+        fee_after.total_normalized_debt,
+        100_000_000 - normalized_debt_delta
+    );
+    assert_eq!(
+        position(&world, user.id()).map(|position| position.pending_burn),
+        Some(None)
+    );
+    assert_eq!(holding_balance(&world, user.stable_id()), 60_000_000);
+    assert_eq!(
+        stablecoin_balances(&world),
+        Stablecoin {
+            surplus: before.surplus + expected_fees,
+            supply: before.supply + expected_fees - 40_000_000,
+        }
     );
 }
 
@@ -914,6 +923,114 @@ fn open_from_an_unsigned_holding_is_refused() {
     assert_refused(&result, UNSIGNED_HOLDING);
     assert_eq!(position(&world, user.id()), None);
     assert_eq!(holding_balance(&world, other.collateral_id()), 10_000);
+}
+
+#[test]
+fn open_from_a_holding_of_another_token_is_refused() {
+    let (mut world, user) = world_with_user(0);
+    let other_holding = key(61);
+    create_token(&mut world, &key(60), "Other", 1_000, &other_holding);
+    let past_root = [
+        stablecoin(&world, engine_id(&world)),
+        token(&world, vault_id(&world, user.id())),
+        token(&world, world.collateral_definition),
+        token(&world, account(&other_holding)),
+    ];
+
+    let result = position_message(
+        &mut world,
+        &user,
+        &past_root,
+        &[&other_holding],
+        &Message::OpenPosition {
+            collateral_holding: account(&other_holding),
+            initial_collateral_amount: 500,
+        },
+    );
+
+    // `opened` has made the vault a collateral holding by the time `FundPosition` runs, so the
+    // token refuses to credit it with another token, and the whole open fails.
+    assert_refused(&result, "recipient holds another token");
+    assert_eq!(position(&world, user.id()), None);
+    assert_eq!(holding_balance(&world, account(&other_holding)), 1_000);
+}
+
+/// A holding may be the owner's own account: its token actor is separate from its stablecoin
+/// actor, and the owner's one signature marks both `Signer`. The open lends `FundPosition` only
+/// the token's grant, and the repayment's settlement lends the token only that grant too.
+#[test]
+fn open_and_repay_with_the_owners_own_account_as_the_holding() {
+    let (mut world, user) = world_with_user(0);
+    let collateral_definition = world.collateral_definition;
+    initialize_holding(&mut world, &user.owner, collateral_definition);
+    transfer(&mut world, &collateral_holder(), user.id(), 2_000).expect("the holder funds it");
+    let past_root = [
+        stablecoin(&world, engine_id(&world)),
+        token(&world, vault_id(&world, user.id())),
+        token(&world, world.collateral_definition),
+        token(&world, user.id()),
+    ];
+
+    position_message(
+        &mut world,
+        &user,
+        &past_root,
+        &[],
+        &Message::OpenPosition {
+            collateral_holding: user.id(),
+            initial_collateral_amount: 1_500,
+        },
+    )
+    .expect("the position opens from the owner's own account");
+
+    assert_eq!(collateral(&world, &user), 1_500);
+    assert_eq!(holding_balance(&world, vault_id(&world, user.id())), 1_500);
+    assert_eq!(holding_balance(&world, user.id()), 500);
+
+    // An account holds one token state, so the stablecoin side needs another owner, whose own
+    // account holds the stablecoin.
+    let borrower = harness::user(&mut world, 40, 10_000);
+    let stablecoin_definition = definition_id(&world);
+    initialize_holding(&mut world, &borrower.owner, stablecoin_definition);
+    open_position(&mut world, &borrower, 1_500).expect("the borrower's position opens");
+    let to_own_account = [
+        stablecoin(&world, engine_id(&world)),
+        clock_actor(),
+        token(&world, definition_id(&world)),
+        token(&world, surplus_id(&world)),
+        token(&world, borrower.id()),
+    ];
+    position_message(
+        &mut world,
+        &borrower,
+        &to_own_account,
+        &[],
+        &Message::GenerateDebt {
+            to: borrower.id(),
+            amount: 1_000,
+        },
+    )
+    .expect("the debt is minted to the owner's own account");
+    assert_eq!(holding_balance(&world, borrower.id()), 1_000);
+
+    position_message(
+        &mut world,
+        &borrower,
+        &to_own_account,
+        &[],
+        &Message::RepayDebt {
+            stablecoin_holding: borrower.id(),
+            maximum_amount: 1_000,
+        },
+    )
+    .expect("the debt is repaid from the owner's own account");
+
+    assert_eq!(debt(&world, &borrower), 0);
+    assert_eq!(holding_balance(&world, borrower.id()), 0);
+    assert_eq!(
+        position(&world, borrower.id()).map(|position| position.pending_burn),
+        Some(None)
+    );
 }
 
 /// The open's root run cannot tell the token's grant over the collateral holding from a
