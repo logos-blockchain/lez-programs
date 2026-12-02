@@ -14,11 +14,12 @@ use std::collections::BTreeMap;
 use borsh::{BorshDeserialize, BorshSerialize};
 use clock_core::clock_actor;
 use integration_test_methods::PRICE_SOURCE_ELF;
-use integration_tests::{account, deploy_at, key, submit, with_clock};
+use integration_tests::{account, deploy_at, key, submit, with_clock, TestSigner};
 use lee::{
     error::LeeError,
-    public_transaction::{Message as TransactionMessage, WitnessSet},
-    PrivateKey, PublicTransaction, V03State,
+    public_transaction::Message as TransactionMessage,
+    test_utils::{signed_by, witness_for},
+    PublicTransaction, V03State,
 };
 use lee_core::{
     account::{AccountId, Actor},
@@ -61,15 +62,15 @@ pub struct World {
     pub stablecoin: AccountId,
     pub token: AccountId,
     pub oracle: AccountId,
-    pub program_key: PrivateKey,
-    pub admin: PrivateKey,
-    pub freeze_authority: PrivateKey,
+    pub program_key: TestSigner,
+    pub admin: TestSigner,
+    pub freeze_authority: TestSigner,
     pub collateral_definition: AccountId,
     pub observer: Option<Observer>,
 }
 
 /// The key whose account holds the whole collateral supply.
-pub fn collateral_holder() -> PrivateKey {
+pub fn collateral_holder() -> TestSigner {
     key(5)
 }
 
@@ -133,24 +134,29 @@ pub fn vault_id(world: &World, owner: AccountId) -> AccountId {
 // ── Sending ──────────────────────────────────────────────────────────────────────
 
 /// A public transaction with `message` to `root`, declaring `declared` and signed by `signers`
-/// at their current nonces (what `integration_tests::submit` builds).
+/// at their current nonces (what `integration_tests::submit` builds). Each declared actor of a
+/// signer's account is marked `Signer`: LEZ grants the root call only the actors so marked.
 pub fn transaction(
     state: &V03State,
     root: Actor,
     declared: &[Actor],
-    signers: &[&PrivateKey],
+    signers: &[&TestSigner],
     message: &impl BorshSerialize,
 ) -> PublicTransaction {
     let nonces: BTreeMap<_, _> = signers
         .iter()
-        .map(|key| {
-            let id = account(key);
+        .map(|signer| {
+            let id = signer.account_id();
             (id, state.get_account_by_id(id).nonce)
         })
         .collect();
-    let message = TransactionMessage::try_new(root, declared.iter().copied(), nonces, message)
+    let declared = signed_by(
+        declared.iter().copied(),
+        signers.iter().map(|signer| signer.account_id()),
+    );
+    let message = TransactionMessage::try_new(root, declared, nonces, message)
         .expect("the transaction message encodes");
-    let witness_set = WitnessSet::for_message(&message, signers);
+    let witness_set = witness_for(&message, signers);
     PublicTransaction::new(message, witness_set)
 }
 
@@ -160,7 +166,7 @@ pub fn send(
     world: &mut World,
     root: Actor,
     past_root: &[Actor],
-    signers: &[&PrivateKey],
+    signers: &[&TestSigner],
     message: &impl BorshSerialize,
 ) -> Result<Vec<TransactionEvent>, LeeError> {
     let mut declared = vec![root];
@@ -184,10 +190,10 @@ pub fn send(
 /// A fixed-supply token at `definition`'s account, its supply in `holder`'s account.
 pub fn create_token(
     world: &mut World,
-    definition: &PrivateKey,
+    definition: &TestSigner,
     name: &str,
     supply: u128,
-    holder: &PrivateKey,
+    holder: &TestSigner,
 ) {
     let root = token(world, account(definition));
     let declared = [root, token(world, account(holder))];
@@ -207,7 +213,7 @@ pub fn create_token(
 }
 
 /// A zero holding of `definition` on `holding`'s account.
-pub fn initialize_holding(world: &mut World, holding: &PrivateKey, definition: AccountId) {
+pub fn initialize_holding(world: &mut World, holding: &TestSigner, definition: AccountId) {
     let root = token(world, account(holding));
     let declared = [root, token(world, definition)];
     submit(
@@ -223,7 +229,7 @@ pub fn initialize_holding(world: &mut World, holding: &PrivateKey, definition: A
 /// A token transfer from `from`'s holding, signed by it.
 pub fn transfer(
     world: &mut World,
-    from: &PrivateKey,
+    from: &TestSigner,
     to: AccountId,
     amount: u128,
 ) -> Result<Vec<TransactionEvent>, LeeError> {
@@ -264,18 +270,21 @@ pub fn initialize_args(world: &World) -> InitializeArgs {
     }
 }
 
-/// Every actor an `Initialize` reaches, past the root.
+/// Every actor an `Initialize` reaches, past the root: the definition, the program account's
+/// own stablecoin holding (its initial holding, signed as the root is), the surplus holding, the
+/// engine and the clock.
 pub fn initialize_actors(world: &World) -> Vec<Actor> {
     vec![
-        stablecoin(world, surplus_id(world)),
         token(world, definition_id(world)),
+        token(world, world.stablecoin),
         token(world, surplus_id(world)),
         stablecoin(world, engine_id(world)),
         clock_actor(),
     ]
 }
 
-/// `Initialize` at the program account, signed by it.
+/// `Initialize` at the program account, signed by it: the signature authorizes both
+/// `program@stablecoin` (the root) and `program@token` (the initial holding).
 pub fn try_initialize(world: &mut World) -> Result<Vec<TransactionEvent>, LeeError> {
     let root = stablecoin(world, world.stablecoin);
     let past_root = initialize_actors(world);
@@ -339,7 +348,7 @@ pub fn update_redemption_rate(world: &mut World) -> Result<Vec<TransactionEvent>
 /// the clock.
 pub fn seat(
     world: &mut World,
-    seat: &PrivateKey,
+    seat: &TestSigner,
     message: &Message,
 ) -> Result<Vec<TransactionEvent>, LeeError> {
     let root = stablecoin(world, account(seat));
@@ -373,11 +382,11 @@ pub fn unfreeze(world: &mut World) {
 /// collateral and the stablecoin in two more accounts.
 pub struct User {
     /// The position lives on this account.
-    pub owner: PrivateKey,
+    pub owner: TestSigner,
     /// A collateral holding.
-    pub collateral: PrivateKey,
+    pub collateral: TestSigner,
     /// A stablecoin holding.
-    pub stable: PrivateKey,
+    pub stable: TestSigner,
 }
 
 impl User {
@@ -422,7 +431,7 @@ pub fn position_message(
     world: &mut World,
     user: &User,
     past_root: &[Actor],
-    also: &[&PrivateKey],
+    also: &[&TestSigner],
     message: &Message,
 ) -> Result<Vec<TransactionEvent>, LeeError> {
     let root = stablecoin(world, user.id());
@@ -459,7 +468,7 @@ pub fn open_position(
 pub fn deposit_from(
     world: &mut World,
     user: &User,
-    holding: &PrivateKey,
+    holding: &TestSigner,
     amount: u128,
 ) -> Result<Vec<TransactionEvent>, LeeError> {
     let past_root = [
@@ -539,7 +548,7 @@ pub fn generate(
 pub fn repay_from(
     world: &mut World,
     user: &User,
-    holding: &PrivateKey,
+    holding: &TestSigner,
     maximum_amount: u128,
 ) -> Result<Vec<TransactionEvent>, LeeError> {
     let past_root = [
@@ -585,7 +594,7 @@ enum SourceMessage {
     },
 }
 
-fn source_key() -> PrivateKey {
+fn source_key() -> TestSigner {
     key(20)
 }
 

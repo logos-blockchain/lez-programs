@@ -11,7 +11,11 @@ use clock_core::clock_actor;
 use harness::*;
 use integration_tests::{account, assert_refused, key, tick};
 use lee::error::{InvalidProgramBehaviorError, LeeError};
-use lee_core::{account::AccountId, execution_state::ExecutionError, program::TransactionEvent};
+use lee_core::{
+    account::{AccountId, Actor},
+    execution_state::ExecutionError,
+    program::TransactionEvent,
+};
 use stablecoin_core::{
     event::{DebtRepaid, RedemptionRateUpdated, StabilityFeeAccrued},
     math::mul_div,
@@ -106,6 +110,58 @@ fn initialize_creates_the_engine_and_the_stablecoin_token() {
 }
 
 #[test]
+fn initialize_gives_the_program_account_an_empty_holding_and_initializes_the_surplus() {
+    let mut world = world();
+    initialize(&mut world);
+
+    // The program account is the definition's initial holding, of an empty supply: a PDA cannot
+    // sign, so the surplus holding cannot be the initial holding any more.
+    assert_eq!(
+        holding(&world, world.stablecoin),
+        token_core::TokenHolding {
+            definition_id: definition_id(&world),
+            balance: 0,
+        }
+    );
+    assert_eq!(
+        holding(&world, surplus_id(&world)),
+        token_core::TokenHolding {
+            definition_id: definition_id(&world),
+            balance: 0,
+        }
+    );
+}
+
+#[test]
+fn initialize_without_the_program_accounts_holding_declared_is_refused() {
+    let mut world = world();
+    let root = stablecoin(&world, world.stablecoin);
+    let holding = token(&world, world.stablecoin);
+    let past_root: Vec<_> = initialize_actors(&world)
+        .into_iter()
+        .filter(|actor| *actor != holding)
+        .collect();
+    let message = Message::from(initialize_args(&world));
+    let program_key = world.program_key.clone();
+
+    let result = send(&mut world, root, &past_root, &[&program_key], &message);
+
+    // The root run holds a grant only over the actors the transaction marks as signers, so it
+    // cannot lend the token one over the program account's holding.
+    assert!(
+        matches!(
+            &result,
+            Err(LeeError::InvalidProgramBehavior(InvalidProgramBehaviorError::Execution(
+                ExecutionError::UnheldGrant { actor }
+            ))) if *actor == holding
+        ),
+        "expected the holding's grant to be unheld, got {result:?}"
+    );
+    assert_eq!(stablecoin_state(&world, engine_id(&world)), None);
+    assert_eq!(token_state(&world, definition_id(&world)), None);
+}
+
+#[test]
 fn initialize_signed_by_anyone_else_is_refused() {
     let mut world = world();
     let other = key(9);
@@ -128,8 +184,8 @@ fn initialize_twice_is_refused() {
 
     let result = try_initialize(&mut world);
 
-    // The program account's first message is the token relay, so the token's `NewDefinition`
-    // at the existing definition fails before the engine sees `InitializeEngine`.
+    // The program account's first message is the token's `NewDefinition`, which fails at the
+    // existing definition before the engine sees `InitializeEngine`.
     assert_refused(&result, "definition account must be empty");
     assert_eq!(engine(&world), before);
     assert_eq!(definition(&world, definition_id(&world)), definition_before);
@@ -584,7 +640,8 @@ fn a_zero_generate_and_a_zero_repay_change_nothing() {
     };
     let before = snapshot(&world);
 
-    // The token accepts a zero mint, a zero transfer and a zero burn, so the engine sends them.
+    // The token accepts a zero mint, a zero transfer and a zero burn, so the stablecoin still
+    // sends them.
     generate(&mut world, &user, 0).expect("a zero generate succeeds");
     assert_eq!(snapshot(&world), before);
     repay(&mut world, &user, 0).expect("a zero repay succeeds");
@@ -623,6 +680,24 @@ fn repay_with_a_holding_of_another_token_is_refused() {
 /// sends to a caller-named holding.
 const UNSIGNED_HOLDING: &str = "sender holding must authorize the transfer";
 
+/// A repayment whose holding did not sign: the position's root run attaches the grant over the
+/// holding to its `SettleRepay`, and LEZ refuses a grant the sender does not hold.
+fn assert_unheld_holding_grant<T: std::fmt::Debug>(
+    world: &World,
+    result: &Result<T, LeeError>,
+    holding: AccountId,
+) {
+    assert!(
+        matches!(
+            result,
+            Err(LeeError::InvalidProgramBehavior(InvalidProgramBehaviorError::Execution(
+                ExecutionError::UnheldGrant { actor }
+            ))) if *actor == token(world, holding)
+        ),
+        "expected the holding's grant to be unheld, got {result:?}"
+    );
+}
+
 #[test]
 fn repay_from_the_surplus_holding_is_refused() {
     let (mut world, user) = world_with_user(200_000_000);
@@ -652,9 +727,9 @@ fn repay_from_the_surplus_holding_is_refused() {
         },
     );
 
-    // The transfer out of the surplus holding carries no seed and a PDA cannot sign, so the
-    // protocol's fees cannot be burned against the caller's debt.
-    assert_refused(&result, UNSIGNED_HOLDING);
+    // A PDA cannot sign, so no transaction grants the surplus holding and the settlement cannot
+    // carry its grant: the protocol's fees cannot be burned against the caller's debt.
+    assert_unheld_holding_grant(&world, &result, surplus);
     assert_eq!(debt(&world, &user), 100_000_000);
     assert_eq!(engine(&world).fee.total_normalized_debt, 100_000_000);
     assert_eq!(stablecoin_balances(&world), before);
@@ -688,12 +763,98 @@ fn repay_from_another_users_holding_is_refused() {
         },
     );
 
-    assert_refused(&result, UNSIGNED_HOLDING);
+    assert_unheld_holding_grant(&world, &result, other.stable_id());
     assert_eq!(debt(&world, &user), 1_000);
     assert_eq!(debt(&world, &other), 1_000);
     assert_eq!(holding_balance(&world, other.stable_id()), 1_000);
     assert_eq!(engine(&world).fee.total_normalized_debt, 2_000);
     assert_eq!(stablecoin_balances(&world), stablecoin_before);
+}
+
+/// The point of `SettleRepay`: the engine burns what the debt costs, which may be less than
+/// the maximum the owner authorized, and only that leaves the holding.
+#[test]
+fn repay_from_a_holding_with_exactly_the_debt_succeeds_below_the_maximum() {
+    let (mut world, user) = world_with_user(10_000);
+    open_position(&mut world, &user, 1_500).expect("the position opens");
+    generate(&mut world, &user, 1_000).expect("the debt is generated");
+    assert_eq!(holding_balance(&world, user.stable_id()), 1_000);
+    let before = stablecoin_balances(&world);
+
+    // No time has passed: the debt costs exactly the 1_000 the holding holds.
+    let events = repay(&mut world, &user, 5_000).expect("the debt is repaid");
+
+    assert_eq!(
+        events_of::<DebtRepaid>(&events),
+        vec![DebtRepaid {
+            owner: user.id(),
+            amount_burned: 1_000,
+            normalized_debt_delta: 1_000,
+        }]
+    );
+    assert_eq!(holding_balance(&world, user.stable_id()), 0);
+    assert_eq!(debt(&world, &user), 0);
+    assert_eq!(
+        position(&world, user.id()).map(|position| position.pending_burn),
+        Some(None)
+    );
+    assert_eq!(engine(&world).fee.total_normalized_debt, 0);
+    assert_eq!(
+        stablecoin_balances(&world),
+        Stablecoin {
+            surplus: before.surplus,
+            supply: before.supply - 1_000,
+        }
+    );
+}
+
+/// `SettleRepay` is internal: a transaction's root message is never decoded as one, so neither
+/// a stranger nor the owner can burn from a holding without the engine's repayment.
+#[test]
+fn a_forged_settle_repay_root_message_is_refused() {
+    let (mut world, user) = world_with_user(10_000);
+    open_position(&mut world, &user, 1_500).expect("the position opens");
+    generate(&mut world, &user, 1_000).expect("the debt is generated");
+    let before = (
+        position(&world, user.id()),
+        engine(&world),
+        holding_balance(&world, user.stable_id()),
+        stablecoin_balances(&world),
+    );
+    let attacker = key(9);
+    let root = stablecoin(&world, user.id());
+    let past_root = [
+        stablecoin(&world, engine_id(&world)),
+        token(&world, user.stable_id()),
+        token(&world, surplus_id(&world)),
+        token(&world, definition_id(&world)),
+    ];
+    let forged = stablecoin_core::Internal::SettleRepay {
+        stablecoin_holding: user.stable_id(),
+    };
+
+    // Its bytes decode as a public message (tag 11, `SetControllerGains`), which a position
+    // only forwards for its owner, and the engine only applies for the admin.
+    let by_attacker = send(&mut world, root, &past_root, &[&attacker], &forged);
+    let by_owner = send(
+        &mut world,
+        root,
+        &past_root,
+        &[&user.owner, &user.stable],
+        &forged,
+    );
+
+    assert_refused(&by_attacker, "only the account's owner may send this");
+    assert_refused(&by_owner, "Signer is not the protocol's admin");
+    assert_eq!(
+        (
+            position(&world, user.id()),
+            engine(&world),
+            holding_balance(&world, user.stable_id()),
+            stablecoin_balances(&world),
+        ),
+        before
+    );
 }
 
 #[test]
@@ -753,6 +914,39 @@ fn open_from_an_unsigned_holding_is_refused() {
     assert_refused(&result, UNSIGNED_HOLDING);
     assert_eq!(position(&world, user.id()), None);
     assert_eq!(holding_balance(&world, other.collateral_id()), 10_000);
+}
+
+/// The open's root run cannot tell the token's grant over the collateral holding from a
+/// look-alike's, so it lends `FundPosition` every grant over that account. The transfer goes to
+/// the holding at the position's own token program, so a look-alike actor under another program,
+/// marked as a signer, cannot credit collateral that never arrived.
+#[test]
+fn open_with_a_look_alike_holding_cannot_credit_collateral() {
+    let (mut world, user) = world_with_user(0);
+    let look_alike = Actor::new(user.collateral_id(), SOURCE);
+    let past_root = [
+        stablecoin(&world, engine_id(&world)),
+        token(&world, vault_id(&world, user.id())),
+        token(&world, world.collateral_definition),
+        look_alike,
+        token(&world, user.collateral_id()),
+    ];
+
+    // The holding signs, so both its actors are signers; its token holding is empty.
+    let result = position_message(
+        &mut world,
+        &user,
+        &past_root,
+        &[&user.collateral],
+        &Message::OpenPosition {
+            collateral_holding: user.collateral_id(),
+            initial_collateral_amount: 500,
+        },
+    );
+
+    assert_refused(&result, "insufficient balance");
+    assert_eq!(position(&world, user.id()), None);
+    assert_eq!(holding_balance(&world, user.collateral_id()), 0);
 }
 
 // ── Admin ────────────────────────────────────────────────────────────────────────
