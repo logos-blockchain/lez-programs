@@ -485,6 +485,12 @@ versioning; the state carries no version field. `Internal` messages and `Pending
 exception: neither outlives a transaction (`pending` is `None` between transactions, §7
 invariant 12), so their variants and fields may change.
 
+**This layout needs a fresh deployment.** The LEZ `v0.4.0-rc6` port appended `pending_burn` to
+`Position` (§4.6) in place. A position stored by an earlier actor-model build of this program
+lacks that field and no longer decodes (`"stablecoin state must decode"`), which would fail
+every message to it. Deploy this build to a fresh header and initialize it; do not upgrade an
+earlier actor-model deployment in place.
+
 The IDL, `artifacts/stablecoin-idl.json`, is generated from `stablecoin_core` by `make idl` and
 lists the messages, the state types and the events.
 
@@ -987,11 +993,11 @@ requesting account from the sender (§9.3).
 |---|---|---|
 | `InitializeEngine(InitializeArgs)` | program account → engine | write the engine (§10.1) |
 | `Admin(AdminAction)` | seat → engine | one of the eleven seat messages, with the same fields (§10.11) |
-| `OpenRequest { collateral_holding, initial_collateral_amount }` | position → engine | §10.5 |
+| `OpenRequest { initial_collateral_amount }` | position → engine | §10.5 |
 | `GenerateDebtRequest { amount, to, collateral_amount, normalized_debt_amount }` | position → engine | §10.8 |
 | `RepayDebtRequest { maximum_amount, normalized_debt_amount }` | position → engine | §10.9 |
 | `WithdrawRequest { amount, to, collateral_after, normalized_debt_amount }` | position → engine | §10.7 |
-| `OpenApproved { token_program_id, collateral_definition_id, collateral_holding, initial_collateral_amount }` | engine → position | §10.5 |
+| `OpenApproved { token_program_id, collateral_definition_id, initial_collateral_amount }` | engine → position | §10.5 |
 | `DebtGenerated { normalized_debt_delta }` | engine → position | §10.8 |
 | `DebtRepaid { normalized_debt_delta, amount_to_burn }` | engine → position | §10.9 |
 | `WithdrawApproved { amount, to }` | engine → position | §10.7 |
@@ -1220,8 +1226,14 @@ makes every `OpenPosition` fail (the token refuses the vault's `InitializeHoldin
 `"receiver is not a token definition"`). A mistyped id that is a real definition of another
 token is accepted: positions open and that token silently becomes the collateral. A wrong pair
 makes every price reply unusable. The oracle may not exist yet ("Day 0", §3.2). The admin need not
-sign; the program account has no rights after `Initialize`, and its empty stablecoin holding
-is an ordinary holding.
+sign; the program account has no rights after `Initialize`.
+
+**The program account's token actor.** `Initialize` leaves an empty stablecoin holding at
+`program@token`, and the token's `NewDefinition` event names the program account as the initial
+holding (§11). The program never uses it again, but it stays a stablecoin holding: the header
+account's token actor can hold no other token afterwards. It must be empty before `Initialize`,
+or the token refuses with `"holding account must be empty"`; only the header's key can create
+anything there.
 
 ### 10.2 `AccrueStabilityFee`
 
@@ -1319,15 +1331,16 @@ account, with `collateral_holding@token` marked `Signer` (§9.5).
 
 1. **owner@stablecoin** must have no stablecoin state (`"this actor is the engine"`,
    `"this account already has a position"`), and the owner check (`"only the account's owner may send this"`). Its state is not changed yet. It sends, in this order:
-   1. **owner → engine**: `OpenRequest { collateral_holding, initial_collateral_amount }`;
+   1. **owner → engine**: `OpenRequest { initial_collateral_amount }`;
    2. if `initial_collateral_amount > 0`, **owner → owner@stablecoin**:
       `FundPosition { collateral_holding, amount: initial_collateral_amount }`, attaching every
-      grant the root run holds over an actor on `collateral_holding`'s account. The root run
-      cannot address the transfer itself: it does not know the token program yet, which arrives
-      with the engine's approval.
+      grant the root run holds over an actor on `collateral_holding`'s account under another
+      program than the stablecoin (so, when the holding is the owner's own account, never the
+      grant over the position itself). The root run cannot address the transfer itself: it does
+      not know the token program yet, which arrives with the engine's approval.
 2. **engine**, on `OpenRequest`: refuses while frozen (`"Protocol is frozen"`). No clock.
 3. **engine → owner@stablecoin** (the sender): `OpenApproved { token_program_id,
-   collateral_definition_id, collateral_holding, initial_collateral_amount }`. The position checks
+   collateral_definition_id, initial_collateral_amount }`. The position checks
    it still has no state and that the sender is the engine (`"only the engine may send this"`),
    and writes `Position { token_program_id, collateral_definition_id, collateral_amount:
    initial_collateral_amount, normalized_debt_amount: 0, pending_burn: None }`.
@@ -1683,6 +1696,9 @@ lists them with their fields.
 
 `ResetRedemptionRateController` emits no event. The token program emits its own events
 (`NewDefinition`, `Transferred`, `Minted`, `Burned`) for the token messages the stablecoin sends.
+The token's `NewDefinition` event from `Initialize` names the **program account** as the initial
+`holding`, not the surplus holding: the surplus holding is `compute_surplus_holding_pda` (§3.1),
+initialized right after (§10.1). Indexers should not read the surplus from that event.
 
 ## 12. Edge cases
 
@@ -1773,20 +1789,20 @@ addressed, authorized and composed:
 
    | Transaction | Cycles | Share of 10M |
    |---|---:|---:|
-   | `Initialize` (definition, program-account holding, surplus holding, engine) | 175,863 | 1.7% |
-   | `OpenPosition` (with collateral; `FundPosition`) | 161,481 | 1.6% |
-   | `DepositCollateral` (`InitializeHolding` + transfer) | 71,747 | 0.7% |
-   | `GenerateDebt` (no time passed) | 157,043 | 1.5% |
-   | `GenerateDebt` (6 days, surplus mint) | 250,150 | 2.5% |
-   | `RepayDebt` (6 days, surplus mint; `SettleRepay`: transfer + burn) | 288,923 | 2.8% |
-   | `WithdrawCollateral` (with debt, 6 days) | 238,486 | 2.3% |
-   | `AccrueStabilityFee` (6 days, surplus mint) | 155,383 | 1.5% |
-   | `RefreshGlobals { consult_oracle: true }` (6 days, price applied) | 239,823 | 2.3% |
-   | `UpdateRedemptionRate` (1 s after the refresh) | 174,792 | 1.7% |
+   | `Initialize` (definition, program-account holding, surplus holding, engine) | 175,921 | 1.7% |
+   | `OpenPosition` (with collateral; `FundPosition`) | 160,319 | 1.6% |
+   | `DepositCollateral` (`InitializeHolding` + transfer) | 71,755 | 0.7% |
+   | `GenerateDebt` (no time passed) | 157,226 | 1.5% |
+   | `GenerateDebt` (6 days, surplus mint) | 250,333 | 2.5% |
+   | `RepayDebt` (6 days, surplus mint; `SettleRepay`: transfer + burn) | 289,199 | 2.8% |
+   | `WithdrawCollateral` (with debt, 6 days) | 238,668 | 2.3% |
+   | `AccrueStabilityFee` (6 days, surplus mint) | 155,391 | 1.5% |
+   | `RefreshGlobals { consult_oracle: true }` (6 days, price applied) | 239,915 | 2.3% |
+   | `UpdateRedemptionRate` (1 s after the refresh) | 174,884 | 1.7% |
 
    Every transaction is far below the wallet's default `gas_limit` of 2,000,000 and the
    10,000,000 cap, so clients need not raise the default. The heaviest is `RepayDebt`
-   (288,923); the two oracle reads include the `AssertOracleReplied` self-check. Measured on LEZ
+   (289,199); the two oracle reads include the `AssertOracleReplied` self-check. Measured on LEZ
    `v0.4.0-rc6` and risc0 3.1.
 7. **Two-step admin / freeze rotation.** `SetAdmin` / `SetFreezeAuthority` rotate in one step.
    A pending-plus-accept pair would protect against a mistyped id.
