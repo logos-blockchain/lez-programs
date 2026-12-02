@@ -313,7 +313,6 @@ pub enum Internal {
     Admin(AdminAction),
     // Position to engine.
     OpenRequest {
-        collateral_holding: AccountId,
         initial_collateral_amount: u128,
     },
     GenerateDebtRequest {
@@ -336,7 +335,6 @@ pub enum Internal {
     OpenApproved {
         token_program_id: AccountId,
         collateral_definition_id: AccountId,
-        collateral_holding: AccountId,
         initial_collateral_amount: u128,
     },
     DebtGenerated {
@@ -691,6 +689,26 @@ mod tests {
             debt_ceiling: 0,
         };
         assert_eq!(tag(&Internal::InitializeEngine(args)), Some(0));
+        assert_eq!(
+            borsh::to_vec(&Internal::OpenRequest {
+                initial_collateral_amount: 1,
+            })
+            .unwrap(),
+            [vec![2_u8], 1_u128.to_le_bytes().to_vec()].concat()
+        );
+        let mut approved = vec![6_u8];
+        approved.extend([0_u8; 32]);
+        approved.extend([0_u8; 32]);
+        approved.extend(1_u128.to_le_bytes());
+        assert_eq!(
+            borsh::to_vec(&Internal::OpenApproved {
+                token_program_id: zero,
+                collateral_definition_id: zero,
+                initial_collateral_amount: 1,
+            })
+            .unwrap(),
+            approved
+        );
         assert_eq!(
             tag(&Internal::RepayDebtRequest {
                 maximum_amount: 1,

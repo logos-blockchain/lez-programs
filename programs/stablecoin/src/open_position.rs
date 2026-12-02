@@ -31,8 +31,9 @@ use crate::{checks, engine_actor, engine_state, position_state, program_id, save
 /// then fund it with `initial_collateral_amount` from `collateral_holding` in a later run (no
 /// funding when it is zero).
 ///
-/// The funding carries every grant this run holds over `collateral_holding`'s account, whatever
-/// its program; this run holds the token's when the transaction marks the holding as a signer.
+/// The funding carries every grant this run holds over `collateral_holding`'s account under
+/// another program than this one; this run holds the token's when the transaction marks the
+/// holding as a signer.
 ///
 /// # Panics
 /// - `"this actor is the engine"` when the receiver holds engine state.
@@ -48,18 +49,18 @@ pub(crate) fn open_position(
     let response = Response::keep_state().send_sync(
         engine_actor(input),
         &Internal::OpenRequest {
-            collateral_holding,
             initial_collateral_amount,
         },
     );
     if initial_collateral_amount == 0 {
         return response;
     }
-    let holding_grants = input
-        .grants
-        .iter()
-        .copied()
-        .filter(|grant| grant.account_id == collateral_holding);
+    // Never this program's own grants: when the holding is the owner's own account, the grant
+    // over the position itself stays behind.
+    let holding_grants = input.grants.iter().copied().filter(|grant| {
+        grant.account_id == collateral_holding
+            && grant.program_account_id != input.receiver.program_account_id
+    });
     response.send(
         SyncMessage::new(
             input.receiver,
@@ -82,7 +83,6 @@ pub(crate) fn open_position(
 pub(crate) fn approve(
     input: &ReceiveInput,
     from: Actor,
-    collateral_holding: AccountId,
     initial_collateral_amount: u128,
 ) -> Response {
     let parameters = engine_state(input).parameters;
@@ -92,7 +92,6 @@ pub(crate) fn approve(
         &Internal::OpenApproved {
             token_program_id: parameters.token_program_id,
             collateral_definition_id: parameters.collateral_definition_id,
-            collateral_holding,
             initial_collateral_amount,
         },
     )
@@ -219,7 +218,6 @@ mod tests {
             false,
             Some(&StablecoinState::Engine(engine_state.clone())),
             &Internal::OpenRequest {
-                collateral_holding: HOLDING,
                 initial_collateral_amount: 500,
             },
         )
@@ -238,7 +236,6 @@ mod tests {
             &Internal::OpenApproved {
                 token_program_id: TOKEN,
                 collateral_definition_id: COLLATERAL_DEFINITION,
-                collateral_holding: HOLDING,
                 initial_collateral_amount,
             },
         )
@@ -278,7 +275,6 @@ mod tests {
 
     fn open_request(initial_collateral_amount: u128) -> Internal {
         Internal::OpenRequest {
-            collateral_holding: HOLDING,
             initial_collateral_amount,
         }
     }
@@ -325,7 +321,7 @@ mod tests {
         );
     }
 
-    /// Every grant over the holding's account goes along, whatever its program: the root run
+    /// Every grant over the holding's account under another program goes along: the root run
     /// cannot tell which is the token's. Grants over other accounts stay behind.
     #[test]
     fn the_owner_lends_every_grant_over_the_holdings_account_and_nothing_else() {
@@ -342,6 +338,37 @@ mod tests {
             panic!("the request and the funding")
         };
         assert_eq!(fund.grants, [token(HOLDING), outsider(HOLDING)].into());
+    }
+
+    /// The collateral holding is the owner's own account: its one signature grants both actors,
+    /// and only the token's goes along, never the grant over the position itself.
+    #[test]
+    fn with_the_owners_own_account_as_the_holding_only_the_tokens_grant_goes_along() {
+        let response = run_granted(
+            stablecoin(OWNER),
+            None,
+            &[stablecoin(OWNER), token(OWNER)],
+            None,
+            &Message::OpenPosition {
+                collateral_holding: OWNER,
+                initial_collateral_amount: 500,
+            },
+        );
+        assert_eq!(
+            response,
+            Response::keep_state()
+                .send_sync(engine(), &open_request(500))
+                .send(
+                    SyncMessage::new(
+                        stablecoin(OWNER),
+                        &Internal::FundPosition {
+                            collateral_holding: OWNER,
+                            amount: 500,
+                        },
+                    )
+                    .with_grants([token(OWNER)])
+                )
+        );
     }
 
     /// The token then refuses the transfer ("sender holding must authorize the transfer").
@@ -387,7 +414,6 @@ mod tests {
                 &Internal::OpenApproved {
                     token_program_id: TOKEN,
                     collateral_definition_id: COLLATERAL_DEFINITION,
-                    collateral_holding: HOLDING,
                     initial_collateral_amount: 500,
                 },
             )

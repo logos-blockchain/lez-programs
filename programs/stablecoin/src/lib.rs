@@ -71,14 +71,8 @@ fn handle_internal(input: &ReceiveInput) -> Response {
         }
         Internal::Admin(action) => admin::apply(input, sender(input), action),
         Internal::OpenRequest {
-            collateral_holding,
             initial_collateral_amount,
-        } => open_position::approve(
-            input,
-            sender(input),
-            collateral_holding,
-            initial_collateral_amount,
-        ),
+        } => open_position::approve(input, sender(input), initial_collateral_amount),
         Internal::GenerateDebtRequest {
             amount,
             to,
@@ -109,11 +103,9 @@ fn handle_internal(input: &ReceiveInput) -> Response {
             collateral_after,
             normalized_debt_amount,
         ),
-        // `collateral_holding` is unused here: `FundPosition` carries it.
         Internal::OpenApproved {
             token_program_id,
             collateral_definition_id,
-            collateral_holding: _,
             initial_collateral_amount,
         } => open_position::opened(
             input,
@@ -364,6 +356,76 @@ mod tests {
             None,
             &Message::AccrueStabilityFee,
         );
+    }
+
+    /// A root message has no sender, so it is never read as an [`Internal`]. The bytes of
+    /// `SettleRepay` happen to decode as tag 11, `SetControllerGains`: unsigned, the owner check
+    /// refuses it.
+    #[test]
+    #[should_panic(expected = "only the account's owner may send this")]
+    fn a_root_settle_repay_is_read_as_a_public_message_and_refused_unsigned() {
+        let _ = run(
+            stablecoin(OWNER),
+            None,
+            false,
+            Some(&settled_position()),
+            &Internal::SettleRepay {
+                stablecoin_holding: HOLDING,
+            },
+        );
+    }
+
+    /// Signed by the owner, the same bytes are only forwarded to the engine as a seat message,
+    /// which the engine refuses from anyone but the admin. No token message is sent, and the
+    /// position is not changed.
+    #[test]
+    fn a_signed_root_settle_repay_only_forwards_a_seat_message() {
+        let response = run(
+            stablecoin(OWNER),
+            None,
+            true,
+            Some(&settled_position()),
+            &Internal::SettleRepay {
+                stablecoin_holding: HOLDING,
+            },
+        );
+        let gain = i128::from_le_bytes([6; 16]);
+        assert_eq!(
+            response,
+            Response::keep_state().send_sync(
+                engine(),
+                &Internal::Admin(stablecoin_core::AdminAction::SetControllerGains {
+                    new_proportional_gain: gain,
+                    new_integral_gain: gain,
+                }),
+            )
+        );
+    }
+
+    /// The bytes of `FundPosition` (tag 12, 48 bytes of fields) are no `Message`.
+    #[test]
+    #[should_panic(expected = "stablecoin message must decode")]
+    fn a_root_fund_position_does_not_decode() {
+        let _ = run(
+            stablecoin(OWNER),
+            None,
+            true,
+            Some(&settled_position()),
+            &Internal::FundPosition {
+                collateral_holding: HOLDING,
+                amount: 500,
+            },
+        );
+    }
+
+    fn settled_position() -> StablecoinState {
+        StablecoinState::Position(Position {
+            token_program_id: TOKEN,
+            collateral_definition_id: COLLATERAL_DEFINITION,
+            collateral_amount: 500,
+            normalized_debt_amount: 100,
+            pending_burn: Some(100),
+        })
     }
 
     #[test]
