@@ -45,6 +45,7 @@ mod tests {
             collateral_definition_id: COLLATERAL_DEFINITION,
             collateral_amount,
             normalized_debt_amount,
+            pending_burn: None,
         })
     }
 

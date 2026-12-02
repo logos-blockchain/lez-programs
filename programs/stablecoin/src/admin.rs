@@ -335,6 +335,7 @@ mod tests {
             collateral_definition_id: COLLATERAL_DEFINITION,
             collateral_amount: 5,
             normalized_debt_amount: 3,
+            pending_burn: None,
         });
         assert_eq!(
             run(seat(ADMIN), None, true, Some(&position), &Message::Freeze),

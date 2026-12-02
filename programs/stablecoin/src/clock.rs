@@ -86,14 +86,12 @@ pub(crate) fn on_reply(input: &ReceiveInput) -> Response {
         Pending::RepayDebt {
             position,
             maximum_amount,
-            from_holding,
             normalized_debt_amount,
         } => repay_debt::finish(
             input,
             engine,
             position,
             maximum_amount,
-            from_holding,
             normalized_debt_amount,
             now,
         ),

@@ -1,14 +1,30 @@
 //! `RepayDebt`: the owner burns stablecoin to reduce the position's debt. The position asks the
 //! engine, which accrues fees at the clock's time, caps the repayment at the debt, enforces the
-//! debt floor, burns the repayment and tells the position how much normalized debt to remove.
-//! Repaying is allowed while the protocol is frozen.
+//! debt floor and tells the position how much normalized debt to remove and how much to burn.
+//! The position then burns it in a later run of its own. Repaying is allowed while the protocol
+//! is frozen.
 //!
-//! The engine cannot see what the caller-named holding holds: a `Burn` sent straight to it would
-//! burn whatever token it holds, so a holding of any other token under the same token program
-//! would erase stablecoin debt. The repayment is therefore first transferred from that holding
-//! into the surplus holding, whose credit the token refuses for any token but the stablecoin
-//! ("recipient holds another token"), and then burned from the surplus holding under its seed.
-//! Messages run depth first, so the transfer's credit lands before the burn.
+//! The conversation, all in the owner's transaction, depth first:
+//!
+//! 1. The position, at the owner's signed root message, sends the engine `RepayDebtRequest`, then
+//!    itself `SettleRepay` with the grant over the owner's stablecoin holding, which the root run
+//!    holds because the holding signed.
+//! 2. The engine parks the request and reads the clock; on the reply it accrues, computes the
+//!    repayment and sends the position `DebtRepaid`, which removes the debt and parks the amount to
+//!    burn in `pending_burn`.
+//! 3. `SettleRepay` runs after that whole subtree: the position takes `pending_burn`, transfers it
+//!    from the holding into the surplus holding under the lent grant, and burns it there under the
+//!    surplus seed.
+//!
+//! The engine never holds the holding's grant (the clock's reply carries none), so the tokens
+//! move only in the position's own run that received it from the root.
+//!
+//! The position cannot see what the caller-named holding holds: a `Burn` sent straight to it
+//! would burn whatever token it holds, so a holding of any other token under the same token
+//! program would erase stablecoin debt. The repayment is therefore first transferred into the
+//! surplus holding, whose credit the token refuses for any token but the stablecoin ("recipient
+//! holds another token"), and then burned there. Messages run depth first, so the transfer's
+//! credit lands before the burn.
 
 use lee_core::{
     account::{AccountId, Actor},
@@ -27,8 +43,12 @@ use crate::{
     save_engine, save_position, stablecoin_actor,
 };
 
-/// At the owner's actor, signed as a root message: ask the engine to burn up to `maximum_amount`
-/// from `stablecoin_holding` against the position's debt. The position is not changed in this run.
+/// At the owner's actor, signed as a root message: ask the engine to repay up to
+/// `maximum_amount` against the position's debt, then settle the repayment from
+/// `stablecoin_holding` in a later run. The position is not changed in this run.
+///
+/// The settlement carries the grant over `stablecoin_holding`, which this run holds only when
+/// the transaction marks the holding as a signer; LEZ refuses the transaction otherwise.
 ///
 /// # Panics
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
@@ -40,14 +60,21 @@ pub(crate) fn repay_debt(
 ) -> Response {
     checks::assert_owner(input);
     let position = position_state(input);
-    Response::keep_state().send_sync(
-        crate::engine_actor(input),
-        &Internal::RepayDebtRequest {
-            maximum_amount,
-            from_holding: stablecoin_holding,
-            normalized_debt_amount: position.normalized_debt_amount,
-        },
-    )
+    Response::keep_state()
+        .send_sync(
+            crate::engine_actor(input),
+            &Internal::RepayDebtRequest {
+                maximum_amount,
+                normalized_debt_amount: position.normalized_debt_amount,
+            },
+        )
+        .send(
+            SyncMessage::new(
+                input.receiver,
+                &Internal::SettleRepay { stablecoin_holding },
+            )
+            .with_grants([Actor::new(stablecoin_holding, position.token_program_id)]),
+        )
 }
 
 /// At the engine, from the position's actor: park the request and ask the clock for the time.
@@ -61,7 +88,6 @@ pub(crate) fn request(
     input: &ReceiveInput,
     from: Actor,
     maximum_amount: u128,
-    from_holding: AccountId,
     normalized_debt_amount: u128,
 ) -> Response {
     clock::read_clock(
@@ -69,20 +95,14 @@ pub(crate) fn request(
         Pending::RepayDebt {
             position: from.account_id,
             maximum_amount,
-            from_holding,
             normalized_debt_amount,
         },
     )
 }
 
 /// At the engine, on the clock's reply: accrue to `now`, cap the repayment at the debt at the
-/// fresh accumulator, check the floor, then move the repayment from `from_holding` into the
-/// surplus holding and burn it there (even a zero amount), and tell the position its debt delta.
-/// The surplus mint (if any) goes first. The ceiling is never checked.
-///
-/// The transfer (authorized by `from_holding`'s signature, no seed) is what ties the repayment
-/// to the stablecoin: the token refuses to credit the surplus holding with another token. The
-/// burn runs at the surplus holding under the surplus seed.
+/// fresh accumulator, check the floor, and tell the position its debt delta and the amount to
+/// burn (even zero). The surplus mint (if any) goes first. The ceiling is never checked.
 ///
 /// # Panics
 /// - `"Repayment decrement is capped at outstanding normalized debt"`: defensive here, since
@@ -96,7 +116,6 @@ pub(crate) fn finish(
     mut engine: Engine,
     position: AccountId,
     maximum_amount: u128,
-    from_holding: AccountId,
     normalized_debt_amount: u128,
     now: u64,
 ) -> Response {
@@ -121,30 +140,13 @@ pub(crate) fn finish(
             "Position debt is below minimum_debt_amount"
         );
     }
-    let token_program_id = engine.parameters.token_program_id;
-    let surplus_holding = compute_surplus_holding_pda(program_id(input));
     accrued
         .attach(save_engine(engine))
-        .send_sync(
-            Actor::new(from_holding, token_program_id),
-            &token_core::Message::Transfer {
-                to: surplus_holding,
-                amount: repayment.amount_to_burn,
-            },
-        )
-        .send(
-            SyncMessage::new(
-                Actor::new(surplus_holding, token_program_id),
-                &token_core::Message::Burn {
-                    amount: repayment.amount_to_burn,
-                },
-            )
-            .with_pda_seeds([compute_surplus_holding_pda_seed()]),
-        )
         .send_sync(
             stablecoin_actor(input, position),
             &Internal::DebtRepaid {
                 normalized_debt_delta: repayment.normalized_debt_decrement,
+                amount_to_burn: repayment.amount_to_burn,
             },
         )
         .event(
@@ -157,41 +159,97 @@ pub(crate) fn finish(
         )
 }
 
-/// At the owner's actor, from the engine: remove the normalized debt the engine repaid.
+/// At the owner's actor, from the engine: remove the normalized debt the engine repaid and park
+/// `amount_to_burn` for the settlement.
 ///
 /// # Panics
 /// - `"only the engine may send this"` when the sender is anyone else.
 /// - `"this account has no position"` when the receiver holds no position.
+/// - `"a repayment is already waiting to be settled"` when `pending_burn` is already set.
 /// - `"Repayment decrement is capped at outstanding normalized debt"` when it exceeds the debt.
-pub(crate) fn repaid(input: &ReceiveInput, normalized_debt_delta: u128) -> Response {
+pub(crate) fn repaid(
+    input: &ReceiveInput,
+    normalized_debt_delta: u128,
+    amount_to_burn: u128,
+) -> Response {
     checks::assert_from_engine(input);
     let mut position = position_state(input);
+    assert!(
+        position.pending_burn.is_none(),
+        "a repayment is already waiting to be settled"
+    );
     position.normalized_debt_amount = position
         .normalized_debt_amount
         .checked_sub(normalized_debt_delta)
         .expect("Repayment decrement is capped at outstanding normalized debt");
+    position.pending_burn = Some(amount_to_burn);
     save_position(position)
+}
+
+/// At the owner's actor, from itself: take `pending_burn`, transfer it from
+/// `stablecoin_holding` into the surplus holding under the grant the root run lent, and burn it
+/// there under the surplus seed (even zero).
+///
+/// # Panics
+/// - `"only the position itself may send this"` when the sender is any other actor.
+/// - `"this account has no position"` when the receiver holds no position.
+/// - `"no repayment is waiting to be settled"` when `pending_burn` is empty.
+pub(crate) fn settle(input: &ReceiveInput, stablecoin_holding: AccountId) -> Response {
+    assert!(
+        input.from == Some(input.receiver),
+        "only the position itself may send this"
+    );
+    let mut position = position_state(input);
+    let amount = position
+        .pending_burn
+        .take()
+        .expect("no repayment is waiting to be settled");
+    let token_program_id = position.token_program_id;
+    let surplus_holding = compute_surplus_holding_pda(program_id(input));
+    save_position(position)
+        .send(
+            SyncMessage::new(
+                Actor::new(stablecoin_holding, token_program_id),
+                &token_core::Message::Transfer {
+                    to: surplus_holding,
+                    amount,
+                },
+            )
+            .with_lent_grant(input),
+        )
+        .send(
+            SyncMessage::new(
+                Actor::new(surplus_holding, token_program_id),
+                &token_core::Message::Burn { amount },
+            )
+            .with_pda_seeds([compute_surplus_holding_pda_seed()]),
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use stablecoin_core::{
+        compute_surplus_holding_pda_seed,
         event::{DebtRepaid, StabilityFeeAccrued, StablecoinEvent as _},
         Internal,
     };
 
-    use super::*;
     use crate::test_utils::*;
 
     const NOW: u64 = 1_000_000_000;
 
-    fn position(normalized_debt_amount: u128) -> StablecoinState {
+    fn position_with(normalized_debt_amount: u128, pending_burn: Option<u128>) -> StablecoinState {
         StablecoinState::Position(Position {
             token_program_id: TOKEN,
             collateral_definition_id: COLLATERAL_DEFINITION,
             collateral_amount: 5_000,
             normalized_debt_amount,
+            pending_burn,
         })
+    }
+
+    fn position(normalized_debt_amount: u128) -> StablecoinState {
+        position_with(normalized_debt_amount, None)
     }
 
     fn repay(from: Option<Actor>, is_authorized: bool, pre: Option<&StablecoinState>) -> Response {
@@ -200,11 +258,15 @@ mod tests {
             from,
             is_authorized,
             pre,
-            &Message::RepayDebt {
-                stablecoin_holding: HOLDING,
-                maximum_amount: 400,
-            },
+            &repay_message(),
         )
+    }
+
+    fn repay_message() -> Message {
+        Message::RepayDebt {
+            stablecoin_holding: HOLDING,
+            maximum_amount: 400,
+        }
     }
 
     fn request_message(frozen: bool) -> Response {
@@ -217,7 +279,6 @@ mod tests {
             Some(&StablecoinState::Engine(engine)),
             &Internal::RepayDebtRequest {
                 maximum_amount: 400,
-                from_holding: HOLDING,
                 normalized_debt_amount: 1_000,
             },
         )
@@ -231,7 +292,6 @@ mod tests {
         engine.pending = Some(Pending::RepayDebt {
             position: OWNER,
             maximum_amount,
-            from_holding: HOLDING,
             normalized_debt_amount,
         });
         engine
@@ -247,8 +307,19 @@ mod tests {
         )
     }
 
-    /// The repayment's two token messages: the transfer from the caller's holding into the
-    /// surplus holding, then the burn there under the surplus seed.
+    fn repaid_message(delta: u128, amount_to_burn: u128) -> SyncMessage {
+        SyncMessage::new(
+            stablecoin(OWNER),
+            &Internal::DebtRepaid {
+                normalized_debt_delta: delta,
+                amount_to_burn,
+            },
+        )
+    }
+
+    /// The settlement's two token messages: the transfer from the caller's holding into the
+    /// surplus holding, under the grant the root run lent, then the burn there under the
+    /// surplus seed.
     fn pay_in(amount: u128) -> SyncMessage {
         SyncMessage::new(
             token(HOLDING),
@@ -257,20 +328,12 @@ mod tests {
                 amount,
             },
         )
+        .with_grants([token(HOLDING)])
     }
 
     fn burn(amount: u128) -> SyncMessage {
         SyncMessage::new(token(surplus_id()), &token_core::Message::Burn { amount })
-            .with_pda_seeds([stablecoin_core::compute_surplus_holding_pda_seed()])
-    }
-
-    fn repaid_message(delta: u128) -> SyncMessage {
-        SyncMessage::new(
-            stablecoin(OWNER),
-            &Internal::DebtRepaid {
-                normalized_debt_delta: delta,
-            },
-        )
+            .with_pda_seeds([compute_surplus_holding_pda_seed()])
     }
 
     fn accrued_event(rate: u128, fees: u128) -> lee_core::program::ProgramEvent {
@@ -293,20 +356,46 @@ mod tests {
 
     // --- position, root message ---
 
+    /// The owner and the holding signed: the root run holds both grants.
     #[test]
-    fn position_sends_the_request_and_keeps_its_state() {
-        let response = repay(None, true, Some(&position(1_000)));
-        assert_eq!(response.post_state, None);
+    fn position_asks_the_engine_then_settles_with_the_holdings_grant() {
+        let response = run_granted(
+            stablecoin(OWNER),
+            None,
+            &[stablecoin(OWNER), token(HOLDING)],
+            Some(&position(1_000)),
+            &repay_message(),
+        );
         assert_eq!(
-            response.sync_messages,
-            vec![SyncMessage::new(
-                engine(),
-                &Internal::RepayDebtRequest {
-                    maximum_amount: 400,
-                    from_holding: HOLDING,
-                    normalized_debt_amount: 1_000,
-                },
-            )]
+            response,
+            Response::keep_state()
+                .send_sync(
+                    engine(),
+                    &Internal::RepayDebtRequest {
+                        maximum_amount: 400,
+                        normalized_debt_amount: 1_000,
+                    },
+                )
+                .send(
+                    SyncMessage::new(
+                        stablecoin(OWNER),
+                        &Internal::SettleRepay {
+                            stablecoin_holding: HOLDING,
+                        },
+                    )
+                    .with_grants([token(HOLDING)])
+                )
+        );
+    }
+
+    /// Attached whether or not the root run holds it: LEZ refuses the transaction when it does
+    /// not (an unheld grant), before any token moves.
+    #[test]
+    fn position_attaches_the_holdings_grant_even_when_the_holding_did_not_sign() {
+        let response = repay(None, true, Some(&position(1_000)));
+        assert_eq!(
+            response.sync_messages.last().map(|message| &message.grants),
+            Some(&[token(HOLDING)].into())
         );
     }
 
@@ -337,7 +426,6 @@ mod tests {
         expected.pending = Some(Pending::RepayDebt {
             position: OWNER,
             maximum_amount: 400,
-            from_holding: HOLDING,
             normalized_debt_amount: 1_000,
         });
         assert_eq!(saved_engine(&response), expected);
@@ -358,7 +446,6 @@ mod tests {
         expected.pending = Some(Pending::RepayDebt {
             position: OWNER,
             maximum_amount: 400,
-            from_holding: HOLDING,
             normalized_debt_amount: 1_000,
         });
         assert_eq!(saved_engine(&response), expected);
@@ -381,7 +468,6 @@ mod tests {
             Some(&position(1_000)),
             &Internal::RepayDebtRequest {
                 maximum_amount: 1,
-                from_holding: HOLDING,
                 normalized_debt_amount: 1,
             },
         );
@@ -390,17 +476,14 @@ mod tests {
     // --- engine, clock reply ---
 
     #[test]
-    fn engine_pays_the_repayment_into_the_surplus_holding_burns_it_and_tells_the_position() {
+    fn engine_tells_the_position_its_debt_delta_and_what_to_burn() {
         let before = parked(400, 1_000, FIXED_POINT_ONE);
         let response = finish(&before);
         let mut expected = before.clone();
         expected.pending = None;
         expected.fee.total_normalized_debt = 600;
         assert_eq!(saved_engine(&response), expected);
-        assert_eq!(
-            response.sync_messages,
-            vec![pay_in(400), burn(400), repaid_message(400)]
-        );
+        assert_eq!(response.sync_messages, vec![repaid_message(400, 400)]);
         assert_eq!(
             response.events,
             vec![accrued_event(FIXED_POINT_ONE, 0), repaid_event(400, 400)]
@@ -408,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn engine_mints_the_surplus_before_the_burn_when_fees_accrued() {
+    fn engine_mints_the_surplus_before_replying_when_fees_accrued() {
         let mut before = parked(400, 1_000, FIXED_POINT_ONE);
         before.parameters.stability_fee_per_millisecond = 2 * FIXED_POINT_ONE;
         before.fee.last_accrued_at = NOW - 1;
@@ -425,7 +508,7 @@ mod tests {
         .with_pda_seeds([stablecoin_core::compute_stablecoin_definition_pda_seed()]);
         assert_eq!(
             response.sync_messages,
-            vec![surplus_mint, pay_in(400), burn(400), repaid_message(200)]
+            vec![surplus_mint, repaid_message(200, 400)]
         );
         assert_eq!(saved_engine(&response).fee.total_normalized_debt, 800);
     }
@@ -434,20 +517,14 @@ mod tests {
     fn engine_caps_a_repayment_at_the_debt() {
         // Debt 100 at 1.5 costs 150 to clear.
         let response = finish(&parked(151, 100, FIXED_POINT_ONE * 3 / 2));
-        assert_eq!(
-            response.sync_messages,
-            vec![pay_in(150), burn(150), repaid_message(100)]
-        );
+        assert_eq!(response.sync_messages, vec![repaid_message(100, 150)]);
         assert_eq!(saved_engine(&response).fee.total_normalized_debt, 0);
     }
 
     #[test]
     fn engine_rounds_a_partial_decrement_down() {
         let response = finish(&parked(100, 100, FIXED_POINT_ONE * 3 / 2));
-        assert_eq!(
-            response.sync_messages,
-            vec![pay_in(100), burn(100), repaid_message(66)]
-        );
+        assert_eq!(response.sync_messages, vec![repaid_message(66, 100)]);
         assert_eq!(saved_engine(&response).fee.total_normalized_debt, 34);
     }
 
@@ -460,29 +537,20 @@ mod tests {
     #[test]
     fn engine_clears_the_debt_despite_the_floor() {
         let response = finish(&parked(1_000, 1_000, FIXED_POINT_ONE));
-        assert_eq!(
-            response.sync_messages,
-            vec![pay_in(1_000), burn(1_000), repaid_message(1_000)]
-        );
+        assert_eq!(response.sync_messages, vec![repaid_message(1_000, 1_000)]);
     }
 
     #[test]
-    fn engine_still_burns_zero_for_a_zero_repayment() {
+    fn engine_still_replies_for_a_zero_repayment() {
         // The debt is under the floor already; a zero repayment does not check it.
         let response = finish(&parked(0, 5, FIXED_POINT_ONE));
-        assert_eq!(
-            response.sync_messages,
-            vec![pay_in(0), burn(0), repaid_message(0)]
-        );
+        assert_eq!(response.sync_messages, vec![repaid_message(0, 0)]);
     }
 
     #[test]
-    fn engine_still_burns_zero_for_a_debt_free_position() {
+    fn engine_still_replies_for_a_debt_free_position() {
         let response = finish(&parked(50, 0, FIXED_POINT_ONE));
-        assert_eq!(
-            response.sync_messages,
-            vec![pay_in(0), burn(0), repaid_message(0)]
-        );
+        assert_eq!(response.sync_messages, vec![repaid_message(0, 0)]);
     }
 
     #[test]
@@ -544,9 +612,7 @@ mod tests {
         let mut before = with_floor(parked(20, 100, 2 * FIXED_POINT_ONE), 1);
         before.parameters.debt_ceiling = 100;
         let response = finish(&before);
-        assert_eq!(response.sync_messages[..2], [pay_in(20), burn(20)]);
-        assert_eq!(response.sync_messages.len(), 3);
-        assert_eq!(response.sync_messages[2], repaid_message(10));
+        assert_eq!(response.sync_messages, vec![repaid_message(10, 20)]);
         assert_eq!(saved_engine(&response).fee.total_normalized_debt, 90);
     }
 
@@ -556,7 +622,6 @@ mod tests {
         before.pending = Some(Pending::RepayDebt {
             position: ADMIN,
             maximum_amount: 400,
-            from_holding: HOLDING,
             normalized_debt_amount: 1_000,
         });
         let response = finish(&before);
@@ -566,6 +631,7 @@ mod tests {
                 stablecoin(ADMIN),
                 &Internal::DebtRepaid {
                     normalized_debt_delta: 400,
+                    amount_to_burn: 400,
                 },
             ))
         );
@@ -581,15 +647,24 @@ mod tests {
             pre,
             &Internal::DebtRepaid {
                 normalized_debt_delta: delta,
+                amount_to_burn: 450,
             },
         )
     }
 
     #[test]
-    fn position_removes_the_debt_delta() {
+    fn position_removes_the_debt_delta_and_parks_the_burn() {
         let response = repaid(engine(), Some(&position(1_000)), 400);
-        assert_eq!(response.post_state, Some(position(600).encode().into()));
-        assert!(response.sync_messages.is_empty());
+        assert_eq!(
+            response,
+            Response::set_state(position_with(600, Some(450)).encode())
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a repayment is already waiting to be settled")]
+    fn position_refuses_a_second_repayment_before_the_first_is_settled() {
+        let _ = repaid(engine(), Some(&position_with(1_000, Some(1))), 400);
     }
 
     #[test]
@@ -602,5 +677,99 @@ mod tests {
     #[should_panic(expected = "Repayment decrement is capped at outstanding normalized debt")]
     fn position_refuses_a_delta_beyond_its_debt() {
         let _ = repaid(engine(), Some(&position(10)), 11);
+    }
+
+    // --- position, settle ---
+
+    fn settle(from: Actor, grants: &[Actor], pre: Option<&StablecoinState>) -> Response {
+        run_granted(
+            stablecoin(OWNER),
+            Some(from),
+            grants,
+            pre,
+            &Internal::SettleRepay {
+                stablecoin_holding: HOLDING,
+            },
+        )
+    }
+
+    #[test]
+    fn position_takes_the_burn_pays_it_into_the_surplus_holding_and_burns_it() {
+        let response = settle(
+            stablecoin(OWNER),
+            &[token(HOLDING)],
+            Some(&position_with(600, Some(400))),
+        );
+        assert_eq!(
+            response,
+            Response::set_state(position(600).encode())
+                .send(pay_in(400))
+                .send(burn(400))
+        );
+    }
+
+    /// The token then refuses the transfer ("sender holding must authorize the transfer").
+    #[test]
+    fn position_lends_nothing_without_the_holdings_grant() {
+        let response = settle(stablecoin(OWNER), &[], Some(&position_with(600, Some(400))));
+        let [transfer, _burn] = &response.sync_messages[..] else {
+            panic!("a transfer and a burn")
+        };
+        assert_eq!(transfer.to, token(HOLDING));
+        assert!(transfer.grants.is_empty());
+    }
+
+    /// Only the holding's grant is lent, never another the delivery carries.
+    #[test]
+    fn position_lends_only_the_holdings_grant() {
+        let response = settle(
+            stablecoin(OWNER),
+            &[token(HOLDING), token(RECIPIENT), stablecoin(OWNER)],
+            Some(&position_with(600, Some(400))),
+        );
+        assert_eq!(response.sync_messages, vec![pay_in(400), burn(400)]);
+    }
+
+    #[test]
+    fn position_still_settles_a_zero_burn() {
+        let response = settle(
+            stablecoin(OWNER),
+            &[token(HOLDING)],
+            Some(&position_with(5, Some(0))),
+        );
+        assert_eq!(
+            response,
+            Response::set_state(position(5).encode())
+                .send(pay_in(0))
+                .send(burn(0))
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "only the position itself may send this")]
+    fn position_refuses_a_settlement_from_the_engine() {
+        let _ = settle(engine(), &[], Some(&position_with(600, Some(400))));
+    }
+
+    #[test]
+    #[should_panic(expected = "only the position itself may send this")]
+    fn position_refuses_a_settlement_from_another_position() {
+        let _ = settle(
+            stablecoin(ADMIN),
+            &[token(HOLDING)],
+            Some(&position_with(600, Some(400))),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "no repayment is waiting to be settled")]
+    fn position_refuses_a_settlement_with_nothing_to_burn() {
+        let _ = settle(stablecoin(OWNER), &[token(HOLDING)], Some(&position(600)));
+    }
+
+    #[test]
+    #[should_panic(expected = "this account has no position")]
+    fn position_refuses_a_settlement_without_a_position() {
+        let _ = settle(stablecoin(OWNER), &[token(HOLDING)], None);
     }
 }

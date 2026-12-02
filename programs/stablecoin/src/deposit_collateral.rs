@@ -24,7 +24,8 @@ use crate::{checks, position_state, program_id, save_position};
 
 /// At the owner's actor, signed as a root message: count `amount` into the position, pin the
 /// vault into the transaction with a seeded `InitializeHolding`, then pull `amount` from
-/// `collateral_holding` into the vault. A deposit of zero changes nothing and sends nothing.
+/// `collateral_holding` into the vault, lending the transfer the grant over the holding that
+/// this run holds when the holding signs. A deposit of zero changes nothing and sends nothing.
 ///
 /// # Panics
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
@@ -58,9 +59,14 @@ pub(crate) fn deposit_collateral(
             )
             .with_pda_seeds([compute_position_vault_pda_seed(owner)]),
         )
-        .send_sync(
-            Actor::new(collateral_holding, token_program_id),
-            &token_core::Message::Transfer { to: vault, amount },
+        // The holding must authorize the transfer: lends the grant over it the root run holds
+        // when the holding signs.
+        .send(
+            SyncMessage::new(
+                Actor::new(collateral_holding, token_program_id),
+                &token_core::Message::Transfer { to: vault, amount },
+            )
+            .with_lent_grant(input),
         )
         .event(CollateralDeposited { owner, amount }.to_program_event())
 }
@@ -78,6 +84,7 @@ mod tests {
             collateral_definition_id: COLLATERAL_DEFINITION,
             collateral_amount,
             normalized_debt_amount: 7,
+            pending_burn: None,
         })
     }
 
@@ -99,10 +106,21 @@ mod tests {
         )
     }
 
+    /// The owner and the collateral holding signed: the root run lends the holding's grant to
+    /// the transfer.
     #[test]
     fn position_a_deposit_adds_to_the_position_and_pulls_the_tokens_in() {
         assert_eq!(
-            deposit(None, true, Some(&position(500)), 300),
+            run_granted(
+                stablecoin(OWNER),
+                None,
+                &[stablecoin(OWNER), token(HOLDING)],
+                Some(&position(500)),
+                &Message::DepositCollateral {
+                    collateral_holding: HOLDING,
+                    amount: 300,
+                },
+            ),
             Response::set_state(position(800).encode())
                 .send(
                     SyncMessage::new(
@@ -113,12 +131,15 @@ mod tests {
                     )
                     .with_pda_seeds([compute_position_vault_pda_seed(OWNER)])
                 )
-                .send_sync(
-                    token(HOLDING),
-                    &token_core::Message::Transfer {
-                        to: vault_id(OWNER),
-                        amount: 300,
-                    },
+                .send(
+                    SyncMessage::new(
+                        token(HOLDING),
+                        &token_core::Message::Transfer {
+                            to: vault_id(OWNER),
+                            amount: 300,
+                        },
+                    )
+                    .with_grants([token(HOLDING)])
                 )
                 .event(
                     CollateralDeposited {
@@ -128,6 +149,18 @@ mod tests {
                     .to_program_event()
                 )
         );
+    }
+
+    /// The token then refuses the transfer ("sender holding must authorize the transfer").
+    #[test]
+    fn position_a_deposit_lends_nothing_when_the_holding_did_not_sign() {
+        let response = deposit(None, true, Some(&position(500)), 300);
+        let [initialize_vault, transfer] = &response.sync_messages[..] else {
+            panic!("the vault's initialization and the transfer")
+        };
+        assert!(initialize_vault.grants.is_empty());
+        assert_eq!(transfer.to, token(HOLDING));
+        assert!(transfer.grants.is_empty());
     }
 
     #[test]

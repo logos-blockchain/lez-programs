@@ -1,19 +1,24 @@
 //! `Initialize`: the program's own account sets the program up.
 //!
-//! The conversation:
+//! The conversation, all from the root run at the program account, which the transaction marks
+//! as a signer both as `program@stablecoin` and as `program@token`:
 //!
-//! 1. The program account syncs [`Internal::CreateStablecoinToken`] to the surplus holding, with
-//!    the surplus seed. In LEZ a PDA seed on a sync message authorizes only that message's
-//!    receiver, and the authorization holds further down the chain. The token's `NewDefinition`
-//!    needs both the definition and the initial holding authorized, so the surplus holding relays:
-//!    authorized itself, it sends `NewDefinition` to the definition with the definition seed, and
-//!    the token's own `InitHolding` at the surplus holding inherits the authorization.
-//! 2. The program account syncs [`Internal::InitializeEngine`] to the engine, with the engine seed.
-//!    The engine validates, writes its state with both timestamps at 0, and asks the clock; the
-//!    reply stamps them.
+//! 1. The program account syncs the token's `NewDefinition` to the stablecoin definition, with the
+//!    definition seed, an empty supply and the program account itself as the initial holding. It
+//!    attaches the grant over `program@token` it holds from the signature, which the token lends to
+//!    its `InitHolding`, so the program account gets an empty stablecoin holding.
+//! 2. It syncs the token's `InitializeHolding` to the surplus holding, with the surplus seed, which
+//!    authorizes the holding; the definition exists by then.
+//! 3. It syncs [`Internal::InitializeEngine`] to the engine, with the engine seed. The engine
+//!    validates, writes its state with both timestamps at 0, and asks the clock; the reply stamps
+//!    them.
+//!
+//! The surplus holding cannot be the definition's initial holding: `NewDefinition` needs a grant
+//! over it attached by the definition's sender, and no stablecoin handler can hold one (a PDA
+//! cannot sign, and a seed grants only the actor it is addressed to).
 
 use lee_core::{
-    account::{AccountId, Actor},
+    account::Actor,
     program::{ReceiveInput, Response, SyncMessage},
 };
 use stablecoin_core::{
@@ -27,9 +32,11 @@ use stablecoin_core::{
     MINIMUM_REDEMPTION_PRICE,
 };
 
-use crate::{checks, clock, engine_actor, program_id, save_engine, stablecoin_actor};
+use crate::{checks, clock, engine_actor, program_id, save_engine};
 
-/// At the program account, signed by it, as the transaction's root message.
+/// At the program account, signed by it, as the transaction's root message: create the token
+/// with the program account as its empty initial holding, initialize the surplus holding, then
+/// the engine.
 ///
 /// # Panics
 /// - `"only the program's own account may initialize it"` when the receiver is not the program
@@ -42,16 +49,27 @@ pub(crate) fn initialize(input: &ReceiveInput, args: InitializeArgs) -> Response
         "only the program's own account may initialize it"
     );
     let program = program_id(input);
-    let name = args.stablecoin_name.clone();
     let token_program_id = args.token_program_id;
+    let definition = compute_stablecoin_definition_pda(program);
+    let surplus_holding = compute_surplus_holding_pda(program);
     Response::keep_state()
         .send(
             SyncMessage::new(
-                stablecoin_actor(input, compute_surplus_holding_pda(program)),
-                &Internal::CreateStablecoinToken {
-                    name,
-                    token_program_id,
+                Actor::new(definition, token_program_id),
+                &token_core::Message::NewDefinition {
+                    name: args.stablecoin_name.clone(),
+                    total_supply: 0,
+                    mint_authority: Some(definition),
+                    holding: program,
                 },
+            )
+            .with_pda_seeds([compute_stablecoin_definition_pda_seed()])
+            .with_grants([Actor::new(program, token_program_id)]),
+        )
+        .send(
+            SyncMessage::new(
+                Actor::new(surplus_holding, token_program_id),
+                &token_core::Message::InitializeHolding { definition },
             )
             .with_pda_seeds([compute_surplus_holding_pda_seed()]),
         )
@@ -59,34 +77,6 @@ pub(crate) fn initialize(input: &ReceiveInput, args: InitializeArgs) -> Response
             SyncMessage::new(engine_actor(input), &Internal::InitializeEngine(args))
                 .with_pda_seeds([compute_engine_pda_seed()]),
         )
-}
-
-/// At the surplus holding, from the program account: create the stablecoin token with an empty
-/// supply and this holding as its initial holding.
-///
-/// # Panics
-/// - `"only the program account may send this"` when the sender is anyone else.
-pub(crate) fn create_stablecoin_token(
-    input: &ReceiveInput,
-    from: Actor,
-    name: String,
-    token_program_id: AccountId,
-) -> Response {
-    assert_from_program_account(input, from);
-    let program = program_id(input);
-    let definition = compute_stablecoin_definition_pda(program);
-    Response::keep_state().send(
-        SyncMessage::new(
-            Actor::new(definition, token_program_id),
-            &token_core::Message::NewDefinition {
-                name,
-                total_supply: 0,
-                mint_authority: Some(definition),
-                holding: compute_surplus_holding_pda(program),
-            },
-        )
-        .with_pda_seeds([compute_stablecoin_definition_pda_seed()]),
-    )
 }
 
 /// At the engine, from the program account: validate, write the engine and ask the clock.
@@ -252,17 +242,37 @@ mod tests {
         )
     }
 
+    /// The program account signed for itself and for its stablecoin holding: the root run
+    /// holds both grants.
     #[test]
-    fn the_program_account_creates_the_token_then_the_engine() {
+    fn the_program_account_creates_the_token_the_surplus_holding_then_the_engine() {
         assert_eq!(
-            initialize_with(args()),
+            run_granted(
+                program_account(),
+                None,
+                &[program_account(), token(STABLECOIN)],
+                None,
+                &Message::from(args()),
+            ),
             Response::keep_state()
                 .send(
                     SyncMessage::new(
-                        stablecoin(surplus_id()),
-                        &Internal::CreateStablecoinToken {
+                        token(definition_id()),
+                        &token_core::Message::NewDefinition {
                             name: "test-stable".to_owned(),
-                            token_program_id: TOKEN,
+                            total_supply: 0,
+                            mint_authority: Some(definition_id()),
+                            holding: STABLECOIN,
+                        },
+                    )
+                    .with_pda_seeds([compute_stablecoin_definition_pda_seed()])
+                    .with_grants([token(STABLECOIN)]),
+                )
+                .send(
+                    SyncMessage::new(
+                        token(surplus_id()),
+                        &token_core::Message::InitializeHolding {
+                            definition: definition_id(),
                         },
                     )
                     .with_pda_seeds([compute_surplus_holding_pda_seed()]),
@@ -274,32 +284,18 @@ mod tests {
         );
     }
 
+    /// Attached whether or not the root run holds it: LEZ refuses the transaction when it does
+    /// not (an unheld grant), and the token would refuse the unauthorized initial holding.
     #[test]
-    fn the_surplus_relay_creates_the_definition_with_the_surplus_holding() {
-        assert_eq!(
-            run(
-                stablecoin(surplus_id()),
-                Some(program_account()),
-                true,
-                None,
-                &Internal::CreateStablecoinToken {
-                    name: "test-stable".to_owned(),
-                    token_program_id: TOKEN,
-                },
-            ),
-            Response::keep_state().send(
-                SyncMessage::new(
-                    token(definition_id()),
-                    &token_core::Message::NewDefinition {
-                        name: "test-stable".to_owned(),
-                        total_supply: 0,
-                        mint_authority: Some(definition_id()),
-                        holding: surplus_id(),
-                    },
-                )
-                .with_pda_seeds([compute_stablecoin_definition_pda_seed()]),
-            ),
-        );
+    fn the_program_account_attaches_its_holdings_grant_to_the_definition() {
+        let response = initialize_with(args());
+        let [new_definition, initialize_surplus, initialize_engine] = &response.sync_messages[..]
+        else {
+            panic!("three sync messages")
+        };
+        assert_eq!(new_definition.grants, [token(STABLECOIN)].into());
+        assert!(initialize_surplus.grants.is_empty());
+        assert!(initialize_engine.grants.is_empty());
     }
 
     #[test]
@@ -378,21 +374,6 @@ mod tests {
             true,
             None,
             &Message::from(args()),
-        );
-    }
-
-    #[test]
-    #[should_panic(expected = "only the program account may send this")]
-    fn create_stablecoin_token_from_another_actor_panics() {
-        let _ = run(
-            stablecoin(surplus_id()),
-            Some(stablecoin(OWNER)),
-            true,
-            None,
-            &Internal::CreateStablecoinToken {
-                name: "x".to_owned(),
-                token_program_id: TOKEN,
-            },
         );
     }
 

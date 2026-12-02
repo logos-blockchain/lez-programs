@@ -66,10 +66,6 @@ fn handle_internal(input: &ReceiveInput) -> Response {
     let message: Internal =
         borsh::from_slice(&input.message).expect("internal stablecoin message must decode");
     match message {
-        Internal::CreateStablecoinToken {
-            name,
-            token_program_id,
-        } => initialize::create_stablecoin_token(input, sender(input), name, token_program_id),
         Internal::InitializeEngine(args) => {
             initialize::initialize_engine(input, sender(input), args)
         }
@@ -98,15 +94,8 @@ fn handle_internal(input: &ReceiveInput) -> Response {
         ),
         Internal::RepayDebtRequest {
             maximum_amount,
-            from_holding,
             normalized_debt_amount,
-        } => repay_debt::request(
-            input,
-            sender(input),
-            maximum_amount,
-            from_holding,
-            normalized_debt_amount,
-        ),
+        } => repay_debt::request(input, sender(input), maximum_amount, normalized_debt_amount),
         Internal::WithdrawRequest {
             amount,
             to,
@@ -120,16 +109,16 @@ fn handle_internal(input: &ReceiveInput) -> Response {
             collateral_after,
             normalized_debt_amount,
         ),
+        // `collateral_holding` is unused here: `FundPosition` carries it.
         Internal::OpenApproved {
             token_program_id,
             collateral_definition_id,
-            collateral_holding,
+            collateral_holding: _,
             initial_collateral_amount,
         } => open_position::opened(
             input,
             token_program_id,
             collateral_definition_id,
-            collateral_holding,
             initial_collateral_amount,
         ),
         Internal::DebtGenerated {
@@ -137,11 +126,19 @@ fn handle_internal(input: &ReceiveInput) -> Response {
         } => generate_debt::generated(input, normalized_debt_delta),
         Internal::DebtRepaid {
             normalized_debt_delta,
-        } => repay_debt::repaid(input, normalized_debt_delta),
+            amount_to_burn,
+        } => repay_debt::repaid(input, normalized_debt_delta, amount_to_burn),
         Internal::AssertOracleReplied => oracle::assert_replied(input),
         Internal::WithdrawApproved { amount, to } => {
             withdraw_collateral::approved(input, amount, to)
         }
+        Internal::SettleRepay { stablecoin_holding } => {
+            repay_debt::settle(input, stablecoin_holding)
+        }
+        Internal::FundPosition {
+            collateral_holding,
+            amount,
+        } => open_position::fund(input, collateral_holding, amount),
     }
 }
 

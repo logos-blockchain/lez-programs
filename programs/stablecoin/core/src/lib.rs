@@ -307,11 +307,6 @@ pub enum AdminAction {
     reason = "decoded once per message; boxing `InitializeArgs` would not change the wire format but adds noise"
 )]
 pub enum Internal {
-    // Program account to surplus relay, which creates the token definition.
-    CreateStablecoinToken {
-        name: String,
-        token_program_id: AccountId,
-    },
     // Program account to engine.
     InitializeEngine(InitializeArgs),
     // Seat to engine.
@@ -329,7 +324,6 @@ pub enum Internal {
     },
     RepayDebtRequest {
         maximum_amount: u128,
-        from_holding: AccountId,
         normalized_debt_amount: u128,
     },
     WithdrawRequest {
@@ -350,6 +344,7 @@ pub enum Internal {
     },
     DebtRepaid {
         normalized_debt_delta: u128,
+        amount_to_burn: u128,
     },
     WithdrawApproved {
         amount: u128,
@@ -358,6 +353,17 @@ pub enum Internal {
     // Engine to itself, right after it asks the oracle for the price: the oracle's reply, which
     // runs before this message, must have cleared `pending`.
     AssertOracleReplied,
+    // Position to itself, from its `RepayDebt` run after the engine's reply: burn `pending_burn`
+    // from `stablecoin_holding`, whose grant the root run lends it.
+    SettleRepay {
+        stablecoin_holding: AccountId,
+    },
+    // Position to itself, from its `OpenPosition` run after the engine approved: pull `amount`
+    // from `collateral_holding` into the vault, under the grant the root run lends it.
+    FundPosition {
+        collateral_holding: AccountId,
+        amount: u128,
+    },
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -472,6 +478,19 @@ mod tests {
             collateral_definition_id: AccountId::new([8; 32]),
             collateral_amount: 500,
             normalized_debt_amount: 20,
+            pending_burn: None,
+        });
+        assert_eq!(StablecoinState::decode(&state.encode()), Some(state));
+    }
+
+    #[test]
+    fn a_position_with_a_pending_burn_round_trips() {
+        let state = StablecoinState::Position(Position {
+            token_program_id: AccountId::new([7; 32]),
+            collateral_definition_id: AccountId::new([8; 32]),
+            collateral_amount: 500,
+            normalized_debt_amount: 20,
+            pending_burn: Some(30),
         });
         assert_eq!(StablecoinState::decode(&state.encode()), Some(state));
     }
@@ -524,12 +543,34 @@ mod tests {
             collateral_definition_id: AccountId::new([2; 32]),
             collateral_amount: 3,
             normalized_debt_amount: 4,
+            pending_burn: None,
         });
         let mut expected = vec![1_u8];
         expected.extend([1_u8; 32]);
         expected.extend([2_u8; 32]);
         expected.extend(3_u128.to_le_bytes());
         expected.extend(4_u128.to_le_bytes());
+        // `pending_burn`, appended last: `None` is one zero byte.
+        expected.push(0);
+        assert_eq!(state.encode(), expected);
+    }
+
+    #[test]
+    fn a_pending_burn_is_stored_last_as_one_then_the_amount() {
+        let state = StablecoinState::Position(Position {
+            token_program_id: AccountId::new([1; 32]),
+            collateral_definition_id: AccountId::new([2; 32]),
+            collateral_amount: 3,
+            normalized_debt_amount: 4,
+            pending_burn: Some(5),
+        });
+        let mut expected = vec![1_u8];
+        expected.extend([1_u8; 32]);
+        expected.extend([2_u8; 32]);
+        expected.extend(3_u128.to_le_bytes());
+        expected.extend(4_u128.to_le_bytes());
+        expected.push(1);
+        expected.extend(5_u128.to_le_bytes());
         assert_eq!(state.encode(), expected);
     }
 
@@ -627,28 +668,69 @@ mod tests {
 
     #[test]
     fn internal_variants_keep_their_tags() {
-        // Append-only: these tags are the wire format.
+        // Internal messages are never stored, so a removed variant may shift the tags; these pin
+        // the wire format both sides of a transaction run.
+        let zero = AccountId::new([0; 32]);
+        let tag = |message: &Internal| borsh::to_vec(message).unwrap().first().copied();
+        let args = InitializeArgs {
+            initial_admin_account_id: zero,
+            freeze_authority_account_id: zero,
+            token_program_id: zero,
+            collateral_definition_id: zero,
+            market_price_oracle_id: zero,
+            market_price_oracle_program_id: zero,
+            initial_stability_fee_per_millisecond: 0,
+            initial_controller_proportional_gain: 0,
+            initial_controller_integral_gain: 0,
+            initial_minimum_collateralization_ratio: 0,
+            minimum_milliseconds_between_rate_updates: 0,
+            maximum_oracle_price_age_milliseconds: 0,
+            initial_redemption_price: 0,
+            stablecoin_name: String::new(),
+            minimum_debt_amount: 0,
+            debt_ceiling: 0,
+        };
+        assert_eq!(tag(&Internal::InitializeEngine(args)), Some(0));
         assert_eq!(
-            borsh::to_vec(&Internal::CreateStablecoinToken {
-                name: String::new(),
-                token_program_id: AccountId::new([0; 32]),
-            })
-            .unwrap()
-            .first(),
-            Some(&0)
+            tag(&Internal::RepayDebtRequest {
+                maximum_amount: 1,
+                normalized_debt_amount: 2,
+            }),
+            Some(4)
         );
         assert_eq!(
-            borsh::to_vec(&Internal::WithdrawApproved {
+            tag(&Internal::DebtRepaid {
+                normalized_debt_delta: 1,
+                amount_to_burn: 2,
+            }),
+            Some(8)
+        );
+        assert_eq!(
+            tag(&Internal::WithdrawApproved {
                 amount: 1,
-                to: AccountId::new([0; 32]),
-            })
-            .unwrap()
-            .first(),
-            Some(&10)
+                to: zero
+            }),
+            Some(9)
         );
         assert_eq!(
             borsh::to_vec(&Internal::AssertOracleReplied).unwrap(),
-            vec![11]
+            vec![10]
+        );
+        let mut settle = vec![11_u8];
+        settle.extend([0_u8; 32]);
+        assert_eq!(
+            borsh::to_vec(&Internal::SettleRepay {
+                stablecoin_holding: zero
+            })
+            .unwrap(),
+            settle
+        );
+        assert_eq!(
+            tag(&Internal::FundPosition {
+                collateral_holding: zero,
+                amount: 1,
+            }),
+            Some(12)
         );
     }
 

@@ -41,7 +41,6 @@ pub enum Pending {
     RepayDebt {
         position: AccountId,
         maximum_amount: u128,
-        from_holding: AccountId,
         normalized_debt_amount: u128,
     },
     Withdraw {

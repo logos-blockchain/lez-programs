@@ -20,4 +20,8 @@ pub struct Position {
     /// Debt divided by the stability fee accumulator at the time it was taken, so the debt
     /// grows with the accumulator without touching the position.
     pub normalized_debt_amount: u128,
+    /// The stablecoin a repayment must still burn: set when the engine has repaid the debt,
+    /// taken by the position's own `SettleRepay` later in the same transaction. Always `None`
+    /// between transactions.
+    pub pending_burn: Option<u128>,
 }

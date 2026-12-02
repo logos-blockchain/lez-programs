@@ -2,6 +2,18 @@
 //! account. Opening asks the engine for approval (the protocol must not be frozen; the engine
 //! also names the token program and the collateral), then initializes the vault's token holding
 //! and pulls the initial collateral in.
+//!
+//! The conversation, all in the owner's transaction, depth first:
+//!
+//! 1. The position, at the owner's signed root message, sends the engine `OpenRequest`, then, when
+//!    the amount is non-zero, itself `FundPosition` with every grant it holds over the collateral
+//!    holding's account. It cannot address the transfer yet: the token program arrives with the
+//!    engine's approval.
+//! 2. The engine approves with `OpenApproved`; the position writes itself and sends the vault's
+//!    seeded `InitializeHolding`.
+//! 3. `FundPosition` runs after that whole subtree: the position transfers the amount from the
+//!    holding at its own token program into the vault, lending the grant over that actor only. A
+//!    grant over a look-alike actor under another program is never attached to anything.
 
 use lee_core::{
     account::{AccountId, Actor},
@@ -13,9 +25,14 @@ use stablecoin_core::{
     Internal, Position, StablecoinState,
 };
 
-use crate::{checks, engine_actor, engine_state, program_id, save_position};
+use crate::{checks, engine_actor, engine_state, position_state, program_id, save_position};
 
-/// At the owner's actor, signed as a root message: ask the engine to approve a new position.
+/// At the owner's actor, signed as a root message: ask the engine to approve a new position,
+/// then fund it with `initial_collateral_amount` from `collateral_holding` in a later run (no
+/// funding when it is zero).
+///
+/// The funding carries every grant this run holds over `collateral_holding`'s account, whatever
+/// its program; this run holds the token's when the transaction marks the holding as a signer.
 ///
 /// # Panics
 /// - `"this actor is the engine"` when the receiver holds engine state.
@@ -28,12 +45,30 @@ pub(crate) fn open_position(
 ) -> Response {
     assert_no_state(input);
     checks::assert_owner(input);
-    Response::keep_state().send_sync(
+    let response = Response::keep_state().send_sync(
         engine_actor(input),
         &Internal::OpenRequest {
             collateral_holding,
             initial_collateral_amount,
         },
+    );
+    if initial_collateral_amount == 0 {
+        return response;
+    }
+    let holding_grants = input
+        .grants
+        .iter()
+        .copied()
+        .filter(|grant| grant.account_id == collateral_holding);
+    response.send(
+        SyncMessage::new(
+            input.receiver,
+            &Internal::FundPosition {
+                collateral_holding,
+                amount: initial_collateral_amount,
+            },
+        )
+        .with_grants(holding_grants),
     )
 }
 
@@ -63,13 +98,14 @@ pub(crate) fn approve(
     )
 }
 
-/// At the owner's actor, from the engine: write the position, initialize the vault's token
-/// holding and pull `initial_collateral_amount` in (no transfer when it is zero).
+/// At the owner's actor, from the engine: write the position with `initial_collateral_amount`
+/// and initialize the vault's token holding. The collateral itself arrives with `FundPosition`
+/// right after, in the same transaction.
 ///
-/// The seeded `InitializeHolding` is a sync message to `vault@token` sent before the
-/// `Transfer`, so the transaction must declare the vault, and the transfer's async credit to it
-/// is delivered in the same transaction, where a holding of another token is refused. A
-/// deposit relies on the same pin (see `deposit_collateral`).
+/// The seeded `InitializeHolding` is a sync message to `vault@token`, so the transaction must
+/// declare the vault, and the funding transfer's async credit to it is delivered in the same
+/// transaction, where a holding of another token is refused. A deposit relies on the same pin
+/// (see `deposit_collateral`).
 ///
 /// # Panics
 /// - `"this actor is the engine"` / `"this account already has a position"` when the receiver holds
@@ -79,18 +115,18 @@ pub(crate) fn opened(
     input: &ReceiveInput,
     token_program_id: AccountId,
     collateral_definition_id: AccountId,
-    collateral_holding: AccountId,
     initial_collateral_amount: u128,
 ) -> Response {
     assert_no_state(input);
     checks::assert_from_engine(input);
     let owner = input.receiver.account_id;
     let vault = compute_position_vault_pda(program_id(input), owner);
-    let mut response = save_position(Position {
+    save_position(Position {
         token_program_id,
         collateral_definition_id,
         collateral_amount: initial_collateral_amount,
         normalized_debt_amount: 0,
+        pending_burn: None,
     })
     .send(
         SyncMessage::new(
@@ -100,23 +136,36 @@ pub(crate) fn opened(
             },
         )
         .with_pda_seeds([compute_position_vault_pda_seed(owner)]),
-    );
-    if initial_collateral_amount > 0 {
-        response = response.send_sync(
-            Actor::new(collateral_holding, token_program_id),
-            &token_core::Message::Transfer {
-                to: vault,
-                amount: initial_collateral_amount,
-            },
-        );
-    }
-    response.event(
+    )
+    .event(
         PositionOpened {
             owner,
             vault,
             collateral_amount: initial_collateral_amount,
         }
         .to_program_event(),
+    )
+}
+
+/// At the owner's actor, from itself: pull `amount` from `collateral_holding` at the position's
+/// token program into the vault, lending the grant over that actor if the root run lent it.
+///
+/// # Panics
+/// - `"only the position itself may send this"` when the sender is any other actor.
+/// - `"this account has no position"` when the receiver holds no position.
+pub(crate) fn fund(input: &ReceiveInput, collateral_holding: AccountId, amount: u128) -> Response {
+    assert!(
+        input.from == Some(input.receiver),
+        "only the position itself may send this"
+    );
+    let position = position_state(input);
+    let vault = compute_position_vault_pda(program_id(input), input.receiver.account_id);
+    Response::keep_state().send(
+        SyncMessage::new(
+            Actor::new(collateral_holding, position.token_program_id),
+            &token_core::Message::Transfer { to: vault, amount },
+        )
+        .with_lent_grant(input),
     )
 }
 
@@ -146,6 +195,7 @@ mod tests {
             collateral_definition_id: COLLATERAL_DEFINITION,
             collateral_amount: 1,
             normalized_debt_amount: 0,
+            pending_burn: None,
         })
     }
 
@@ -211,6 +261,7 @@ mod tests {
                 collateral_definition_id: COLLATERAL_DEFINITION,
                 collateral_amount,
                 normalized_debt_amount: 0,
+                pending_burn: None,
             })
             .encode(),
         )
@@ -225,18 +276,82 @@ mod tests {
         .to_program_event()
     }
 
+    fn open_request(initial_collateral_amount: u128) -> Internal {
+        Internal::OpenRequest {
+            collateral_holding: HOLDING,
+            initial_collateral_amount,
+        }
+    }
+
+    fn open_granted(grants: &[Actor], initial_collateral_amount: u128) -> Response {
+        run_granted(
+            stablecoin(OWNER),
+            None,
+            grants,
+            None,
+            &Message::OpenPosition {
+                collateral_holding: HOLDING,
+                initial_collateral_amount,
+            },
+        )
+    }
+
+    /// The owner and the collateral holding signed: the root run asks the engine, then funds
+    /// the position in a later run of its own, lending it the holding's grant.
     #[test]
-    fn the_owner_asks_the_engine_for_approval() {
+    fn the_owner_asks_the_engine_for_approval_then_funds_the_position() {
         assert_eq!(
-            open(None, true, None),
-            Response::keep_state().send_sync(
-                engine(),
-                &Internal::OpenRequest {
-                    collateral_holding: HOLDING,
-                    initial_collateral_amount: 500,
-                },
-            )
+            open_granted(&[stablecoin(OWNER), token(HOLDING)], 500),
+            Response::keep_state()
+                .send_sync(engine(), &open_request(500))
+                .send(
+                    SyncMessage::new(
+                        stablecoin(OWNER),
+                        &Internal::FundPosition {
+                            collateral_holding: HOLDING,
+                            amount: 500,
+                        },
+                    )
+                    .with_grants([token(HOLDING)])
+                )
         );
+    }
+
+    #[test]
+    fn opening_with_no_collateral_only_asks_the_engine() {
+        assert_eq!(
+            open_granted(&[stablecoin(OWNER), token(HOLDING)], 0),
+            Response::keep_state().send_sync(engine(), &open_request(0))
+        );
+    }
+
+    /// Every grant over the holding's account goes along, whatever its program: the root run
+    /// cannot tell which is the token's. Grants over other accounts stay behind.
+    #[test]
+    fn the_owner_lends_every_grant_over_the_holdings_account_and_nothing_else() {
+        let response = open_granted(
+            &[
+                stablecoin(OWNER),
+                token(HOLDING),
+                outsider(HOLDING),
+                token(RECIPIENT),
+            ],
+            500,
+        );
+        let [_request, fund] = &response.sync_messages[..] else {
+            panic!("the request and the funding")
+        };
+        assert_eq!(fund.grants, [token(HOLDING), outsider(HOLDING)].into());
+    }
+
+    /// The token then refuses the transfer ("sender holding must authorize the transfer").
+    #[test]
+    fn the_owner_lends_nothing_when_the_holding_did_not_sign() {
+        let response = open(None, true, None);
+        let [_request, fund] = &response.sync_messages[..] else {
+            panic!("the request and the funding")
+        };
+        assert!(fund.grants.is_empty());
     }
 
     #[test]
@@ -287,19 +402,13 @@ mod tests {
         let _ = request(&frozen);
     }
 
+    /// The funding transfer comes from `FundPosition`, after this run.
     #[test]
-    fn the_position_opens_and_pulls_the_collateral_in() {
+    fn the_position_opens_and_initializes_the_vault() {
         assert_eq!(
             approved(500, engine(), None),
             opened_position(500)
                 .send(initialize_vault())
-                .send_sync(
-                    token(HOLDING),
-                    &token_core::Message::Transfer {
-                        to: vault_id(OWNER),
-                        amount: 500,
-                    },
-                )
                 .event(opened_event(500))
         );
     }
@@ -336,5 +445,91 @@ mod tests {
     #[should_panic(expected = "this account already has a position")]
     fn approval_over_an_existing_position_panics() {
         let _ = approved(500, engine(), Some(&position_state_at_rest()));
+    }
+
+    // --- position, fund ---
+
+    fn fund(from: Actor, grants: &[Actor], pre: Option<&StablecoinState>) -> Response {
+        run_granted(
+            stablecoin(OWNER),
+            Some(from),
+            grants,
+            pre,
+            &Internal::FundPosition {
+                collateral_holding: HOLDING,
+                amount: 500,
+            },
+        )
+    }
+
+    fn pull_in() -> SyncMessage {
+        SyncMessage::new(
+            token(HOLDING),
+            &token_core::Message::Transfer {
+                to: vault_id(OWNER),
+                amount: 500,
+            },
+        )
+    }
+
+    #[test]
+    fn the_position_pulls_the_collateral_in_under_the_lent_grant() {
+        assert_eq!(
+            fund(
+                stablecoin(OWNER),
+                &[token(HOLDING)],
+                Some(&position_state_at_rest())
+            ),
+            Response::keep_state().send(pull_in().with_grants([token(HOLDING)]))
+        );
+    }
+
+    /// A grant over a look-alike actor under another program reaches the funding run but never
+    /// the transfer, which goes to the position's own token program.
+    #[test]
+    fn a_grant_over_a_look_alike_holding_never_reaches_the_transfer() {
+        let response = fund(
+            stablecoin(OWNER),
+            &[token(HOLDING), outsider(HOLDING)],
+            Some(&position_state_at_rest()),
+        );
+        assert_eq!(
+            response.sync_messages,
+            vec![pull_in().with_grants([token(HOLDING)])]
+        );
+    }
+
+    /// Only the look-alike signed: the transfer to the real holding carries no grant, and the
+    /// token refuses it.
+    #[test]
+    fn with_only_a_look_alike_grant_the_transfer_carries_none() {
+        let response = fund(
+            stablecoin(OWNER),
+            &[outsider(HOLDING)],
+            Some(&position_state_at_rest()),
+        );
+        assert_eq!(response.sync_messages, vec![pull_in()]);
+    }
+
+    #[test]
+    #[should_panic(expected = "only the position itself may send this")]
+    fn funding_from_the_engine_panics() {
+        let _ = fund(engine(), &[token(HOLDING)], Some(&position_state_at_rest()));
+    }
+
+    #[test]
+    #[should_panic(expected = "only the position itself may send this")]
+    fn funding_from_another_position_panics() {
+        let _ = fund(
+            stablecoin(ADMIN),
+            &[token(HOLDING)],
+            Some(&position_state_at_rest()),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "this account has no position")]
+    fn funding_without_a_position_panics() {
+        let _ = fund(stablecoin(OWNER), &[token(HOLDING)], None);
     }
 }

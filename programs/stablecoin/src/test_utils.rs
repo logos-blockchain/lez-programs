@@ -82,14 +82,22 @@ pub(crate) fn run<M: BorshSerialize>(
     pre: Option<&StablecoinState>,
     message: &M,
 ) -> Response {
+    let grants: &[Actor] = if is_authorized { &[receiver] } else { &[] };
+    run_granted(receiver, from, grants, pre, message)
+}
+
+/// Runs `message` at `receiver`, whose delivery carries `grants`.
+pub(crate) fn run_granted<M: BorshSerialize>(
+    receiver: Actor,
+    from: Option<Actor>,
+    grants: &[Actor],
+    pre: Option<&StablecoinState>,
+    message: &M,
+) -> Response {
     let input = ReceiveInput {
         receiver,
         from,
-        grants: if is_authorized {
-            [receiver].into()
-        } else {
-            Default::default()
-        },
+        grants: grants.iter().copied().collect(),
         pre_state: ActorState::from(pre.map(StablecoinState::encode).unwrap_or_default()),
         message: borsh::to_vec(message).expect("test message encodes"),
     };
