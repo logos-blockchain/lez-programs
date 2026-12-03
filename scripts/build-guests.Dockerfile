@@ -3,7 +3,7 @@
 ARG RISC0_DOCKER_CONTAINER_TAG=r0.1.91.1
 FROM risczero/risc0-guest-builder:${RISC0_DOCKER_CONTAINER_TAG} AS build
 ARG RISC0_BUILD_CACHE_ID=lez-programs-risc0-guests
-ARG PROGRAMS="nft token twap_oracle token_mint_authority ata"
+ARG PROGRAMS="nft token twap_oracle token_mint_authority ata amm"
 
 WORKDIR /src
 COPY . .

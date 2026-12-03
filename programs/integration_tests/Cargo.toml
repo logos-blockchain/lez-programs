@@ -37,7 +37,13 @@ path = "tests/token_mint_authority.rs"
 name = "ata"
 path = "tests/ata.rs"
 
+[[test]]
+name = "amm"
+path = "tests/amm.rs"
+
 [dependencies]
+amm_core = { workspace = true }
+amm-methods = { path = "../amm/methods" }
 ata_core = { workspace = true }
 ata-methods = { path = "../ata/methods" }
 borsh = { workspace = true }
