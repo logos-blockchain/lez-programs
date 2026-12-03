@@ -25,23 +25,42 @@ Item {
         name: "AmmWalletControl"
         when: windowShown
 
-        function createControl() {
+        function createControl(walletPassword = "test-password", key = 0) {
             const backend = createTemporaryObject(backendComponent, root)
             verify(backend)
             const control = createTemporaryObject(controlComponent, root, { wallet: backend })
             verify(control)
             mouseClick(findChild(control, "walletConnectButton"))
+            const dialog = findChild(control, "unlockWalletDialog")
+            tryCompare(dialog, "opened", true)
+            const password = findChild(control, "unlockWalletPasswordField")
+            password.text = walletPassword
+            if (key) {
+                tryCompare(password, "activeFocus", true)
+                keyClick(key, key === Qt.Key_Enter ? Qt.KeypadModifier : Qt.NoModifier)
+            } else {
+                mouseClick(findChild(control, "unlockWalletButton"))
+            }
+            compare(backend.lastPassword, walletPassword)
+            compare(password.text, "")
+            tryCompare(control, "synchronizing", true)
             return { backend, control }
         }
 
-        function test_acceptedOpenRemainsBusyUntilCompletion() {
-            const fixture = createControl()
+        function test_acceptedOpenRemainsBusyUntilCompletion_data() {
+            return [{ tag: "button", password: "test-password", key: 0 },
+                    { tag: "unencrypted", password: "", key: 0 },
+                    { tag: "return", password: "test-password", key: Qt.Key_Return },
+                    { tag: "keypad enter", password: "test-password", key: Qt.Key_Enter }]
+        }
+
+        function test_acceptedOpenRemainsBusyUntilCompletion(data) {
+            const fixture = createControl(data.password, data.key)
             compare(fixture.control.busy, true)
             compare(fixture.control.waitingForWallet, true)
-            compare(fixture.control.synchronizing, true)
             compare(findChild(fixture.control, "walletConnectButton").enabled, false)
 
-            fixture.backend.completeOpen(true)
+            fixture.backend.completeOpen("ready")
             tryCompare(fixture.control, "connected", true)
             compare(fixture.control.busy, false)
             compare(fixture.control.waitingForWallet, false)
@@ -49,7 +68,7 @@ Item {
 
         function test_asyncOpenFailureShowsProviderError() {
             const fixture = createControl()
-            fixture.backend.completeOpen(false, "Capability authorization failed")
+            fixture.backend.completeOpen("error", "Capability authorization failed")
 
             const dialog = findChild(fixture.control, "walletMessageDialog")
             tryCompare(dialog, "opened", true)
@@ -58,6 +77,19 @@ Item {
             compare(fixture.control.busy, false)
             compare(fixture.control.waitingForWallet, false)
             compare(findChild(fixture.control, "walletConnectButton").enabled, true)
+        }
+
+        function test_wrongPasswordAllowsAnotherUnlock() {
+            const fixture = createControl("incorrect")
+            fixture.backend.completeOpen("closed", "wrong_password")
+
+            const message = findChild(fixture.control, "walletMessageDialog")
+            tryCompare(message, "opened", true)
+            compare(message.message, "Incorrect wallet password. Try again.")
+            compare(findChild(fixture.control, "walletSyncErrorButton").visible, false)
+            message.close()
+            mouseClick(findChild(fixture.control, "walletConnectButton"))
+            tryCompare(findChild(fixture.control, "unlockWalletDialog"), "opened", true)
         }
     }
 }

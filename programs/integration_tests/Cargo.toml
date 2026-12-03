@@ -75,3 +75,7 @@ programs = { git = "https://github.com/logos-blockchain/logos-execution-zone.git
 [dev-dependencies]
 # `MAX_GAS_EXEC`: the cap on a transaction's `gas_limit`, for the cycle measurements.
 fee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+amm_ffi = { path = "../../modules/amm/ffi" }
+serde_json = { workspace = true }
+spel-framework-core = { workspace = true }
+hex = "0.4"

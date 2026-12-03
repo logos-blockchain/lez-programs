@@ -12,8 +12,7 @@
     lez_core.url = "github:logos-blockchain/logos-execution-zone-module?rev=c4a403de2e8a9eb5b02e51890090b636740956d3";
 
     # The repo-root flake supplies the amm_ffi crate. amm_ffi is a Cargo
-    # workspace member (it path-depends on amm_core / token_core /
-    # twap_oracle_core under programs/*), so it can only be built with the whole
+    # workspace member (it path-depends on amm_core / token_core under programs/*), so it can only be built with the whole
     # workspace as source — which the root flake does via `self`. Reference the
     # root flake here and pull amm_ffi from it, so this module builds standalone
     # (module_path=modules/amm) under the release CI's `nix build .#lgx-portable`.

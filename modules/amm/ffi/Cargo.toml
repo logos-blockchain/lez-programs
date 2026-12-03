@@ -10,10 +10,10 @@ crate-type = ["cdylib", "rlib"]
 alloy-primitives = { version = "1", default-features = false }
 amm_core = { workspace = true }
 borsh = { workspace = true }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.5-rc2" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 hex = "0.4"
 lee_core = { workspace = true }
-risc0-binfmt = { version = "=3.0.4", default-features = false }
+risc0-binfmt = { version = "=3.0.6", default-features = false }
 risc0-zkvm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

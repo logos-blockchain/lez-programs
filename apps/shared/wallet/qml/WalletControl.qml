@@ -140,18 +140,25 @@ Item {
     function openWallet() {
         if (!root.wallet || root.busy)
             return
+        if (root.wallet.openExistingWithPassword) {
+            unlockWalletDialog.open()
+            return
+        }
+        root.submitOpenWallet("")
+    }
+
+    function submitOpenWallet(password) {
         root.busy = true
         root.waitingForWallet = true
         root.cancellationRequested = false
         try {
-            root.watchResult(root.wallet.openExisting(), function(ok) {
+            const call = root.wallet.openExistingWithPassword
+                ? root.wallet.openExistingWithPassword(password) : root.wallet.openExisting()
+            root.watchResult(call, function(ok) {
                 if (!ok) {
                     root.waitingForWallet = false
                     root.busy = false
                     root.showError(qsTr("Wallet could not be opened."))
-                } else if (!root.synchronizing) {
-                    root.waitingForWallet = false
-                    root.busy = false
                 }
             }, function(error) {
                 root.waitingForWallet = false
@@ -223,9 +230,12 @@ Item {
                     root.cancellationRequested = false
                     if (!(createWalletDialog.opened
                           && createWalletDialog.mnemonic.length > 0)) {
-                        root.showError(root.wallet.syncError
-                            ? qsTr("Wallet synchronization failed: %1").arg(root.wallet.syncError)
-                            : qsTr("Wallet could not be opened."))
+                        if (root.wallet.syncError === "wrong_password")
+                            root.showError(qsTr("Incorrect wallet password. Try again."))
+                        else
+                            root.showError(root.wallet.syncError
+                                ? qsTr("Wallet synchronization failed: %1").arg(root.wallet.syncError)
+                                : qsTr("Wallet could not be opened."))
                     }
                 }
             }
@@ -792,6 +802,64 @@ Item {
                     text: qsTr("Add account")
                     enabled: !root.busy
                     onClicked: createAccountDialog.open()
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: unlockWalletDialog
+        objectName: "unlockWalletDialog"
+        modal: true
+        dim: true
+        parent: Overlay.overlay
+        width: Math.max(0, Math.min(420, parent ? parent.width - 32 : 420))
+        x: parent ? Math.max(0, Math.round((parent.width - width) / 2)) : 0
+        y: parent ? Math.max(0, Math.round((parent.height - height) / 2)) : 0
+        padding: 20
+        onOpened: unlockPassword.forceActiveFocus()
+        onClosed: unlockPassword.clear()
+
+        background: Rectangle {
+            color: "#18181b"
+            border.color: "#3f3f46"
+            border.width: 1
+            radius: 8
+        }
+        contentItem: ColumnLayout {
+            spacing: 16
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Unlock wallet")
+                color: "#f4f4f5"
+                font.bold: true
+                font.pixelSize: 17
+            }
+            TextField {
+                id: unlockPassword
+                objectName: "unlockWalletPasswordField"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Leave blank for an unencrypted wallet")
+                echoMode: TextInput.Password
+                onAccepted: unlockButton.clicked()
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    Layout.fillWidth: true
+                    text: qsTr("Cancel")
+                    onClicked: unlockWalletDialog.close()
+                }
+                Button {
+                    id: unlockButton
+                    objectName: "unlockWalletButton"
+                    Layout.fillWidth: true
+                    text: qsTr("Unlock")
+                    onClicked: {
+                        const password = unlockPassword.text
+                        unlockWalletDialog.close()
+                        root.submitOpenWallet(password)
+                    }
                 }
             }
         }
