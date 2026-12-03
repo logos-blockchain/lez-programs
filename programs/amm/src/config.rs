@@ -129,10 +129,7 @@ pub(crate) fn internal(
                     .to_program_event(),
                 )
         }
-        Internal::InitializeConfig { .. }
-        | Internal::ReadState
-        | Internal::Execute
-        | Internal::NewPool { .. } => {
+        Internal::InitializeConfig { .. } | Internal::Execute | Internal::NewPool { .. } => {
             unreachable!("handled before admin dispatch")
         }
     }

@@ -104,7 +104,6 @@ pub enum Internal {
         destination: AccountId,
         amount: u128,
     },
-    ReadState,
     Execute,
     NewPool {
         request: Box<Message>,

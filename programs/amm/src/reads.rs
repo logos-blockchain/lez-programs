@@ -5,13 +5,12 @@ use lee_core::{
 };
 use token_core::{TokenHolding, TokenState};
 
-use crate::{actor, add, remove, swap, sync};
+use crate::{add, remove, swap, sync};
 
 pub(crate) fn start(input: &ReceiveInput, state: Option<AmmState>, request: Message) -> Response {
     let Some(AmmState::Pool(pool)) = state else {
         panic!("receiver is not an AMM pool")
     };
-    let config_id = pool.config_id;
     let (debits, deadline) = match &request {
         Message::AddLiquidity {
             user_holding_a,
@@ -41,17 +40,41 @@ pub(crate) fn start(input: &ReceiveInput, state: Option<AmmState>, request: Mess
         | Message::WithdrawProtocolFees { .. }
         | Message::ReadState => unreachable!("pool operation"),
     };
-    let expected = actor(input, config_id);
-    let pending = Pending {
-        config_id,
-        config: None,
-        pool,
+    // Credits to the vaults need no read: a transaction that doesn't declare a vault fails,
+    // since only a private account can receive a deferred credit.
+    let mut accounts = match &request {
+        // Token Burn burns the holding's own definition. Check it belongs to this pool.
+        Message::RemoveLiquidity {
+            user_holding_lp, ..
+        } => vec![*user_holding_lp],
+        Message::SyncReserves => vec![pool.vault_a_id, pool.vault_b_id],
+        Message::AddLiquidity { .. }
+        | Message::SwapExactInput { .. }
+        | Message::SwapExactOutput { .. }
+        | Message::CreatePriceAccounts { .. } => Vec::new(),
+        Message::Initialize { .. }
+        | Message::UpdateConfig { .. }
+        | Message::NewDefinition { .. }
+        | Message::WithdrawProtocolFees { .. }
+        | Message::ReadState => unreachable!("pool operation"),
+    };
+    accounts.reverse();
+    let reads_lp_supply = matches!(
         request,
-        expected_account: expected.account_id,
-        expected_program: expected.program_account_id,
-        remaining: vec![],
+        Message::AddLiquidity { .. } | Message::RemoveLiquidity { .. }
+    );
+    let pending = Pending {
+        pool: *pool,
+        request,
+        expected_account: input.receiver.account_id,
+        expected_program: input.receiver.program_account_id,
+        remaining: accounts,
         holdings: vec![],
     };
+    // Nothing to read: run now, holding the user's grants.
+    if pending.remaining.is_empty() && !reads_lp_supply {
+        return with_deadline(execute(input, &pending), deadline);
+    }
     // Reads execute before this sibling self-message, which keeps the user's grants
     // with the pool throughout the continuation.
     let grants = input
@@ -59,8 +82,7 @@ pub(crate) fn start(input: &ReceiveInput, state: Option<AmmState>, request: Mess
         .iter()
         .copied()
         .filter(|actor| debits.contains(&Some(actor.account_id)));
-    let response = Response::set_state(AmmState::Pending(Box::new(pending)).encode())
-        .send_sync(expected, &Internal::ReadState)
+    let response = next(pending)
         .send(SyncMessage::new(input.receiver, &Internal::Execute).with_grants(grants));
     with_deadline(response, deadline)
 }
@@ -88,44 +110,6 @@ fn state_reply(input: &ReceiveInput, pending: &Pending) -> StateReply {
 
 pub(crate) fn reply(input: &ReceiveInput, mut pending: Pending) -> Response {
     let reply = state_reply(input, &pending);
-    if pending.config.is_none() {
-        let Some(AmmState::Config(config)) = AmmState::decode(&reply.state) else {
-            panic!("AMM config must be initialized")
-        };
-        pending.config = Some(config);
-        let pool = &pending.pool;
-        let mut accounts = match &pending.request {
-            // A credit to an undeclared public recipient can be deferred. Touch each
-            // deposit vault synchronously before relying on its incoming credit.
-            Message::AddLiquidity { .. } | Message::SyncReserves => {
-                vec![pool.vault_a_id, pool.vault_b_id]
-            }
-            Message::SwapExactInput { token_in, .. }
-            | Message::SwapExactOutput { token_in, .. } => {
-                vec![if *token_in == pool.definition_token_a_id {
-                    pool.vault_a_id
-                } else {
-                    assert_eq!(
-                        *token_in, pool.definition_token_b_id,
-                        "input token is not part of the pool"
-                    );
-                    pool.vault_b_id
-                }]
-            }
-            Message::RemoveLiquidity {
-                user_holding_lp, ..
-            } => vec![*user_holding_lp],
-            Message::CreatePriceAccounts { .. } => Vec::new(),
-            Message::Initialize { .. }
-            | Message::UpdateConfig { .. }
-            | Message::NewDefinition { .. }
-            | Message::WithdrawProtocolFees { .. }
-            | Message::ReadState => unreachable!("pool operation"),
-        };
-        accounts.reverse();
-        pending.remaining = accounts;
-        return next(pending);
-    }
     let holding = match TokenState::decode(&reply.state) {
         Some(TokenState::Holding(holding)) => Some(holding),
         None => None,
@@ -146,12 +130,7 @@ pub(crate) fn lp_supply_reply(input: &ReceiveInput, mut pending: Pending) -> Res
 
 fn next(mut pending: Pending) -> Response {
     if let Some(account) = pending.remaining.pop() {
-        let token = pending
-            .config
-            .as_ref()
-            .expect("config was read")
-            .token_program_id;
-        let expected = Actor::new(account, token);
+        let expected = Actor::new(account, pending.pool.token_program_id);
         pending.expected_account = expected.account_id;
         pending.expected_program = expected.program_account_id;
         return Response::set_state(AmmState::Pending(Box::new(pending)).encode())
@@ -162,12 +141,7 @@ fn next(mut pending: Pending) -> Response {
         Message::AddLiquidity { .. } | Message::RemoveLiquidity { .. }
     ) {
         let pool = &pending.pool;
-        let token = pending
-            .config
-            .as_ref()
-            .expect("config was read")
-            .token_program_id;
-        let expected = Actor::new(pool.liquidity_pool_id, token);
+        let expected = Actor::new(pool.liquidity_pool_id, pool.token_program_id);
         pending.expected_account = expected.account_id;
         pending.expected_program = expected.program_account_id;
         // LP holders may burn directly through token. Read its authoritative supply

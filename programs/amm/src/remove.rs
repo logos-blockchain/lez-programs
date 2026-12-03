@@ -58,12 +58,12 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         .reserve_b
         .checked_sub(amount_b)
         .expect("reserve B underflow");
-    let config = pending.config.as_ref().expect("config was read");
+    let deployment = &pending.pool;
     // Burn synchronously reports the supply decrease to the LP definition.
     let response = Response::keep_state()
         .send(
             token_call(
-                config,
+                deployment,
                 user_holding_lp,
                 &TokenMessage::Burn { amount: liquidity },
                 None,
@@ -71,7 +71,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             .with_lent_grant(input),
         )
         .send(token_call(
-            config,
+            deployment,
             pool.vault_a_id,
             &TokenMessage::Transfer {
                 to: user_holding_a,
@@ -83,7 +83,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             )),
         ))
         .send(token_call(
-            config,
+            deployment,
             pool.vault_b_id,
             &TokenMessage::Transfer {
                 to: user_holding_b,
@@ -102,5 +102,5 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             }
             .to_program_event(),
         );
-    settlement::pool(input, config, pool, response)
+    settlement::pool(input, pool, response)
 }

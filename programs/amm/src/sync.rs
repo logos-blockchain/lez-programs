@@ -6,7 +6,7 @@ use crate::{reads, settlement};
 
 pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
     let mut pool = reads::pool(pending);
-    let config = pending.config.as_ref().expect("config was read");
+    let deployment = &pending.pool;
     let message = match pending.request {
         Message::SyncReserves => {
             let [a, b] = pending.holdings.as_slice() else {
@@ -20,7 +20,6 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             };
             return settlement::pool(
                 input,
-                config,
                 pool,
                 Response::keep_state().event(event.to_program_event()),
             );
@@ -48,6 +47,6 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
     };
     settlement::set_pool(
         pool,
-        Response::keep_state().send(settlement::oracle_call(input, config, &message)),
+        Response::keep_state().send(settlement::oracle_call(input, deployment, &message)),
     )
 }

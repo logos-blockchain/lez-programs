@@ -94,6 +94,10 @@ pub(crate) fn execute(
     );
     let pool = PoolDefinition {
         config_id,
+        token_program_id: config.token_program_id,
+        twap_oracle_program_id: config.twap_oracle_program_id,
+        swap_fee_bps: config.swap_fee_bps,
+        protocol_fee_bps: config.protocol_fee_bps,
         definition_token_a_id: token_a,
         definition_token_b_id: token_b,
         vault_a_id: compute_vault_pda(program, pool_id, token_a),

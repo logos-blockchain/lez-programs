@@ -736,18 +736,6 @@
       "kind": "struct",
       "fields": [
         {
-          "name": "config_id",
-          "type": "account_id"
-        },
-        {
-          "name": "config",
-          "type": {
-            "option": {
-              "defined": "AmmConfig"
-            }
-          }
-        },
-        {
           "name": "pool",
           "type": {
             "defined": "PoolDefinition"
@@ -792,8 +780,24 @@
       "fields": [
         {
           "name": "config_id",
+          "type": "account_id"
+        },
+        {
+          "name": "token_program_id",
           "type": "account_id",
-          "docs": "Namespace whose authenticated config supplies the token/oracle programs and fees."
+          "docs": "Copied from the config at creation, like the other fixed parameters below."
+        },
+        {
+          "name": "twap_oracle_program_id",
+          "type": "account_id"
+        },
+        {
+          "name": "swap_fee_bps",
+          "type": "u128"
+        },
+        {
+          "name": "protocol_fee_bps",
+          "type": "u128"
         },
         {
           "name": "definition_token_a_id",

@@ -45,7 +45,6 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
         let message: Internal =
             borsh::from_slice(&input.message).expect("AMM internal message must decode");
         return match message {
-            Internal::ReadState => read_state(input),
             Internal::Execute => panic!("no AMM continuation ready"),
             Internal::NewPool { request, terms } => {
                 let Message::NewDefinition { config, .. } = *request else {

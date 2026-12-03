@@ -218,7 +218,7 @@ impl Chain {
                 .data
                 .actor_state(self.amm),
         ) {
-            Some(AmmState::Pool(pool)) => pool,
+            Some(AmmState::Pool(pool)) => *pool,
             other => panic!("expected pool, got {other:?}"),
         }
     }
@@ -963,7 +963,7 @@ fn namespaces_keep_distinct_pools_and_reject_cross_config_creation() {
                 .data
                 .actor_state(chain.amm)
         ),
-        Some(AmmState::Pool(first_pool_state))
+        Some(AmmState::Pool(Box::new(first_pool_state)))
     );
     chain.assert_reserves();
 }

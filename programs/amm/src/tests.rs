@@ -24,6 +24,10 @@ fn config() -> AmmConfig {
 fn pool_fixture() -> amm_core::PoolDefinition {
     amm_core::PoolDefinition {
         config_id: OWNER,
+        token_program_id: TOKEN,
+        twap_oracle_program_id: ORACLE,
+        swap_fee_bps: 30,
+        protocol_fee_bps: 1_000,
         definition_token_a_id: AccountId::new([5; 32]),
         definition_token_b_id: AccountId::new([6; 32]),
         vault_a_id: AccountId::new([7; 32]),
@@ -95,8 +99,6 @@ fn namespace_creation_requires_authorization() {
 fn state_reply_from_another_deployment_is_refused() {
     let expected = Actor::new(OWNER, TOKEN);
     let state = AmmState::Pending(Box::new(Pending {
-        config_id: OWNER,
-        config: Some(config()),
         pool: pool_fixture(),
         request: Message::SyncReserves,
         expected_account: expected.account_id,
@@ -119,8 +121,6 @@ fn state_reply_from_another_deployment_is_refused() {
 fn transaction_author_cannot_forge_state_reply() {
     let expected = Actor::new(OWNER, TOKEN);
     let state = AmmState::Pending(Box::new(Pending {
-        config_id: OWNER,
-        config: Some(config()),
         pool: pool_fixture(),
         request: Message::SyncReserves,
         expected_account: expected.account_id,
@@ -156,6 +156,10 @@ fn lp_definition_read_authenticates_account_and_program_without_a_pda_grant() {
     let lp = amm_core::compute_liquidity_token_pda(AMM, pool_id);
     let pool = amm_core::PoolDefinition {
         config_id,
+        token_program_id: TOKEN,
+        twap_oracle_program_id: ORACLE,
+        swap_fee_bps: 30,
+        protocol_fee_bps: 1_000,
         definition_token_a_id: a,
         definition_token_b_id: b,
         vault_a_id: amm_core::compute_vault_pda(AMM, pool_id, a),
@@ -166,7 +170,7 @@ fn lp_definition_read_authenticates_account_and_program_without_a_pda_grant() {
         reserve_b: 10_000,
     };
     let mut call = input(
-        Some(AmmState::Pool(pool)),
+        Some(AmmState::Pool(Box::new(pool))),
         &Message::AddLiquidity {
             user_holding_a: OWNER,
             user_holding_b: AccountId::new([7; 32]),
@@ -178,31 +182,12 @@ fn lp_definition_read_authenticates_account_and_program_without_a_pda_grant() {
         },
     );
     call.receiver = Actor::new(pool_id, AMM);
-    let mut response = handle_message(&call);
-    let mut snapshots = vec![AmmState::Config(config()).encode()];
-    // The holding snapshots reflect a direct burn of 1,000 out of 10,000 LP;
-    // the pool still caches the old supply until its definition reply arrives.
-    snapshots.extend([(a, 10_000), (b, 10_000)].map(|(definition_id, balance)| {
-        token_core::TokenState::Holding(token_core::TokenHolding {
-            definition_id,
-            balance,
-        })
-        .encode()
-    }));
-    for state in snapshots {
-        let read = response.sync_messages.first().expect("outstanding read");
-        assert!(read.grants.is_empty());
-        call.from = Some(read.to);
-        call.pre_state = response.post_state.expect("pending read");
-        call.message = borsh::to_vec(&StateReply {
-            state: state.into(),
-        })
-        .expect("reply encodes");
-        response = handle_message(&call);
-    }
-    let [read] = response.sync_messages.as_slice() else {
-        panic!("LP definition read")
+    // No vault or config reads: the pool reads only the LP definition, then continues.
+    let response = handle_message(&call);
+    let [read, _continuation] = response.sync_messages.as_slice() else {
+        panic!("LP definition read, then the continuation")
     };
+    assert!(read.grants.is_empty());
     assert_eq!(read.to, Actor::new(lp, TOKEN));
     assert!(read.pda_seeds.is_empty());
     assert_eq!(

@@ -48,11 +48,11 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         .reserve_b
         .checked_add(amount_b)
         .expect("reserve B overflow");
-    let config = pending.config.as_ref().expect("config was read");
+    let deployment = &pending.pool;
     let response = Response::keep_state()
         .send(
             token_call(
-                config,
+                deployment,
                 user_holding_a,
                 &TokenMessage::Transfer {
                     to: pool.vault_a_id,
@@ -64,7 +64,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         )
         .send(
             token_call(
-                config,
+                deployment,
                 user_holding_b,
                 &TokenMessage::Transfer {
                     to: pool.vault_b_id,
@@ -75,7 +75,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             .with_lent_grant(input),
         )
         .send(token_call(
-            config,
+            deployment,
             pool.liquidity_pool_id,
             &TokenMessage::Mint {
                 definition: pool.liquidity_pool_id,
@@ -92,5 +92,5 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             }
             .to_program_event(),
         );
-    settlement::pool(input, config, pool, response)
+    settlement::pool(input, pool, response)
 }

@@ -17,7 +17,15 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
     else {
         unreachable!("expected swap");
     };
-    let a_to_b = token_in == pool.definition_token_a_id;
+    let a_to_b = if token_in == pool.definition_token_a_id {
+        true
+    } else {
+        assert_eq!(
+            token_in, pool.definition_token_b_id,
+            "input token is not part of the pool"
+        );
+        false
+    };
     let (reserve_in, reserve_out, vault_in, vault_out, token_out) = if a_to_b {
         (
             pool.reserve_a,
@@ -39,7 +47,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         reserve_in != 0 && reserve_out != 0,
         "reserves must be nonzero"
     );
-    let config = pending.config.as_ref().expect("config was read");
+    let deployment = &pending.pool;
     let (from, to, amount_in, amount_out, effective) = match pending.request {
         Message::SwapExactInput {
             user_input_holding,
@@ -49,7 +57,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             ..
         } => {
             let (effective, out) =
-                swap_exact_in_amounts(swap_amount_in, reserve_in, reserve_out, config.swap_fee_bps);
+                swap_exact_in_amounts(swap_amount_in, reserve_in, reserve_out, pool.swap_fee_bps);
             assert!(out >= min_amount_out, "output below minimum");
             (
                 user_input_holding,
@@ -70,7 +78,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
                 exact_amount_out,
                 reserve_in,
                 reserve_out,
-                config.swap_fee_bps,
+                pool.swap_fee_bps,
             )
             .expect("unfulfillable exact output");
             assert!(amount_in <= max_amount_in, "input exceeds maximum");
@@ -99,7 +107,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
     let swap_fee = amount_in
         .checked_sub(effective)
         .expect("effective input is at most gross input");
-    let protocol_fee = protocol_fee_amount(swap_fee, config.protocol_fee_bps);
+    let protocol_fee = protocol_fee_amount(swap_fee, pool.protocol_fee_bps);
     let net = amount_in
         .checked_sub(protocol_fee)
         .expect("protocol fee is part of input");
@@ -115,7 +123,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
     let mut response = Response::keep_state()
         .send(
             token_call(
-                config,
+                deployment,
                 from,
                 &TokenMessage::Transfer {
                     to: vault_in,
@@ -126,7 +134,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             .with_lent_grant(input),
         )
         .send(token_call(
-            config,
+            deployment,
             vault_out,
             &TokenMessage::Transfer {
                 to,
@@ -135,13 +143,10 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             Some(compute_vault_pda_seed(input.receiver.account_id, token_out)),
         ));
     if protocol_fee != 0 {
-        let fee_holding = compute_protocol_fee_pda(
-            input.receiver.program_account_id,
-            pending.config_id,
-            token_in,
-        );
+        let fee_holding =
+            compute_protocol_fee_pda(input.receiver.program_account_id, pool.config_id, token_in);
         response = response.send(token_call(
-            config,
+            deployment,
             vault_in,
             &TokenMessage::Transfer {
                 to: fee_holding,
@@ -159,5 +164,5 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         }
         .to_program_event(),
     );
-    settlement::pool(input, config, pool, response)
+    settlement::pool(input, pool, response)
 }

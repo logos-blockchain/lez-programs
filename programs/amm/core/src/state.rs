@@ -9,7 +9,7 @@ use crate::Message;
 #[cfg_attr(feature = "idl", spel_attrs::state)]
 pub enum AmmState {
     Config(AmmConfig),
-    Pool(PoolDefinition),
+    Pool(Box<PoolDefinition>),
     /// A synchronous read conversation. Never left pending by a successful transaction.
     Pending(Box<Pending>),
     /// Reads are complete. An authorized self-message runs the operation.
@@ -34,7 +34,8 @@ impl AmmState {
     }
 }
 
-/// An immutable deployment and fee configuration, with a transferable admin authority.
+/// An immutable deployment and fee configuration, with a transferable admin authority. Each
+/// pool copies everything but the authority at creation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 pub struct AmmConfig {
     /// Deployed token program account address, shared by every pool in this namespace.
@@ -50,8 +51,12 @@ pub struct AmmConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 pub struct PoolDefinition {
-    /// Namespace whose authenticated config supplies the token/oracle programs and fees.
     pub config_id: AccountId,
+    /// Copied from the config at creation, like the other fixed parameters below.
+    pub token_program_id: AccountId,
+    pub twap_oracle_program_id: AccountId,
+    pub swap_fee_bps: u128,
+    pub protocol_fee_bps: u128,
     pub definition_token_a_id: AccountId,
     pub definition_token_b_id: AccountId,
     pub vault_a_id: AccountId,
@@ -65,11 +70,9 @@ pub struct PoolDefinition {
 }
 
 /// Continuation data written only by AMM code. Replies must match both the expected account
-/// and program; transaction authors cannot supply token or configuration snapshots.
+/// and program; transaction authors cannot supply token snapshots.
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Pending {
-    pub config_id: AccountId,
-    pub config: Option<AmmConfig>,
     pub pool: PoolDefinition,
     pub request: Message,
     /// Stored explicitly so the IDL describes the full state without external Rust types.
