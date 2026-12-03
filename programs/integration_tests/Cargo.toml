@@ -33,7 +33,13 @@ path = "tests/twap_oracle.rs"
 name = "token_mint_authority"
 path = "tests/token_mint_authority.rs"
 
+[[test]]
+name = "ata"
+path = "tests/ata.rs"
+
 [dependencies]
+ata_core = { workspace = true }
+ata-methods = { path = "../ata/methods" }
 borsh = { workspace = true }
 lee = { workspace = true }
 lee_core = { workspace = true, features = ["host", "test_utils"] }
