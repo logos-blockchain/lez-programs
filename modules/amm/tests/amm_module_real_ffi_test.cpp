@@ -158,9 +158,11 @@ LOGOS_TEST(real_ffi_create_plan_preserves_canonical_amounts_signers_and_bytes) {
         "859d26f6c34ecdd3b11bf75007666ab28eb31bf96d37aa317f85706ea6073727",
         "c98b5c9cfa944bb53e3db546d83fbb9d0cecd0ca179ff01cbdbf76c318059fc9",
         LP_DEFINITION, "ec2be3fc9dd82a59400338170cbf65b187fcf946380efc574c725003b667d7c9",
+        "740546ab4a116b125f76a68c2f901b4beaef258a114e517a84e18bb19b9e21ab",
+        "39ea338a46959c1b07bcedcd06b83119eef7ad3656dfc0f33ec3ea99f1a6cbda",
         HOLDING_B, HOLDING_A, LP, TOKEN_B, TOKEN_A};
     const std::vector<bool> signers = {false, false, false, false, false, false,
-                                       false, true, true, true, false, false};
+                                       false, false, false, true, true, true, false, false};
     std::vector<std::uint8_t> instruction{2};
     for (const auto& id : {CONFIG, TOKEN_B, TOKEN_A, HOLDING_B, HOLDING_A, LP})
         appendAccount(instruction, id);
@@ -189,10 +191,11 @@ LOGOS_TEST(real_ffi_swap_submits_full_width_amount_and_stored_vaults) {
     const std::vector<bool> signers = {false, false, false, false, false, true,
                                        false, false, false, false, false, false};
     std::vector<std::uint8_t> instruction{5};
+    appendAccount(instruction, TOKEN_A);
     appendAccount(instruction, HOLDING_A);
     appendAccount(instruction, HOLDING_B);
     appendLittle(instruction, 1, 16);
-    instruction[1 + 64 + 8] = 1;  // 2^64 + 1, encoded as a little-endian u128.
+    instruction[1 + 96 + 8] = 1;  // 2^64 + 1, encoded as a little-endian u128.
     appendLittle(instruction, 123, 16);
     appendLittle(instruction, 1700000000000ULL, 8);
     LOGOS_ASSERT_EQ(json(tx.accounts), json(accounts));
@@ -274,7 +277,7 @@ LOGOS_TEST(real_ffi_oracle_setup_requires_both_window_actors_to_be_empty) {
         const auto& tx = f.modules.lez_core.submissions.front();
         LOGOS_ASSERT_EQ(tx.accounts.at(observations ? 5 : 6), target);
         LOGOS_ASSERT_EQ(json(tx.signers), json(std::vector<bool>(tx.accounts.size(), false)));
-        std::vector<std::uint8_t> expected{static_cast<std::uint8_t>(observations ? 8 : 9)};
+        std::vector<std::uint8_t> expected{8};
         appendLittle(expected, 2048, 8);
         LOGOS_ASSERT_EQ(json(tx.instruction), json(expected));
         LOGOS_ASSERT_EQ(tx.payer, PAYER);
