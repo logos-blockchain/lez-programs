@@ -34,7 +34,7 @@ pub(crate) fn decode_config(bytes: &[u8]) -> Result<amm_core::AmmConfig, String>
 
 pub(crate) fn decode_pool(bytes: &[u8]) -> Result<amm_core::PoolDefinition, String> {
     match borsh::from_slice::<amm_core::AmmState>(bytes) {
-        Ok(amm_core::AmmState::Pool(pool)) => Ok(pool),
+        Ok(amm_core::AmmState::Pool(pool)) => Ok(*pool),
         _ => Err("no_pool".into()),
     }
 }

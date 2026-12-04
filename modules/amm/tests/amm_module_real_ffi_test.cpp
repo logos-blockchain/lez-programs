@@ -28,7 +28,8 @@ struct RealFixture : Fixture {
         // Borsh AmmConfig and PoolDefinition fixtures matching the Rust core layouts.
         const std::string config =
             "00" + HOLDING_A + HOLDING_B + SIGNER + littleHex(30, 16) + littleHex(2000, 16);
-        const std::string pool = "01" + CONFIG + TOKEN_A + TOKEN_B + VAULT_A + VAULT_B + LP_DEFINITION +
+        const std::string pool = "01" + CONFIG + HOLDING_A + HOLDING_B + littleHex(30, 16) +
+                littleHex(2000, 16) + TOKEN_A + TOKEN_B + VAULT_A + VAULT_B + LP_DEFINITION +
                                  littleHex(1000000, 16) + littleHex(1000000, 16) +
                                  littleHex(2000000, 16);
         modules.lez_core.accounts[LP_DEFINITION] = snapshot(

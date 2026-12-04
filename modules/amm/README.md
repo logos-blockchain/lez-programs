@@ -21,7 +21,7 @@ methods (the module API is generated from the header) are:
   the pool account (reserves in the caller's token order). On success
   `{ status: "ok", error: "", poolId, defAHex, defBHex, vaultAId, vaultBId,
   lpDefinitionId, reserveA, reserveB, liquiditySupply, feeBps }`. The module reads
-  `feeBps` from the instance config and `liquiditySupply` from the LP token
+  `feeBps` from the pool state and `liquiditySupply` from the LP token
   definition so direct LP burns are reflected in pool shares. An absent /
   uninitialized pool or one with no liquidity is `{ status: "error", error:
   "no_pool", poolId }` (other codes: `no_program_bin`, `amm_not_initialized`,
@@ -270,7 +270,7 @@ It requires the actor-aware wallet pinned by the module flake (`lez_core` 0.8.0)
 ## LEZ 0.4 actor interface
 
 The module uses LEZ `v0.4.1` and the actor-aware `lez_core` 0.8.0 wallet
-interface. Existing app operations keep their names. Rust transaction plans now
+interface. Use SPEL `v0.8.1` for the matching LEZ CLI. Existing app operations keep their names. Rust transaction plans now
 return `message` (Borsh `amm_core::Message` bytes), `rootMention`, `accountIds`,
 `actorProgramIds`, and `signingRequirements`. The three arrays are aligned;
 account IDs may repeat for different programs on the same account. Each signing requirement authorizes the indicated actor. The wallet

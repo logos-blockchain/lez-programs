@@ -583,6 +583,7 @@ fn swap_plan_uses_the_pool_stored_vaults_not_canonical_order() {
         liquidity_pool_supply: 1_000,
         reserve_a: 1_000,
         reserve_b: 1_000,
+        ..crate::api::tests::empty_pool()
     };
 
     let holding = AccountId::new([9; 32]);
@@ -596,7 +597,9 @@ fn swap_plan_uses_the_pool_stored_vaults_not_canonical_order() {
         amount_in: String::from("100"),
         min_out: String::from("0"),
         deadline_ms: String::from("0"),
-        pool_data: hex::encode(borsh::to_vec(&amm_core::AmmState::Pool(pool.clone())).unwrap()),
+        pool_data: hex::encode(
+            borsh::to_vec(&amm_core::AmmState::Pool(Box::new(pool.clone()))).unwrap(),
+        ),
     })
     .unwrap();
 
@@ -668,6 +671,7 @@ fn swap_exact_out_plan_uses_the_pool_stored_vaults_not_canonical_order() {
         liquidity_pool_supply: 1_000,
         reserve_a: 1_000,
         reserve_b: 1_000,
+        ..crate::api::tests::empty_pool()
     };
 
     let holding = AccountId::new([9; 32]);
@@ -681,7 +685,9 @@ fn swap_exact_out_plan_uses_the_pool_stored_vaults_not_canonical_order() {
         amount_out: String::from("100"),
         max_in: String::from("1000"),
         deadline_ms: String::from("0"),
-        pool_data: hex::encode(borsh::to_vec(&amm_core::AmmState::Pool(pool.clone())).unwrap()),
+        pool_data: hex::encode(
+            borsh::to_vec(&amm_core::AmmState::Pool(Box::new(pool.clone()))).unwrap(),
+        ),
     })
     .unwrap();
 
@@ -710,6 +716,10 @@ fn swap_exact_out_plan_uses_the_pool_stored_vaults_not_canonical_order() {
 pub(super) fn empty_pool() -> PoolDefinition {
     PoolDefinition {
         config_id: AccountId::new([0; 32]),
+        token_program_id: TOKEN_PROGRAM,
+        twap_oracle_program_id: TWAP_PROGRAM,
+        swap_fee_bps: 30,
+        protocol_fee_bps: 2_000,
         definition_token_a_id: AccountId::new([0; 32]),
         definition_token_b_id: AccountId::new([0; 32]),
         vault_a_id: AccountId::new([0; 32]),
@@ -748,8 +758,6 @@ fn tagged_pool_snapshots_reject_legacy_and_transient_state() {
     let pool = empty_pool();
     assert!(crate::account::decode_pool(&borsh::to_vec(&pool).unwrap()).is_err());
     let busy = amm_core::AmmState::Pending(Box::new(amm_core::Pending {
-        config_id: pool.config_id,
-        config: None,
         pool: pool.clone(),
         request: Message::SyncReserves,
         expected_account: pool.config_id,
@@ -759,7 +767,8 @@ fn tagged_pool_snapshots_reject_legacy_and_transient_state() {
     }));
     assert!(crate::account::decode_pool(&busy.encode()).is_err());
     assert_eq!(
-        crate::account::decode_pool(&amm_core::AmmState::Pool(pool.clone()).encode()).unwrap(),
+        crate::account::decode_pool(&amm_core::AmmState::Pool(Box::new(pool.clone())).encode())
+            .unwrap(),
         pool
     );
 }

@@ -17,18 +17,7 @@ use super::{
     PoolIdRequest, ProgramIdRequest, ResolvePoolRequest, SwapExactInPlanRequest,
     SwapExactInQuoteRequest, SwapExactOutPlanRequest, SwapExactOutQuoteRequest, SwapPairRequest,
 };
-use crate::account::{
-    account_id_from_hex, account_id_hex, decode_account, parse_program_id, AccountRead,
-};
-
-/// Reads the instance-wide swap fee (basis points) from an AMM config account read. Fees moved
-/// from `PoolDefinition` to `AmmConfig::swap_fee_bps`, so quotes and pool resolution source the
-/// fee here. Returns `invalid_config` if the read can't be decoded as an `AmmConfig`.
-fn swap_fee_bps_from_config(config: &AccountRead) -> Result<u128, String> {
-    crate::account::decode_config(&crate::account::actor_bytes(config)?)
-        .map(|cfg| cfg.swap_fee_bps)
-        .map_err(|_| String::from("invalid_config"))
-}
+use crate::account::{account_id_from_hex, account_id_hex, decode_account, parse_program_id};
 
 /// Orders `(token_in, token_out)` into the pool's canonical `(token_a, token_b)`
 /// so derived vault PDAs line up with the pool's stored `vault_a`/`vault_b`.
@@ -103,13 +92,11 @@ pub(super) fn resolve_pool(request: ResolvePoolRequest) -> Result<Value, String>
     if pool.liquidity_pool_supply == 0 {
         return Ok(missing());
     }
-    let config = crate::account::decode_config(&crate::account::actor_bytes(&request.config)?)?;
-    let fee_bps =
-        u32::try_from(config.swap_fee_bps).map_err(|_| String::from("invalid_fee_tier"))?;
+    let fee_bps = u32::try_from(pool.swap_fee_bps).map_err(|_| String::from("invalid_fee_tier"))?;
     let Some((_, supply)) = super::context::fungible_definition(
         request.lp_definition.as_ref(),
         pool.liquidity_pool_id,
-        config.token_program_id,
+        pool.token_program_id,
     ) else {
         return Ok(json!({ "status": "error", "error": "lp_supply_unavailable" }));
     };
@@ -171,15 +158,13 @@ pub(super) fn swap_exact_in_quote(request: SwapExactInQuoteRequest) -> Result<Va
         return Err(String::from("invalid_slippage"));
     }
 
-    // The swap fee is instance-wide (AmmConfig::swap_fee_bps), read from the config.
-    let swap_fee_bps = swap_fee_bps_from_config(&request.config)?;
-
     // Decode the pool; absent / undecodable / empty ⇒ nothing to swap against.
     let pool = hex::decode(&request.pool_data)
         .ok()
         .and_then(|bytes| crate::account::decode_pool(&bytes).ok())
         .filter(|pool| pool.liquidity_pool_supply != 0)
         .ok_or_else(|| String::from("no_pool"))?;
+    let swap_fee_bps = pool.swap_fee_bps;
 
     // Orient reserves to the requested direction: the pool stores canonical
     // (token_a, token_b); the sold token selects the deposit-side reserve.
@@ -249,15 +234,13 @@ pub(super) fn swap_exact_out_quote(request: SwapExactOutQuoteRequest) -> Result<
         return Err(String::from("invalid_slippage"));
     }
 
-    // The swap fee is instance-wide (AmmConfig::swap_fee_bps), read from the config.
-    let swap_fee_bps = swap_fee_bps_from_config(&request.config)?;
-
     // Decode the pool; absent / undecodable / empty ⇒ nothing to swap against.
     let pool = hex::decode(&request.pool_data)
         .ok()
         .and_then(|bytes| crate::account::decode_pool(&bytes).ok())
         .filter(|pool| pool.liquidity_pool_supply != 0)
         .ok_or_else(|| String::from("no_pool"))?;
+    let swap_fee_bps = pool.swap_fee_bps;
 
     // Orient reserves: the sold token is the deposit (input) side, the bought
     // token the withdraw (output) side.
@@ -447,9 +430,7 @@ mod tests {
     use super::*;
     use crate::account::{account_read, AccountRead, WalletAccount};
 
-    /// A decodable AMM config read carrying `swap_fee_bps = 30` — the quotes/resolve read the
-    /// instance-wide fee from here now that it is no longer a pool field. 30 bps matches the fee
-    /// the pricing assertions were computed against.
+    /// AMM config fixture for the FFI request shape.
     fn valid_config() -> AccountRead {
         let account = Account::default().with_actor_state(
             parse_program_id(&"00".repeat(32)).unwrap(),
@@ -477,7 +458,7 @@ mod tests {
                 actor_states: vec![crate::account::WalletActorState {
                     program: "00".repeat(32),
                     data: hex::encode(
-                        borsh::to_vec(&amm_core::AmmState::Pool(pool.clone())).unwrap(),
+                        borsh::to_vec(&amm_core::AmmState::Pool(Box::new(pool.clone()))).unwrap(),
                     ),
                 }],
             }),
@@ -499,8 +480,11 @@ mod tests {
             vault_b_id: vault_b,
             liquidity_pool_id: lp,
             liquidity_pool_supply: 10_000,
+            token_program_id: AccountId::new([1; 32]),
+            swap_fee_bps: 5,
             reserve_a: 111,
             reserve_b: 222,
+            ..crate::api::tests::empty_pool()
         };
 
         // Direct burns update the LP definition before the next pool operation reconciles it.
@@ -537,7 +521,7 @@ mod tests {
         assert_eq!(value["reserveA"], "111");
         assert_eq!(value["reserveB"], "222");
         assert_eq!(value["liquiditySupply"], "9000");
-        assert_eq!(value["feeBps"], 30);
+        assert_eq!(value["feeBps"], 5);
 
         request.lp_definition = Some(account_read(def_a, &definition));
         assert_eq!(
@@ -668,7 +652,7 @@ mod tests {
     }
 
     fn pool_data_hex(pool: &PoolDefinition) -> String {
-        hex::encode(borsh::to_vec(&amm_core::AmmState::Pool(pool.clone())).unwrap())
+        hex::encode(borsh::to_vec(&amm_core::AmmState::Pool(Box::new(pool.clone()))).unwrap())
     }
 
     #[test]
