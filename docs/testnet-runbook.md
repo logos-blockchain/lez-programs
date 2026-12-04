@@ -45,6 +45,11 @@ messages in depth; this runbook uses what the AMM, the oracle and the stablecoin
 - [13. (Admin) Withdraw protocol fees, rotate the authority](#13-admin-withdraw-protocol-fees-rotate-the-authority)
 - [14. Faucet: claim tokens](#14-faucet-claim-tokens)
 - [15. Stablecoin](#15-stablecoin)
+  - [15.1 Collateral and derivation](#151-collateral-and-derivation)
+  - [15.2 (Alternative) A key-owned oracle](#152-alternative-a-key-owned-oracle)
+  - [15.3 Initialize](#153-initialize)
+  - [15.4 Verify](#154-verify)
+  - [15.5 Open the market](#155-open-the-market)
 - [Gotchas](#gotchas)
 
 ---
@@ -80,6 +85,17 @@ messages in depth; this runbook uses what the AMM, the oracle and the stablecoin
   ```
   Use a dedicated wallet home per network: synced state from one sequencer does not carry
   over to another.
+
+  The wallet waits for each transaction for `seq_poll_timeout` × `seq_poll_max_retries`.
+  That suits a local sequencer's 15 s blocks, but testnet's blocks are 30 s to 4 min apart,
+  and a wallet that stops waiting aborts a multi-transaction deploy halfway (`Transaction not
+  found in preconfigured amount of blocks`), leaving its segment accounts unusable. For
+  testnet, wait about 10 minutes:
+  ```json
+  "seq_poll_timeout": "12s",
+  "seq_tx_poll_max_blocks": 20,
+  "seq_poll_max_retries": 50,
+  ```
 - A **funded public account** to pay fees. Every transaction is charged, and fresh accounts
   hold nothing to pay with:
   ```bash
@@ -124,6 +140,10 @@ spel --idl <IDL> --program <PROGRAM_ID> --fee-payer "$PAYER" send \
   (`Refused in simulation, so not sent: <reason>`; nothing is sent and no fee is charged) or
   the included transaction changed nothing. `1` is an error. Check it, and verify state with
   `spel inspect`.
+- **A declared clock makes every send exit `0`.** The clock changes every block, so a
+  message that declares it and then does nothing (a `record-tick` within its sampling
+  interval, a `publish-price` without two observations, steps 11–12) still exits `0`, and
+  its fee is charged. For those, check the actor you meant to change.
 
 The LEZ clock is a system actor that many steps declare. Its account is fixed; its program id
 changes between LEZ versions, so read it from the chain:
@@ -145,7 +165,8 @@ make build-programs        # every guest → target/guest/<program>.bin
 
 `spel deploy` creates a fresh header account and the segment accounts a binary needs in the
 wallet, uploads it through LEZ's `program_loader`, and prints the program id (the header
-account) on stdout. The new accounts hold nothing, so `--fee-payer` pays:
+account) on stdout. The new accounts hold nothing, so `--fee-payer` pays. A deploy is one
+transaction per 96 KiB segment plus the header's, so each takes a few minutes on testnet:
 
 ```bash
 TOKEN=$(spel deploy target/guest/token.bin --fee-payer "$PAYER" --no-save)
@@ -153,11 +174,25 @@ AMM=$(spel deploy target/guest/amm.bin --fee-payer "$PAYER" --no-save)
 TWAP=$(spel deploy target/guest/twap_oracle.bin --fee-payer "$PAYER" --no-save)
 FAUCET=$(spel deploy target/guest/token_mint_authority.bin --fee-payer "$PAYER" --no-save)
 STABLECOIN=$(spel deploy target/guest/stablecoin.bin --fee-payer "$PAYER" --no-save)
+NFT=$(spel deploy target/guest/nft.bin --fee-payer "$PAYER" --no-save)
+ATA=$(spel deploy target/guest/ata.bin --fee-payer "$PAYER" --no-save)
+```
+
+The later steps use the first five; NFT and ATA complete the deployment (their guides and
+the ATA's PDA helper take these ids). Label each header in the wallet, since nothing else
+records which account is which program, and check that the chain holds the code you built:
+
+```bash
+wallet account label -a "Public/$TOKEN" --label token-program
+spel program-info "$TOKEN" --verify target/guest/token.bin   # ImageID, segments, verify ✅
 ```
 
 - `--no-save` leaves the programs' `spel.toml` files alone.
 - `--immutable` deploys a program that can never be upgraded.
-- Keep the stablecoin's header key in the wallet: the header signs its `Initialize` (§15).
+- Keep the header keys in the wallet: they upgrade a mutable program, and the stablecoin's
+  header signs its `Initialize` (§15). Back up the wallet's `storage.json` after deploying.
+- [DEPLOYMENTS.md](../DEPLOYMENTS.md) records each network's program ids, segments and
+  deployment cost.
 - `wallet program-loader deploy --elf <bin> --header <acct> --segments <acct>... --payer <acct>`
   does the same with accounts you create yourself. The segment count must match exactly;
   `--dry-run` with too many names the right count before uploading anything.
@@ -437,7 +472,7 @@ pool's current tick. `window_duration` is in **milliseconds** and seeds both PDA
 window has its own pair:
 
 ```bash
-WINDOW=16384000
+WINDOW=172800000   # 48 h: publishable on testnet's blocks (see the note below)
 ORACLE_PDAS=$(cargo run -q -p twap_oracle_program --example twap_oracle_pdas -- \
   "$TWAP" "$POOL" "$AMM" "$WINDOW")
 echo "$ORACLE_PDAS"   # current_tick_account (= $TICK), price_observations, oracle_price_account
@@ -450,10 +485,18 @@ spel --idl artifacts/amm-idl.json --program "$AMM" --fee-payer "$PAYER" send \
   -- create-price-accounts --window-duration "$WINDOW"
 ```
 
-> **Pick a window of at least ~2 h on 15 s blocks.** The oracle samples every
-> `window / 2048`, and `publish-price` (step 12) refuses when the newest sample is older than
-> four intervals. With a shorter window, four intervals are shorter than one block, so the
-> price can never be published. 16,384,000 ms (about 4.5 h) samples every 8 s.
+> **Pick the window from the chain's block gaps.** The oracle samples every `window / 2048`,
+> and `publish-price` (step 12) refuses when the newest sample is older than four intervals.
+> A tick can only be recorded in a block before the publish, so four intervals,
+> `window / 512`, must exceed the longest gap between two blocks, or the price can never be
+> published:
+>
+> | Chain | Block gaps | Window | Sampling interval | Publish tolerance |
+> |---|---|---|---|---|
+> | local sequencer | 15 s | ≥ ~2 h, e.g. `16384000` (4.5 h) | 8 s | 32 s |
+> | testnet | 30 s – 4 min (median 1 min) | `172800000` (48 h) | 84 s | 5.6 min |
+>
+> A window can't change later: it seeds the observations and price accounts.
 
 The price account quotes token B per token A, as Q64.64 (`2^64` = 1.0):
 
@@ -464,17 +507,24 @@ spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" inspect "$PRICE@$TWA
 ## 11. Record a tick
 
 `record-tick` appends the current tick to the window's observations, when a sampling
-interval has passed since the last one. It goes **straight to the oracle**: the current-tick
-actor is the root, and anyone may send it:
+interval (`window / 2048`) has passed since the last one. It goes **straight to the
+oracle**: the current-tick actor is the root, and anyone may send it.
+
+`create-price-accounts` stored the first observation, so wait one sampling interval first.
+Sooner, nothing is appended, yet the send still exits `0` (the clock changed), so check that
+`total_entries` grew:
 
 ```bash
+sleep $(( WINDOW / 2048 / 1000 + 5 ))   # one sampling interval, plus a margin
 spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" --fee-payer "$PAYER" send \
   --root "$TICK@$TWAP" --no-auto-actors --actor "$CLOCK_ACTOR" --actor "$OBSERVATIONS@$TWAP" \
   -- record-tick --window-duration "$WINDOW"
+spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" inspect "$OBSERVATIONS@$TWAP" \
+  | jq '.PriceObservations.total_entries'   # 2 after the first record
 ```
 
-`--window-duration` must match step 10: it picks the observations actor. A keeper sends it
-regularly; swaps (step 8) move the tick in between.
+`--window-duration` must match step 10: it picks the observations actor. Nothing records
+ticks on its own: a keeper sends it regularly, and swaps (step 8) move the tick in between.
 
 ## 12. Publish a price
 
@@ -488,6 +538,8 @@ spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" --fee-payer "$PAYER"
 spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" inspect "$PRICE@$TWAP" | jq '.Price | {price, timestamp}'
 ```
 
+- With fewer than two observations there is no average yet: nothing is published, and the
+  send still exits `0`. Check that the price's `timestamp` moved.
 - Refused with `observations are stale; call RecordTick before publishing` when the newest
   observation is more than four sampling intervals old: record a tick (step 11) first, in an
   earlier block.
@@ -579,8 +631,8 @@ spel --idl artifacts/token-idl.json --program "$TOKEN" inspect "$CLAIMANT@$TOKEN
 [`docs/stablecoin/README.md`](stablecoin/README.md) is the program's spec; its §9.5 lists the
 root, the declared actors and the signers of every stablecoin message.
 
-**One command:** `scripts/deploy-stablecoin.sh` does all of the steps below (options in its
-header):
+**One command:** `scripts/deploy-stablecoin.sh` deploys and initializes the stablecoin with
+the key-owned oracle of 15.2 (15.1–15.4 in that variant; options in its header):
 
 ```bash
 STABLECOIN_ADMIN=<ADMIN> STABLECOIN_ORACLE_SOURCE=<ORACLE_SOURCE> \
@@ -607,41 +659,86 @@ explicit smoke-test fixtures of 10 and 1,000,000 raw atomic units, respectively.
 Override its `STABLECOIN_MINIMUM_DEBT_AMOUNT` and `STABLECOIN_DEBT_CEILING` for
 other test scenarios; these fixture amounts are not production recommendations.
 
-**Order matters.** The oracle's price quotes the stablecoin definition, which `Initialize`
-creates. Its address is a PDA of the stablecoin program, so derive it first, create the
-oracle, then initialize. (`Initialize` also accepts an oracle that does not exist yet.)
+Its oracle window is `STABLECOIN_ORACLE_WINDOW_DURATION`, default `16384000`: set `172800000`
+on testnet (step 10). The steps below default to the other oracle, a stablecoin/collateral
+pool's TWAP, and open the market (15.5).
 
-### 15.1 Derive
+**Which market price oracle.** The oracle quotes the stablecoin's market price in the
+collateral. It only steers the redemption rate: borrowing never reads it, and
+collateralization uses the redemption price. `Initialize` stores the oracle's address and
+program without reading them, so the oracle need not exist yet. Two choices:
+
+- **A stablecoin/collateral pool's TWAP (the spec's "Day 0" launch, below).** The pool can
+  only exist once stablecoin has been borrowed, but every address in the chain is a PDA, so
+  the price account's address is known up front: the stablecoin definition from the
+  stablecoin's id, the pool from the AMM config and the two definitions, its price account
+  from the pool and the window. Until the pool and its oracle exist, the controller can't
+  run and the redemption price holds; then it reads a real market price.
+- **A key-owned source (15.2).** A wallet account sets the price by hand, starting at 1.0. It
+  works from day one, but the price is whatever the key sends. The admin can switch later
+  with `set-market-price-oracle`.
+
+### 15.1 Collateral and derivation
+
+Give the stablecoin its own collateral token, created like step 3's, with the faucet as mint
+authority so testnet users can claim collateral (step 14). It must live under the same token
+program as the stablecoin:
+
+```bash
+for label in collateral-def collateral-holding stablecoin-admin; do
+  wallet account new public --label "$label"
+done
+COLLATERAL_DEF=$(id collateral-def); COLLATERAL_HOLDING=$(id collateral-holding)
+ADMIN=$(id stablecoin-admin)   # admin and freeze authority; stored only, it need not sign
+spel --idl artifacts/token-idl.json --program "$TOKEN" --fee-payer "$PAYER" send \
+  --root "$COLLATERAL_DEF" --signer "$COLLATERAL_DEF" --signer "$COLLATERAL_HOLDING" \
+  -- new-definition --name "Collateral" --total-supply 1000000000000000000000 \
+  --mint-authority "$FAUCET_AUTHORITY" --holding "$COLLATERAL_HOLDING"
+```
 
 Every stablecoin PDA derives from the stablecoin's program id, so a redeploy means new PDAs
 and a fresh initialization. Positions stored by an earlier actor-model build don't decode,
-so deploy this build to a fresh header. The collateral here is token A (step 3); it must live
-under the same token program:
+so deploy this build to a fresh header. Derive the stablecoin's PDAs, then the pool its
+oracle will read, with the stablecoin as token A so the price quotes stablecoin in collateral:
 
 ```bash
-COLLATERAL_DEF=$DEF_A
 SC_PDAS=$(cargo run -q -p stablecoin_program --example stablecoin_pdas -- "$STABLECOIN")
 echo "$SC_PDAS"
 ENGINE=$(awk '$1=="engine" {print $2}' <<<"$SC_PDAS")
 STABLECOIN_DEF=$(awk '$1=="stablecoin_definition" {print $2}' <<<"$SC_PDAS")
 SURPLUS=$(awk '$1=="surplus_holding" {print $2}' <<<"$SC_PDAS")
 
-wallet account new public --label stablecoin-oracle-source
-ORACLE_SOURCE=$(id stablecoin-oracle-source)
-SC_WINDOW=16384000
+SC_AMM_PDAS=$(cargo run -q -p amm_program --example amm_pdas -- \
+  "$AMM" "$OWNER" "$TWAP" "$STABLECOIN_DEF" "$COLLATERAL_DEF")
+scpda() { awk -v k="$1" '$1==k {print $2}' <<<"$SC_AMM_PDAS"; }
+SC_POOL=$(scpda pool); SC_TICK=$(scpda current_tick_account)
+SC_VAULT_A=$(scpda vault_a); SC_VAULT_B=$(scpda vault_b)
+SC_LP_DEF=$(scpda pool_definition_lp); SC_LP_LOCK=$(scpda lp_lock_holding)
+SC_FEE_A=$(scpda protocol_fee_a); SC_FEE_B=$(scpda protocol_fee_b)
+
+SC_WINDOW=$WINDOW
 SC_ORACLE_PDAS=$(cargo run -q -p twap_oracle_program --example twap_oracle_pdas -- \
-  "$TWAP" "$ORACLE_SOURCE" key "$SC_WINDOW")
-echo "$SC_ORACLE_PDAS"   # current_tick_account (the source itself), price_observations, oracle_price_account
+  "$TWAP" "$SC_POOL" "$AMM" "$SC_WINDOW")
 SC_OBSERVATIONS=$(awk '$1=="price_observations" {print $2}' <<<"$SC_ORACLE_PDAS")
 SC_PRICE=$(awk '$1=="oracle_price_account" {print $2}' <<<"$SC_ORACLE_PDAS")
 ```
 
-The oracle source is a wallet account and the oracle's **key** price source: its
-current-tick actor lives on its own account, and it signs the next two transactions.
+### 15.2 (Alternative) A key-owned oracle
 
-### 15.2 Create the market price oracle
+<details>
+<summary>Use a wallet account as the price source instead of the pool</summary>
 
-```bash
+Run this instead of 15.1's pool derivation; 15.3 then stores its `$SC_PRICE`. The source's
+current-tick actor lives on its own account, and it signs both transactions:
+
+```sh
+wallet account new public --label stablecoin-oracle-source
+ORACLE_SOURCE=$(id stablecoin-oracle-source)
+SC_ORACLE_PDAS=$(cargo run -q -p twap_oracle_program --example twap_oracle_pdas -- \
+  "$TWAP" "$ORACLE_SOURCE" key "$SC_WINDOW")
+SC_OBSERVATIONS=$(awk '$1=="price_observations" {print $2}' <<<"$SC_ORACLE_PDAS")
+SC_PRICE=$(awk '$1=="oracle_price_account" {print $2}' <<<"$SC_ORACLE_PDAS")
+
 # The source's current-tick actor, at the opening price (1.0 collateral per stablecoin).
 spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" --fee-payer "$PAYER" send \
   --root "$ORACLE_SOURCE" --signer "$ORACLE_SOURCE" --no-auto-actors \
@@ -655,19 +752,18 @@ spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" --fee-payer "$PAYER"
   --base-asset "$STABLECOIN_DEF" --quote-asset "$COLLATERAL_DEF"
 ```
 
-> `--initial-price` is **Q64.64** (`2^64` = 1.0), the scale the TWAP oracle publishes and the
-> stablecoin reads. The window follows step 10's rule. To move the price later, the source
-> sends `update-current-tick`, then anyone sends `record-tick` and `publish-price` to its
-> current-tick actor (steps 11–12, with `--root "$ORACLE_SOURCE@$TWAP"`).
+`--initial-price` is **Q64.64** (`2^64` = 1.0). To move the price, the source sends
+`update-current-tick`, then anyone sends `record-tick` and `publish-price` to its
+current-tick actor (steps 11–12, with `--root "$ORACLE_SOURCE@$TWAP"`). Skip 15.5's pool.
+
+</details>
 
 ### 15.3 Initialize
 
 The root is the program account, signed by the header's key. The signature authorizes both
-`program@stablecoin` and `program@token`, the stablecoin definition's empty initial holding.
-The admin and the freeze authority are only stored; they need not sign:
+`program@stablecoin` and `program@token`, the stablecoin definition's empty initial holding:
 
 ```bash
-ADMIN=$OWNER
 spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" --fee-payer "$PAYER" send \
   --root "$STABLECOIN" --signer "$STABLECOIN" --no-auto-actors \
   --actor "$STABLECOIN_DEF@$TOKEN" --actor "$STABLECOIN@$TOKEN" --actor "$SURPLUS@$TOKEN" \
@@ -687,17 +783,17 @@ spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" --fee-payer "$P
   --maximum-oracle-price-age-milliseconds 86400000 \
   --initial-redemption-price 1000000000000000000000000000 \
   --stablecoin-name "LEZ Stablecoin" \
-  --minimum-debt-amount 10 \
-  --debt-ceiling 1000000
+  --minimum-debt-amount 10000000000000000000 \
+  --debt-ceiling 1000000000000000000000000
 ```
 
-> Rates, ratios and prices are 27-decimal fixed point. The values above are the script's
-> defaults: ~5%/year fee, 150% ratio, 1.0 redemption price. Debt limits use raw atomic
-> units, not fixed point, and must be chosen explicitly (`10` and `1000000` are the test
-> setup's fixtures). A second `Initialize` is refused, so run it **once**. The floor applies
-> when normalized debt changes (zero debt is allowed). The ceiling admits new borrowing
-> against aggregate accrued debt; interest may exceed it and repayment remains available
-> subject to the floor.
+> Rates, ratios and prices are 27-decimal fixed point: ~5%/year fee, 150% ratio, a
+> redemption price of 1.0 collateral per stablecoin. Debt limits are raw atomic units, not
+> fixed point, and have no defaults: these are 10 and 1,000,000 stablecoin at 18 decimals
+> (the AMM test setup's fixtures, `10` and `1000000` atomic units, only suit smoke tests). A
+> second `Initialize` is refused, so run it **once**. The floor applies when normalized debt
+> changes (zero debt is allowed). The ceiling admits new borrowing against aggregate accrued
+> debt; interest may exceed it and repayment remains available subject to the floor.
 
 ### 15.4 Verify
 
@@ -708,7 +804,7 @@ spel --idl artifacts/token-idl.json --program "$TOKEN" inspect "$STABLECOIN_DEF@
 spel --idl artifacts/token-idl.json --program "$TOKEN" inspect "$SURPLUS@$TOKEN"
 ```
 
-The permissionless fee poke confirms the engine reads the clock:
+The permissionless fee poke confirms the engine reads the clock (`last_accrued_at` moves):
 
 ```bash
 spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" --fee-payer "$PAYER" send \
@@ -716,6 +812,92 @@ spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" --fee-payer "$P
   --actor "$STABLECOIN_DEF@$TOKEN" --actor "$SURPLUS@$TOKEN" \
   -- accrue-stability-fee
 ```
+
+### 15.5 Open the market
+
+A position is the stablecoin's state on its owner's own account. Here the collateral
+holding owns it, so its one signature covers the position and the collateral it deposits.
+It deposits 600 collateral and borrows 200 stablecoin (300%) into a fresh stablecoin
+holding, which must exist first:
+
+```bash
+SC_VAULT=$(cargo run -q -p stablecoin_program --example stablecoin_pdas -- \
+  "$STABLECOIN" "$COLLATERAL_HOLDING" | awk '$1=="position_vault" {print $2}')
+spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" --fee-payer "$PAYER" send \
+  --root "$COLLATERAL_HOLDING" --signer "$COLLATERAL_HOLDING" --no-auto-actors \
+  --actor "$ENGINE@$STABLECOIN" --actor "$SC_VAULT@$TOKEN" \
+  --actor "$COLLATERAL_DEF@$TOKEN" --actor "$COLLATERAL_HOLDING@$TOKEN" \
+  -- open-position --collateral-holding "$COLLATERAL_HOLDING" \
+  --initial-collateral-amount 600000000000000000000
+
+wallet account new public --label stablecoin-holding
+SC_HOLDING=$(id stablecoin-holding)
+spel --idl artifacts/token-idl.json --program "$TOKEN" --fee-payer "$PAYER" send \
+  --root "$SC_HOLDING" --signer "$SC_HOLDING" -- initialize-holding --definition "$STABLECOIN_DEF"
+
+spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" --fee-payer "$PAYER" send \
+  --root "$COLLATERAL_HOLDING" --signer "$COLLATERAL_HOLDING" --no-auto-actors \
+  --actor "$ENGINE@$STABLECOIN" --actor "$CLOCK_ACTOR" --actor "$STABLECOIN_DEF@$TOKEN" \
+  --actor "$SURPLUS@$TOKEN" --actor "$SC_HOLDING@$TOKEN" \
+  -- generate-debt --to "$SC_HOLDING" --amount 200000000000000000000
+spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" \
+  inspect "$COLLATERAL_HOLDING@$STABLECOIN"            # Position: collateral, normalized debt
+```
+
+The normalized debt is the borrowed amount divided by the fee accumulator, so it reads
+slightly below 200.
+
+Seed the pool at the redemption price (step 6, with the stablecoin as token A), open its
+price accounts at the address `Initialize` stored (step 10), then record and publish (steps
+11–12):
+
+```bash
+wallet account new public --label stablecoin-amm-lp
+SC_HOLDING_LP=$(id stablecoin-amm-lp)
+spel --idl artifacts/amm-idl.json --program "$AMM" --fee-payer "$PAYER" send \
+  --root "$CONFIG@$AMM" --signer "$SC_HOLDING" --signer "$COLLATERAL_HOLDING" \
+  --signer "$SC_HOLDING_LP" --no-auto-actors --actor "$SC_POOL@$AMM" \
+  --actor "$SC_HOLDING@$TOKEN" --actor "$COLLATERAL_HOLDING@$TOKEN" --actor "$SC_HOLDING_LP@$TOKEN" \
+  --actor "$STABLECOIN_DEF@$TOKEN" --actor "$COLLATERAL_DEF@$TOKEN" \
+  --actor "$SC_VAULT_A@$TOKEN" --actor "$SC_VAULT_B@$TOKEN" \
+  --actor "$SC_FEE_A@$TOKEN" --actor "$SC_FEE_B@$TOKEN" --actor "$SC_LP_DEF@$TOKEN" \
+  --actor "$SC_LP_LOCK@$TOKEN" --actor "$SC_TICK@$TWAP" --actor "$CLOCK_ACTOR" \
+  -- new-definition --config "$CONFIG" \
+  --definition-token-a-id "$STABLECOIN_DEF" --definition-token-b-id "$COLLATERAL_DEF" \
+  --user-holding-a "$SC_HOLDING" --user-holding-b "$COLLATERAL_HOLDING" \
+  --user-holding-lp "$SC_HOLDING_LP" \
+  --token-a-amount 100000000000000000000 --token-b-amount 100000000000000000000 \
+  --deadline 18446744073709551615
+
+spel --idl artifacts/amm-idl.json --program "$AMM" --fee-payer "$PAYER" send \
+  --root "$SC_POOL@$AMM" --no-auto-actors --actor "$SC_TICK@$TWAP" --actor "$CLOCK_ACTOR" \
+  --actor "$SC_OBSERVATIONS@$TWAP" --actor "$SC_PRICE@$TWAP" \
+  -- create-price-accounts --window-duration "$SC_WINDOW"
+
+sleep $(( SC_WINDOW / 2048 / 1000 + 5 ))   # one sampling interval
+spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" --fee-payer "$PAYER" send \
+  --root "$SC_TICK@$TWAP" --no-auto-actors --actor "$CLOCK_ACTOR" --actor "$SC_OBSERVATIONS@$TWAP" \
+  -- record-tick --window-duration "$SC_WINDOW"
+spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" --fee-payer "$PAYER" send \
+  --root "$SC_TICK@$TWAP" --no-auto-actors --actor "$CLOCK_ACTOR" --actor "$SC_OBSERVATIONS@$TWAP" \
+  --actor "$SC_PRICE@$TWAP" -- publish-price --window-duration "$SC_WINDOW"
+```
+
+The engine now reads its market price. A `refresh-globals` that consults the oracle runs the
+controller (the redemption's `last_updated_at` moves) and mints the accrued fees to the
+surplus holding:
+
+```bash
+spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" --fee-payer "$PAYER" send \
+  --root "$ENGINE" --no-auto-actors --actor "$CLOCK_ACTOR" --actor "$STABLECOIN_DEF@$TOKEN" \
+  --actor "$SURPLUS@$TOKEN" --actor "$SC_PRICE@$TWAP" -- refresh-globals --consult-oracle true
+spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" \
+  inspect "$ENGINE@$STABLECOIN" | jq '.Engine.redemption'
+```
+
+At a market price equal to the redemption price the rate stays 1.0; trades that move the
+pool's price start steering it. Like step 12's price, this one goes stale unless a keeper
+keeps recording and publishing (`maximum_oracle_price_age_milliseconds`, at most a day).
 
 Positions (open, deposit, borrow, repay, withdraw, close) are owner messages to the owner's
 own stablecoin actor; the spec's §9.5 lists each one's actors and signers.
@@ -751,12 +933,23 @@ own stablecoin actor; the spec's §9.5 lists each one's actors and signers.
   crates hash with SHA-256. Use the `examples/*_pdas` helpers (step 4).
 - **The clock's program id changes between LEZ versions.** Read it with
   `spel inspect <clock account>` rather than hard-coding it.
-- **TWAP windows under ~2 h can't publish on 15 s blocks** (step 10). `record-tick` still
-  works; `publish-price` is refused as stale.
+- **Pick TWAP windows from the block gaps** (step 10). `publish-price` needs a tick recorded
+  within `window / 512`, and that must exceed the longest block gap: about 2 h on 15 s
+  blocks, 48 h (`172800000`) on testnet. Shorter windows record but never publish.
+- **`record-tick` and `publish-price` can do nothing and still exit `0`.** A tick within a
+  sampling interval (`window / 2048`) of the last observation, including the one
+  `create-price-accounts` stores, isn't recorded; a publish with fewer than two observations
+  writes nothing. The declared clock changes regardless. Wait an interval, and check
+  `total_entries` and the price's `timestamp`.
+- **Raise the wallet's polling on slow chains** (step 0). With the local defaults the wallet
+  gives up on testnet's minute-long blocks, and a deploy aborts halfway.
 - **A fresh `user_holding_lp` per pool.** It is bound to its pool's LP token, so re-creating
   a pool, or creating another, needs a new one.
 - **Deploy accounts are single-use.** Segments are write-once: a failed deploy is retried with
   fresh accounts (`spel deploy` creates new ones each time).
+- **Label and back up what you deploy.** Header keys upgrade programs and sign the
+  stablecoin's `Initialize`; nothing but the wallet holds them, and nothing but a label says
+  which account is which program.
 - **Same `LEE_WALLET_HOME_DIR` everywhere.** Deploying with one wallet home and running spel
   with another points them at different networks and keys.
 - **Stablecoin: configure the oracle address and its program together.**
