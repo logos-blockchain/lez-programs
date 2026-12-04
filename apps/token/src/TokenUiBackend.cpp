@@ -8,7 +8,6 @@
 
 #include "LogosWalletProvider.h"
 #include "WalletController.h"
-#include "logos_api.h"
 #include "logos_sdk.h"
 
 namespace {
@@ -60,14 +59,16 @@ QVariantMap normalizeHolding(const QVariantMap& account)
 
 }
 
-TokenUiBackend::TokenUiBackend(LogosAPI* logosAPI, QObject* parent)
-    : TokenUiBackendSimpleSource(parent),
-      m_logosAPI(logosAPI ? logosAPI : new LogosAPI("token_ui", this)),
-      m_logos(std::make_unique<LogosModules>(m_logosAPI)),
-      m_wallet(std::make_unique<LogosWalletProvider>(m_logosAPI)),
-      m_walletController(std::make_unique<WalletController>(
-          *m_wallet, QStringLiteral("TokenUI")))
+TokenUiBackend::TokenUiBackend(QObject* parent)
+    : TokenUiBackendSimpleSource(parent)
 {
+}
+
+void TokenUiBackend::onContextReady()
+{
+    m_logos = &modules();
+    m_wallet = std::make_unique<LogosWalletProvider>(m_logos);
+    m_walletController = std::make_unique<WalletController>(*m_wallet, QStringLiteral("TokenUI"));
     connect(m_walletController.get(), &WalletController::stateChanged,
             this, &TokenUiBackend::syncWalletState);
     syncWalletState();

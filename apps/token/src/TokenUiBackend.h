@@ -11,6 +11,7 @@
 #include "rep_TokenUiBackend_source.h"
 
 #include "WalletAccountModel.h"
+#include "logos_module_context.h"
 
 class LogosAPI;
 struct LogosModules;
@@ -20,13 +21,18 @@ class WalletController;
 // Source-side implementation of the Token UI view contract. Wallet lifecycle
 // stays in the reusable shared wallet classes; token reads and submissions are
 // forwarded to the token_module core module.
-class TokenUiBackend : public TokenUiBackendSimpleSource {
+// Runs as the core module token_ui_backend ("backend": "module").
+class TokenUiBackend : public TokenUiBackendSimpleSource,
+                       public LogosModuleContext {
     Q_OBJECT
     Q_PROPERTY(WalletAccountModel* accountModel READ accountModel CONSTANT)
 
 public:
-    explicit TokenUiBackend(LogosAPI* logosAPI = nullptr, QObject* parent = nullptr);
+    explicit TokenUiBackend(QObject* parent = nullptr);
     ~TokenUiBackend() override;
+
+    // modules() is live from here: builds the wallet.
+    void onContextReady() override;
 
     WalletAccountModel* accountModel() const;
 
@@ -85,8 +91,8 @@ private:
     QVariantMap submitBlocked() const;
     QVariantMap refreshAfterSubmit(QVariantMap result);
 
-    LogosAPI* m_logosAPI;
-    std::unique_ptr<LogosModules> m_logos;
+    // modules(), shared with the wallet provider. Set in onContextReady().
+    LogosModules* m_logos = nullptr;
     std::unique_ptr<LogosWalletProvider> m_wallet;
     std::unique_ptr<WalletController> m_walletController;
 };

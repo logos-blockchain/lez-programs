@@ -26,15 +26,17 @@ add_subdirectory("${LOGOS_WALLET_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/share
 
 # UI module with a hand-written C++ adapter. The adapter forwards token
 # operations to token_module and owns only wallet-session/UI aggregation logic.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/metadata.json" METADATA_JSON)
+string(JSON MODULE_NAME GET ${METADATA_JSON} name)
+
 logos_module(
-    NAME token_ui
+    NAME ${MODULE_NAME}
     REP_FILE src/TokenUiBackend.rep
     SOURCES
-        src/TokenUiPluginInterface.h
-        src/TokenUiPlugin.h
-        src/TokenUiPlugin.cpp
         src/TokenUiBackend.h
         src/TokenUiBackend.cpp
+    INCLUDE_DIRS
+        src
     FIND_PACKAGES
         Qt6Gui
     LINK_LIBRARIES
