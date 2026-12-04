@@ -68,7 +68,7 @@ pub fn mul_div_ceil(a: u128, b: u128, c: u128) -> u128 {
         .expect("mul_div_ceil: result exceeds u128")
 }
 
-/// Convert an `OraclePriceAccount::price` into this program's fixed-point scale.
+/// Convert a direct oracle quote (collateral per stablecoin) into the controller's scale.
 ///
 /// Oracle prices are `Q64.64` (`price / 2^PRICE_FRACTIONAL_BITS`, see
 /// `twap_oracle_core`), while the redemption price the controller compares them
@@ -82,6 +82,16 @@ pub fn mul_div_ceil(a: u128, b: u128, c: u128) -> u128 {
 #[must_use]
 pub fn oracle_price_to_fixed_point(oracle_price: u128) -> u128 {
     let scaled = (U256::from(oracle_price) * U256::from(FIXED_POINT_ONE)) >> PRICE_FRACTIONAL_BITS;
+    scaled.try_into().unwrap_or(u128::MAX)
+}
+
+/// Convert a nonzero Q64.64 quote in stablecoin per collateral to fixed-point collateral
+/// per stablecoin. Dividing directly into the target scale rounds down only once. As for
+/// [`oracle_price_to_fixed_point`], values above the controller's range saturate at `u128::MAX`.
+#[must_use]
+pub fn inverse_oracle_price_to_fixed_point(oracle_price: std::num::NonZeroU128) -> u128 {
+    let numerator = U256::from(FIXED_POINT_ONE) << PRICE_FRACTIONAL_BITS;
+    let scaled = numerator / U256::from(oracle_price.get());
     scaled.try_into().unwrap_or(u128::MAX)
 }
 
@@ -378,6 +388,19 @@ mod tests {
     #[test]
     fn oracle_price_to_fixed_point_saturates_instead_of_overflowing() {
         assert_eq!(oracle_price_to_fixed_point(u128::MAX), u128::MAX);
+    }
+
+    #[test]
+    fn inverse_oracle_price_rounds_once_and_saturates_at_the_controller_limit() {
+        let convert = |raw| {
+            inverse_oracle_price_to_fixed_point(
+                std::num::NonZeroU128::new(raw).expect("nonzero test quote"),
+            )
+        };
+        assert_eq!(convert(1 << 64), FIXED_POINT_ONE);
+        assert_eq!(convert(3 << 64), FIXED_POINT_ONE / 3);
+        assert_eq!(convert(u128::MAX), FIXED_POINT_ONE >> 64);
+        assert_eq!(convert(1), u128::MAX);
     }
 
     #[test]
