@@ -1766,12 +1766,13 @@ addressed, authorized and composed:
    execution. And the integration harness has no private-transaction helpers yet. Note also
    that a position on a private owner account can be run by nobody but its owner: no one else
    can send it a message, which matters for any future liquidation (§14).
-2. **The module and the deploy script still target v0.2.5.** `modules/stablecoin` and
-   `scripts/deploy-stablecoin.sh` still build v0.2.5 transactions (account lists, nonces, three
-   global accounts). The script and the stablecoin section of
-   [`docs/testnet-runbook.md`](../testnet-runbook.md) also call the `stablecoin_pdas` example
-   with v0.2.5 arguments (`<program> globals`, `<program> <owner> <position_nonce>`); the
-   example now takes `<program> [<owner>]` (§3.1).
+2. **The module and the runbook still target v0.2.5.** `modules/stablecoin` still builds
+   v0.2.5 transactions (account lists, nonces, three global accounts), and the stablecoin
+   section of [`docs/testnet-runbook.md`](../testnet-runbook.md) still describes that
+   deployment and calls the `stablecoin_pdas` example with v0.2.5 arguments
+   (`<program> globals`); the example now takes `<program> [<owner>]` (§3.1).
+   `scripts/deploy-stablecoin.sh` deploys and initializes this program, with a key-owned TWAP
+   oracle price source.
 3. **Setup does not validate the collateral definition or the oracle pair** (§10.1, §10.11). A
    collateral id that is not a token definition surfaces as a failing `OpenPosition`; a real
    definition of the wrong token is silently accepted as the collateral; a wrong pair surfaces

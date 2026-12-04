@@ -4,8 +4,8 @@
 # --------------------
 # Deploy the token/amm/twap/token-mint-authority programs, mint four fungible
 # tokens, initialize the AMM, and create the A/B pool — from scratch — against a
-# LEZ v0.4.0-rc6 sequencer. The stablecoin step (scripts/deploy-stablecoin.sh) is
-# off until the stablecoin is ported to LEZ v0.4. This is the
+# LEZ v0.4.0-rc6 sequencer, then deploy and initialize the stablecoin
+# (scripts/deploy-stablecoin.sh; DEPLOY_STABLECOIN=0 skips it). This is the
 # prerequisite state the AMM UI tests exercise: swap.mjs swaps against the seeded
 # A/B pool, create-pool.mjs creates the (deliberately unseeded) A/C pool, and
 # custom-token.mjs adds token D by id. Run it once, then launch the UI / run the
@@ -147,7 +147,8 @@ unset _prog _i
 # The stablecoin's accounts come last, so every label above keeps its id:
 # collateral-def/-holding back a dedicated faucet-mintable collateral token,
 # stablecoin-admin is the selected initial administrator; stablecoin-header signs
-# initialize_program. stablecoin-oracle-source signs (and owns) the price account.
+# Initialize. stablecoin-oracle-source is the oracle's key price source: its
+# current-tick actor lives on its account, and it signs the oracle's creation.
 ACCOUNT_LABELS+=(collateral-def collateral-holding stablecoin-admin stablecoin-oracle-source)
 
 ###############################################################################
@@ -192,9 +193,7 @@ TOKEN_D_NAME="TOKEN D"; TOKEN_D_SYMBOL="TKD"; TOKEN_D_SUPPLY="100000000000000000
 COLLATERAL_NAME="COLLATERAL"; COLLATERAL_SUPPLY="1000000000000000000000"
 
 # --- Stablecoin ---
-# Off until the stablecoin is ported to LEZ v0.4: scripts/deploy-stablecoin.sh still
-# speaks the v0.2.5 instruction set.
-DEPLOY_STABLECOIN="${DEPLOY_STABLECOIN:-0}"
+DEPLOY_STABLECOIN="${DEPLOY_STABLECOIN:-1}"
 # Explicit smoke-test fixtures in raw stablecoin atomic units. These small limits
 # exercise bounded borrowing; they are not deployment recommendations. Operators
 # invoking scripts/deploy-stablecoin.sh directly must choose both limits.
@@ -250,9 +249,9 @@ FAUCET_MANIFEST_OUT="apps/amm/tests/testnet/faucet.json"
 # valid for the wallet that ran the setup (see restore_test_wallet).
 CUSTOM_TOKEN_MANIFEST_OUT="apps/amm/tests/testnet/custom-token-manifest.json"
 
-# Stablecoin deployment manifest (git-ignored, tests only): program id, the five
-# singleton PDAs, collateral definition and oracle account. Written by
-# scripts/deploy-stablecoin.sh.
+# Stablecoin deployment manifest (git-ignored, tests only): program ids, the engine,
+# stablecoin definition and surplus holding, the collateral token and the oracle's
+# accounts. Written by scripts/deploy-stablecoin.sh.
 STABLECOIN_MANIFEST_OUT="apps/amm/tests/testnet/stablecoin.json"
 DEPLOY_STABLECOIN_SCRIPT="$REPO_ROOT/scripts/deploy-stablecoin.sh"
 
@@ -524,8 +523,6 @@ require_cmd wallet
 require_cmd spel
 require_cmd cargo
 require_cmd jq
-[ "$DEPLOY_STABLECOIN" = "1" ] \
-  && die "DEPLOY_STABLECOIN=1: the stablecoin isn't ported to LEZ v0.4 yet (scripts/deploy-stablecoin.sh)"
 require_file "$TOKEN_BIN"; require_file "$AMM_BIN"; require_file "$TWAP_BIN"; require_file "$MINT_AUTHORITY_BIN"
 require_file "$TOKEN_IDL"; require_file "$AMM_IDL"; require_file "$MINT_AUTHORITY_IDL"
 if [ "$DEPLOY_STABLECOIN" = "1" ]; then
@@ -1028,7 +1025,6 @@ if [ "$DEPLOY_STABLECOIN" = "1" ]; then
   TWAP_IDL="$TWAP_IDL" \
   TWAP_PROGRAM_ID="$TWAP_PID" \
   FEE_PAYER="$DEPLOY_PAYER" \
-  WALLET_PASSWORD="$TEST_WALLET_PASSWORD" \
   CLOCK_ACCOUNT="$CLOCK_ACCOUNT" \
   STABLECOIN_MANIFEST_OUT="$STABLECOIN_MANIFEST_OUT" \
   REPO_ROOT="$REPO_ROOT" \
