@@ -1,6 +1,10 @@
 import QtQuick 2.15
-import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+
+import Logos.Theme
+import Logos.Icons
+import Logos.Controls
+
 import "../shared"
 import "../../state"
 
@@ -555,21 +559,19 @@ Rectangle {
             })
     }
 
-    radius: 24
+    radius: Theme.spacing.radiusXlarge
     color: theme.colors.cardBg
     border.color: theme.colors.border
-    border.width: 1
+    border.width: Theme.size.borderWidth
     implicitWidth: 480
-    implicitHeight: cardLayout.implicitHeight + 16
-
-    Behavior on color { ColorAnimation { duration: 300 } }
+    implicitHeight: cardLayout.implicitHeight + 2 * cardLayout.anchors.margins
 
     ColumnLayout {
         id: cardLayout
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: 8
+        anchors.margins: Theme.spacing.small
         spacing: 0
 
         TokenInput {
@@ -596,41 +598,28 @@ Rectangle {
 
         Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: 40
+            Layout.preferredHeight: swapDirection.height
 
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
                 anchors.right: parent.right
-                height: 1
+                height: Theme.size.borderWidth
                 color: theme.colors.divider
             }
 
-            Rectangle {
+            // Swaps the two sides. The arrow points down: a right arrow turned.
+            LogosIconButton {
+                id: swapDirection
+                objectName: "swapDirectionButton"
                 anchors.centerIn: parent
-                width: 36; height: 36; radius: 18
-                color: swapHover.containsMouse ? theme.colors.panelHoverBg : theme.colors.panelBg
-                border.color: theme.colors.borderStrong
-                border.width: 1
-                Behavior on color { ColorAnimation { duration: 120 } }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "↓"
-                    color: theme.colors.textPrimary
-                    font.pixelSize: 16
-                }
-
-                MouseArea {
-                    id: swapHover
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        var tmp = root.sellToken
-                        root.sellToken = root.buyToken
-                        root.buyToken = tmp
-                    }
+                rotation: 90
+                iconSource: LogosIcons.arrowRight
+                Accessible.name: qsTr("Swap the tokens")
+                onClicked: {
+                    var tmp = root.sellToken
+                    root.sellToken = root.buyToken
+                    root.buyToken = tmp
                 }
             }
         }
@@ -657,35 +646,35 @@ Rectangle {
             onTokenClicked: root.requestTokenSelect("buy")
         }
 
-        Text {
+        LogosText {
             Layout.fillWidth: true
-            Layout.topMargin: 8
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
+            Layout.topMargin: Theme.spacing.small
+            Layout.leftMargin: Theme.spacing.large
+            Layout.rightMargin: Theme.spacing.large
             visible: root.poolStatusText.length > 0
             text: root.poolStatusText
             color: (root.poolError.length > 0 || (root.poolResolved && !root.poolExists))
-                   ? "#F08A76" : theme.colors.textSecondary
-            font.pixelSize: 12
-            wrapMode: Text.WordWrap
+                   ? theme.colors.error : theme.colors.textSecondary
+            font.pixelSize: Theme.typography.secondaryText
+            wrapMode: Text.Wrap
         }
 
-        Text {
+        LogosText {
             Layout.fillWidth: true
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
+            Layout.leftMargin: Theme.spacing.large
+            Layout.rightMargin: Theme.spacing.large
             visible: root.swapError.length > 0
             text: root.swapError
-            color: "#F08A76"
-            font.pixelSize: 12
-            wrapMode: Text.WordWrap
+            color: theme.colors.error
+            font.pixelSize: Theme.typography.secondaryText
+            wrapMode: Text.Wrap
         }
 
         SwapSummary {
             Layout.fillWidth: true
-            Layout.topMargin: 12
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
+            Layout.topMargin: Theme.spacing.medium
+            Layout.leftMargin: Theme.spacing.large
+            Layout.rightMargin: Theme.spacing.large
             theme: root.theme
             visible: root.tokensSelected && root.hasAmount
             swapModeText: root.swapModeText
@@ -698,9 +687,9 @@ Rectangle {
 
         SlippageToleranceControl {
             Layout.fillWidth: true
-            Layout.topMargin: 12
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
+            Layout.topMargin: Theme.spacing.medium
+            Layout.leftMargin: Theme.spacing.large
+            Layout.rightMargin: Theme.spacing.large
             tolerancePercent: root.slippageTolerancePercent
             visible: root.tokensSelected && root.hasAmount
 
@@ -709,38 +698,17 @@ Rectangle {
             }
         }
 
-        Rectangle {
+        LogosButton {
             id: ctaBox
             objectName: "swapSubmitButton"
             Layout.fillWidth: true
-            Layout.topMargin: 8
-            Layout.bottomMargin: 8
-            Layout.leftMargin: 8
-            Layout.rightMargin: 8
-            Layout.preferredHeight: 56
-            radius: 20
-            color: !root.canSubmit ? theme.colors.panelBg
-                                   : ctaHover.containsMouse ? theme.colors.ctaHoverBg
-                                                            : theme.colors.ctaBg
-            Behavior on color { ColorAnimation { duration: 120 } }
-
-            Text {
-                anchors.centerIn: parent
-                text: root.submitButtonText
-                color: root.canSubmit ? "#ffffff" : theme.colors.textSecondary
-                font.pixelSize: 17
-                font.weight: Font.Medium
-            }
-
-            MouseArea {
-                id: ctaHover
-                anchors.fill: parent
-                hoverEnabled: true
-                enabled: root.canSubmit
-                cursorShape: root.canSubmit ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: {
-                    if (root.canSubmit) root.submitRequested(root.buildSnapshot())
-                }
+            Layout.margins: Theme.spacing.small
+            variant: LogosButton.Variant.Primary
+            enabled: root.canSubmit
+            text: root.submitButtonText
+            font.pixelSize: Theme.typography.subtitleText
+            onClicked: {
+                if (root.canSubmit) root.submitRequested(root.buildSnapshot())
             }
         }
     }

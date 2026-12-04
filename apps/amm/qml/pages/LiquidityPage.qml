@@ -3,6 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQml
 
+import Logos.Theme
+
 import Logos.Controls
 import Logos.Icons
 import Logos.Wallet
@@ -153,7 +155,7 @@ onBackendChanged: { root.refreshHoldings(); root.refreshTokens() }
         }
     }
 
-    readonly property int pageMargin: width < 640 ? 16 : 24
+    readonly property int pageMargin: Theme.pageMargin(width)
     readonly property int contentMaxWidth: 1200
     readonly property bool wideLayout: width >= 760
     readonly property int stepRailWidth: Math.max(210, Math.min(330,
@@ -187,40 +189,40 @@ onBackendChanged: { root.refreshHoldings(); root.refreshTokens() }
         flickableDirection: Flickable.VerticalFlick
         boundsBehavior: Flickable.StopAtBounds
 
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AsNeeded
-        }
+        ScrollBar.vertical: LogosScrollBar {}
 
         ColumnLayout {
             id: pageLayout
 
             x: Math.max(root.pageMargin, (scroll.width - width) / 2)
-            y: root.wideLayout ? 32 : 16
+            y: root.pageMargin
             width: Math.max(0, Math.min(root.contentMaxWidth,
                                         scroll.width - root.pageMargin * 2))
-            spacing: 24
+            spacing: Theme.spacing.xlarge
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 16
+                spacing: Theme.spacing.large
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 4
+                    spacing: Theme.spacing.tiny
 
-                    Text {
+                    LogosText {
+                        Layout.fillWidth: true
                         text: qsTr("New position")
                         color: theme.colors.textPrimary
-                        font.pixelSize: 30
-                        font.weight: Font.Bold
+                        font.pixelSize: Theme.typography.pageTitleText
+                        font.weight: Theme.typography.weightBold
                         font.letterSpacing: 0
+                        wrapMode: Text.Wrap
                     }
 
-                    Text {
+                    LogosText {
                         Layout.fillWidth: true
                         text: form.contextStatusText()
                         color: theme.colors.textSecondary
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.typography.secondaryText
                         elide: Text.ElideRight
                     }
                 }
@@ -229,9 +231,7 @@ onBackendChanged: { root.refreshHoldings(); root.refreshTokens() }
                     objectName: "refreshPositionButton"
                     iconSource: LogosIcons.refresh
                     iconColor: theme.colors.textSecondary
-                    iconSize: 18
-                    Layout.preferredWidth: 40
-                    Layout.preferredHeight: 40
+                    iconSize: Theme.size.iconMedium
                     enabled: !root.tokensLoading && !newPositionFlow.submitting
                     Accessible.name: qsTr("Refresh position data")
                     ToolTip.visible: hovered
@@ -245,43 +245,45 @@ onBackendChanged: { root.refreshHoldings(); root.refreshTokens() }
 
                 objectName: "compactPositionSteps"
                 Layout.fillWidth: true
-                implicitHeight: compactStepRow.implicitHeight + 32
+                implicitHeight: compactStepRow.implicitHeight + 2 * Theme.spacing.large
                 visible: !root.wideLayout
-                radius: 16
+                radius: Theme.spacing.radiusXlarge
                 color: theme.colors.cardBg
                 border.color: theme.colors.border
-                border.width: 1
+                border.width: Theme.size.borderWidth
 
                 RowLayout {
                     id: compactStepRow
 
                     anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 12
+                    anchors.margins: Theme.spacing.large
+                    spacing: Theme.spacing.medium
 
                     StepMarker {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: active
                         colors: theme.colors
                         stepNumber: 1
                         label: qsTr("Select pair and fees")
                         active: !form.hasPair
                         complete: form.hasPair
+                        showLabel: active
                     }
 
                     Rectangle {
-                        Layout.preferredWidth: 20
-                        Layout.preferredHeight: 1
+                        Layout.preferredWidth: Theme.spacing.xlarge
+                        Layout.preferredHeight: Theme.size.borderWidth
                         color: form.hasPair ? theme.colors.ctaBg : theme.colors.divider
                     }
 
                     StepMarker {
-                        Layout.fillWidth: true
+                        Layout.fillWidth: active
                         colors: theme.colors
                         stepNumber: 2
                         label: form.missingPool
                                ? qsTr("Set price and deposit")
                                : qsTr("Enter deposit amounts")
                         active: form.hasPair
+                        showLabel: active
                     }
                 }
             }
@@ -289,7 +291,7 @@ onBackendChanged: { root.refreshHoldings(); root.refreshTokens() }
             RowLayout {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
-                spacing: root.wideLayout ? 40 : 0
+                spacing: root.wideLayout ? Theme.spacing.xxlarge : 0
 
                 Rectangle {
                     id: positionStepRail
@@ -297,18 +299,18 @@ onBackendChanged: { root.refreshHoldings(); root.refreshTokens() }
                     objectName: "positionStepRail"
                     Layout.preferredWidth: root.stepRailWidth
                     Layout.alignment: Qt.AlignTop
-                    implicitHeight: verticalSteps.implicitHeight + 40
+                    implicitHeight: verticalSteps.implicitHeight + 2 * Theme.spacing.xlarge
                     visible: root.wideLayout
-                    radius: 16
+                    radius: Theme.spacing.radiusXlarge
                     color: theme.colors.cardBg
                     border.color: theme.colors.border
-                    border.width: 1
+                    border.width: Theme.size.borderWidth
 
                     ColumnLayout {
                         id: verticalSteps
 
                         anchors.fill: parent
-                        anchors.margins: 20
+                        anchors.margins: Theme.spacing.xlarge
                         spacing: 0
 
                         StepMarker {
@@ -321,9 +323,9 @@ onBackendChanged: { root.refreshHoldings(); root.refreshTokens() }
                         }
 
                         Rectangle {
-                            Layout.leftMargin: 17
-                            Layout.preferredWidth: 1
-                            Layout.preferredHeight: 28
+                            Layout.leftMargin: Theme.spacing.large
+                            Layout.preferredWidth: Theme.size.borderWidth
+                            Layout.preferredHeight: Theme.spacing.xlarge
                             color: form.hasPair ? theme.colors.ctaBg : theme.colors.divider
                         }
 
@@ -417,52 +419,54 @@ onBackendChanged: { root.refreshHoldings(); root.refreshTokens() }
         required property string label
         property bool active: false
         property bool complete: false
+        property bool showLabel: true
 
-        spacing: 12
+        spacing: Theme.spacing.medium
 
         Rectangle {
-            Layout.preferredWidth: 36
-            Layout.preferredHeight: 36
-            radius: 18
+            Layout.preferredWidth: Theme.size.controlMedium
+            Layout.preferredHeight: Theme.size.controlMedium
+            radius: Theme.spacing.radiusXlarge
             color: marker.active
                    ? marker.colors.ctaBg
                    : marker.complete ? marker.colors.selection : marker.colors.inputBg
             border.color: marker.active || marker.complete
                           ? marker.colors.ctaBg : marker.colors.borderStrong
-            border.width: 1
+            border.width: Theme.size.borderWidth
             Accessible.ignored: true
 
-            Text {
+            LogosText {
                 anchors.centerIn: parent
                 text: marker.stepNumber
                 color: marker.active
                        ? marker.colors.background
                        : marker.complete ? marker.colors.ctaBg : marker.colors.textPlaceholder
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
+                font.pixelSize: Theme.typography.primaryText
+                font.weight: Theme.typography.weightBold
             }
         }
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 2
+            visible: marker.showLabel
+            spacing: Theme.spacing.tiny
 
-            Text {
+            LogosText {
                 Layout.fillWidth: true
                 text: qsTr("Step %1").arg(marker.stepNumber)
                 color: marker.active || marker.complete
                        ? marker.colors.textSecondary : marker.colors.textPlaceholder
-                font.pixelSize: 11
+                font.pixelSize: Theme.typography.secondaryText
                 elide: Text.ElideRight
             }
 
-            Text {
+            LogosText {
                 Layout.fillWidth: true
                 text: marker.label
                 color: marker.active || marker.complete
                        ? marker.colors.textPrimary : marker.colors.textSecondary
-                font.pixelSize: 13
-                font.weight: marker.active ? Font.DemiBold : Font.Normal
+                font.pixelSize: Theme.typography.primaryText
+                font.weight: marker.active ? Theme.typography.weightBold : Theme.typography.weightRegular
                 wrapMode: Text.Wrap
             }
         }

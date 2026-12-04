@@ -1,7 +1,13 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
 
-Item {
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
+// A label and its value on one line, the value under the label where the line
+// is short.
+LogosItemLayout {
     id: root
 
     property string label: ""
@@ -9,55 +15,34 @@ Item {
     property bool valueWrapAnywhere: false
     property bool estimated: false
     property string estimateHelp: qsTr("This value is derived from your LP token balance, total LP supply, and current pool reserves.")
+    property color valueColor: Theme.palette.text
+    property alias valueObjectName: valueText.objectName
 
-    implicitHeight: Math.max(18, Math.max(labelText.implicitHeight, valueGroup.implicitHeight))
+    spacing: Theme.spacing.small
 
-    RowLayout {
-        anchors.fill: parent
-        spacing: 8
+    LogosText {
+        text: root.label
+        color: Theme.palette.textSecondary
+        font.pixelSize: Theme.typography.secondaryText
+        elide: Text.ElideRight
+    }
 
-        Text {
-            id: labelText
-
-            color: "#A9A098"
-            elide: Text.ElideRight
-            font.pixelSize: 12
-            text: root.label
-            verticalAlignment: Text.AlignVCenter
+    meta: [
+        LogosText {
+            id: valueText
 
             Layout.fillWidth: true
+            Layout.preferredWidth: implicitWidth
+            text: root.value
+            color: root.valueColor
+            font.pixelSize: Theme.typography.secondaryText
+            font.weight: Theme.typography.weightBold
+            horizontalAlignment: Text.AlignRight
+            wrapMode: root.valueWrapAnywhere ? Text.WrapAtWordBoundaryOrAnywhere : Text.Wrap
+        },
+        EstimateInfoButton {
+            visible: root.estimated
+            helpText: root.estimateHelp
         }
-
-        RowLayout {
-            id: valueGroup
-
-            spacing: 4
-
-            Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-
-            Text {
-                color: "#E7E1D8"
-                elide: root.valueWrapAnywhere ? Text.ElideNone : Text.ElideRight
-                font.bold: true
-                font.pixelSize: 12
-                horizontalAlignment: Text.AlignRight
-                text: root.value
-                verticalAlignment: Text.AlignVCenter
-                wrapMode: root.valueWrapAnywhere ? Text.WrapAtWordBoundaryOrAnywhere : Text.NoWrap
-
-                Layout.maximumWidth: Math.max(178, root.width * 0.55)
-                Layout.preferredWidth: Math.min(implicitWidth, Math.max(178, root.width * 0.55))
-            }
-
-            EstimateInfoButton {
-                enabled: root.estimated
-                helpText: root.estimateHelp
-                opacity: root.estimated ? 1 : 0
-                visible: root.estimated
-
-                Layout.preferredHeight: 18
-                Layout.preferredWidth: root.estimated ? 18 : 0
-            }
-        }
-    }
+    ]
 }

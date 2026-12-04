@@ -440,14 +440,17 @@ Item {
             tryCompare(dialog, "opened", false)
         }
 
-        function test_compactLayoutHasStableWidth() {
+        // The host says when its bar is narrow; the control's width alone
+        // doesn't, and every state stays labelled.
+        function test_compactLayoutFollowsTheHost() {
             const fixture = createControl({ isWalletOpen: false }, [])
+            const connectButton = findChild(fixture.control, "walletConnectButton")
             fixture.control.viewportWidth = 480
-            verify(fixture.control.compactLayout)
-            compare(fixture.control.implicitWidth, 40)
-            fixture.control.viewportWidth = 900
             verify(!fixture.control.compactLayout)
-            compare(fixture.control.implicitWidth, 108)
+            fixture.control.compact = true
+            verify(fixture.control.compactLayout)
+            compare(connectButton.text, "Connect")
+            compare(fixture.control.implicitWidth, connectButton.implicitWidth)
         }
 
         function test_walletDialogsUseWindowViewport() {
@@ -465,7 +468,8 @@ Item {
                 verify(dialog, name + " exists")
                 dialog.open()
                 tryCompare(dialog, "opened", true)
-                compare(dialog.width, window.width - 32)
+                // A phone-wide window: a sheet or a page across it.
+                compare(dialog.width, window.width)
                 verify(dialog.x >= 0)
                 verify(dialog.x + dialog.width <= window.width)
                 dialog.close()
