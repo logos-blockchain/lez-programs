@@ -7,7 +7,7 @@ See the [Logos QML UI App Tutorial](https://github.com/logos-co/logos-tutorial/b
 ## Wallet / chain integration
 
 This app is a `ui_qml` module with a hand-written C++ backend
-(`src/AmmUiBackend.*`, plugin in `src/AmmUiPlugin.*`) that depends on the
+(`src/AmmUiBackend.*`, run as the core module `amm_ui_backend`) that depends on the
 **`amm_module`** core module and the **`lez_core`** wallet module. The backend
 calls `m_logos->amm_module.*` for AMM reads, quotes and submits, reaches the
 wallet through the shared `WalletController` and `LogosWalletProvider`

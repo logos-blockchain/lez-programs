@@ -27,19 +27,21 @@ add_subdirectory("${LOGOS_WALLET_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/share
 # The AMM business logic lives in the amm_module core module (declared as a
 # dependency in metadata.json, reached via modules().amm_module in the backend),
 # so the UI links no amm_ffi library of its own.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/metadata.json" METADATA_JSON)
+string(JSON MODULE_NAME GET ${METADATA_JSON} name)
+
 logos_module(
-    NAME amm_ui
+    NAME ${MODULE_NAME}
     REP_FILE src/AmmUiBackend.rep
     SOURCES
-        src/AmmUiPluginInterface.h
-        src/AmmUiPlugin.h
-        src/AmmUiPlugin.cpp
         src/AmmUiBackend.h
         src/AmmUiBackend.cpp
         src/SwapConfirmation.h
         src/SwapConfirmation.cpp
         src/RegistryLoader.h
         src/RegistryLoader.cpp
+    INCLUDE_DIRS
+        src
     FIND_PACKAGES
         Qt6Gui
     LINK_LIBRARIES

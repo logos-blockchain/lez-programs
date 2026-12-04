@@ -47,7 +47,7 @@ the Create view shows.
 ## Wallet / chain integration
 
 This app is a `ui_qml` module with a hand-written C++ backend
-(`src/TokenUiBackend.*`, plugin in `src/TokenUiPlugin.*`) that depends on the
+(`src/TokenUiBackend.*`, run as the core module `token_ui_backend`) that depends on the
 core **`lez_core`** wallet module, the **`token_module`** Token Program API
 and the **`nft_module`** NFT Program API. The backend exposes an async QtRO surface
 (`src/TokenUiBackend.rep`) plus an account list model to the QML view. Wallet
