@@ -116,8 +116,7 @@ pub struct ResolvePoolRequest {
     pub pool: AccountRead,
     /// Current LP token definition. An absent pool can be resolved without this read.
     pub lp_definition: Option<AccountRead>,
-    /// AMM config account read — the fee shown for the pool is the instance-wide
-    /// `AmmConfig::swap_fee_bps`, no longer a per-pool field.
+    /// Existing caller's config snapshot. The pool stores its fee and token program.
     pub config: AccountRead,
 }
 
@@ -128,8 +127,7 @@ pub struct SwapExactInQuoteRequest {
     pub token_out_id: String,
     pub amount_in: String,
     pub slippage_bps: u32,
-    /// AMM config account read — the swap fee is instance-wide (`AmmConfig::swap_fee_bps`),
-    /// no longer stored per pool, so the quote reads it here.
+    /// Existing caller's config snapshot. The quote uses the fee stored in the pool.
     pub config: AccountRead,
     /// Pool account data (hex Borsh `AmmState::Pool`). Empty / undecodable ⇒ the
     /// op returns the `no_pool` error.
@@ -143,8 +141,7 @@ pub struct SwapExactOutQuoteRequest {
     pub token_out_id: String,
     pub amount_out: String,
     pub slippage_bps: u32,
-    /// AMM config account read — the swap fee is instance-wide (`AmmConfig::swap_fee_bps`),
-    /// no longer stored per pool, so the quote reads it here.
+    /// Existing caller's config snapshot. The quote uses the fee stored in the pool.
     pub config: AccountRead,
     /// Pool account data (hex Borsh `AmmState::Pool`). Empty / undecodable ⇒ the
     /// op returns the `no_pool` error.
