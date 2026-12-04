@@ -243,7 +243,7 @@ Item {
 
             supply.text = "0"
             verify(!page.validSupply)
-            verify(findChild(page, "tokenSupplyHint").text.indexOf("at least 1") !== -1)
+            verify(findChild(page, "tokenSupplyFormField").error.indexOf("at least 1") !== -1)
             tryCompare(fixture.prepareButton, "enabled", false)
             supply.text = "1"
             verify(page.canContinue)
@@ -251,7 +251,7 @@ Item {
             name.text = ""
             verify(!page.canContinue)
             verify(!page.validName)
-            verify(findChild(page, "tokenNameHint").text.indexOf("1 to 64 bytes") !== -1)
+            verify(findChild(page, "tokenNameFormField").error.indexOf("1 to 64 bytes") !== -1)
             name.text = "x".repeat(64)
             verify(page.canContinue)
             name.text = "é".repeat(33)  // 66 bytes in 33 characters

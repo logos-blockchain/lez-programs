@@ -58,7 +58,6 @@ if(LOGOS_WALLET_BUILD_QML)
     set(wallet_qml_output_dir "${CMAKE_CURRENT_BINARY_DIR}/qml/Logos/Wallet")
     set(wallet_internal_qml
         qml/internal/WalletIconButton.qml
-        qml/internal/CopyButton.qml
         qml/internal/AccountDelegate.qml
         qml/internal/CreateAccountDialog.qml
         qml/internal/CreateWalletDialog.qml

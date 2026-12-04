@@ -45,7 +45,7 @@ Item {
             const password = findChild(control, "unlockWalletPasswordField")
             password.text = walletPassword
             if (key) {
-                tryCompare(password, "activeFocus", true)
+                tryCompare(password.textInput, "activeFocus", true)
                 keyClick(key, key === Qt.Key_Enter ? Qt.KeypadModifier : Qt.NoModifier)
             } else {
                 mouseClick(findChild(control, "unlockWalletButton"))
