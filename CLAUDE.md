@@ -96,7 +96,7 @@ Alternatively, using the `spel` CLI (same output):
 spel generate-idl programs/<program>/core > artifacts/<program>-idl.json
 ```
 
-Generated IDL files live in `artifacts/`. CI runs `make idl PROGRAM=<program>` in each program's job and fails if `artifacts/` changes. Unported programs keep their v1 IDLs until their ports. The workspace `Cargo.toml` pins spel's `spel-attrs` and actor-model generator (`spel-framework-core`, used by `tools/idl-gen`) from its `refactor/lez-v0.4.x` branch.
+Generated IDL files live in `artifacts/`. CI runs `make idl PROGRAM=<program>` in each program's job and fails if `artifacts/` changes. Unported programs keep their v1 IDLs until their ports. The workspace `Cargo.toml` pins spel's `spel-attrs` and actor-model generator (`spel-framework-core`, used by `tools/idl-gen`) at its `v0.8.1` tag.
 
 ## Deployment
 

@@ -56,6 +56,6 @@ name = "token"
 path = "src/bin/token.rs"
 
 [dependencies]
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 risc0-zkvm = { version = "=3.1.0", default-features = false }
 token_program = { path = "../..", package = "token_program" }

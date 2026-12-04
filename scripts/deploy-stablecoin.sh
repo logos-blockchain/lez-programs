@@ -2,7 +2,7 @@
 #
 # deploy-stablecoin.sh
 # --------------------
-# Deploy the stablecoin program and bootstrap it on LEZ v0.4.0-rc6: collateral token,
+# Deploy the stablecoin program and bootstrap it on LEZ v0.4.1: collateral token,
 # market price oracle and `Initialize`, against whatever sequencer the active `wallet`
 # config points at. The same script serves a local sequencer, the AMM test environment
 # (setup-amm-testnet.sh calls it) and testnet.

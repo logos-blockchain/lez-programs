@@ -68,10 +68,10 @@ token-mint-authority-methods = { path = "../token_mint_authority/methods" }
 stablecoin_core = { workspace = true }
 stablecoin-methods = { path = "../stablecoin/methods" }
 integration-test-methods = { path = "methods" }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 # LEZ's system programs, prebuilt (`artifacts`): the tests deploy its clock.
-programs = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6", features = ["artifacts"] }
+programs = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", features = ["artifacts"] }
 
 [dev-dependencies]
 # `MAX_GAS_EXEC`: the cap on a transaction's `gas_limit`, for the cycle measurements.
-fee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
+fee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }

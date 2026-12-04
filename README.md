@@ -131,7 +131,7 @@ revision as the workspace's IDL generator, using SPEL's Rust toolchain.
 
 ```bash
 cargo +1.98.1 install --locked --git https://github.com/logos-co/spel.git \
-  --rev 04da7da2a08ce45bab9a5ad2b5cf905ddf81e328 spel
+  --tag v0.8.1 spel
 ```
 
 Run `make idl` from the repository root to regenerate the ported programs' IDLs
@@ -178,7 +178,7 @@ cargo run -q -p token_mint_authority_program --example faucet_allowance -- \
 
 With a v2 IDL-compatible `spel`, send a public claim to the claimant’s faucet actor.
 Set `AUTHORITY` and `ALLOWANCE` to the addresses above. The clock actor below is
-`clock_core::clock_actor()` in LEZ v0.4.0-rc6. Its program id changes between LEZ
+`clock_core::clock_actor()` in LEZ v0.4.1. Its program id changes between LEZ
 versions: `spel inspect 4BdcjoXkq786TMWcBGGHqcxeLYMZmn17rL4eM9ZyRWNT` lists it. This
 example credits an existing holding. Add `--signer "$HOLDING"` when opening a fresh
 holding in the same claim.

@@ -56,6 +56,6 @@ name = "price_source"
 path = "src/bin/price_source.rs"
 
 [dependencies]
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 borsh = { version = "1.5", features = ["derive"] }
 risc0-zkvm = { version = "=3.1.0", default-features = false }

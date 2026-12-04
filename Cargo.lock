@@ -784,7 +784,7 @@ dependencies = [
 [[package]]
 name = "bridge_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "lee_core",
@@ -803,7 +803,7 @@ dependencies = [
 [[package]]
 name = "build_utils"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "anyhow",
  "risc0-binfmt",
@@ -948,7 +948,7 @@ dependencies = [
 [[package]]
 name = "clock_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "lee_core",
@@ -1609,7 +1609,7 @@ dependencies = [
 [[package]]
 name = "fee_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "lee_core",
@@ -2477,7 +2477,7 @@ dependencies = [
 [[package]]
 name = "lee"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "anyhow",
  "borsh",
@@ -2502,7 +2502,7 @@ dependencies = [
 [[package]]
 name = "lee_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "base58",
  "borsh",
@@ -2998,7 +2998,7 @@ dependencies = [
 [[package]]
 name = "program_loader_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "lee_core",
@@ -3010,7 +3010,7 @@ dependencies = [
 [[package]]
 name = "programs"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "bridge_core",
@@ -3890,7 +3890,7 @@ dependencies = [
 [[package]]
 name = "sequencer_stake_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "ed25519-dalek",
@@ -4076,13 +4076,13 @@ dependencies = [
 
 [[package]]
 name = "spel-attrs"
-version = "0.7.0"
-source = "git+https://github.com/logos-co/spel.git?rev=04da7da2a08ce45bab9a5ad2b5cf905ddf81e328#04da7da2a08ce45bab9a5ad2b5cf905ddf81e328"
+version = "0.8.1"
+source = "git+https://github.com/logos-co/spel.git?tag=v0.8.1#2258072f167dbde78ce0d5566bcc5b06ed8b4675"
 
 [[package]]
 name = "spel-framework-core"
-version = "0.7.0"
-source = "git+https://github.com/logos-co/spel.git?rev=04da7da2a08ce45bab9a5ad2b5cf905ddf81e328#04da7da2a08ce45bab9a5ad2b5cf905ddf81e328"
+version = "0.8.1"
+source = "git+https://github.com/logos-co/spel.git?tag=v0.8.1#2258072f167dbde78ce0d5566bcc5b06ed8b4675"
 dependencies = [
  "base58",
  "borsh",
@@ -4282,7 +4282,7 @@ dependencies = [
 [[package]]
 name = "system_upgrader_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.0-rc6#f8e19d59f06b8a9d0c3c955817e0f0031ea573a5"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?tag=v0.4.1#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "lee_core",

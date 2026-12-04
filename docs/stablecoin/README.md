@@ -2,8 +2,8 @@
 
 **RFP:** [RFP-013 Reflexive Stablecoin Protocol](https://github.com/logos-co/rfp/blob/master/RFPs/RFP-013-reflexive-stablecoin-protocol.md)
 
-**Verified against:** the stablecoin program on `refactor/stablecoin-lez-v0.4`, LEZ
-`v0.4.0-rc6` (LEZ's actor model). The end-to-end tests in
+**Verified against:** the stablecoin program on `refactor/lez-v0.4.x`, LEZ
+`v0.4.1` (LEZ's actor model). The end-to-end tests in
 `programs/integration_tests/tests/stablecoin.rs` run every conversation below through the
 real guests.
 
@@ -1822,7 +1822,7 @@ addressed, authorized and composed:
 11. **Liquidation and spending the surplus.** Tracked under RFP-014. Accrued fees are minted into
     the surplus holding (§6.6) and stay there.
 12. **The oracle's code runs in a keeper's transaction.** A price-reading poke executes the
-    configured oracle program inside the keeper's transaction. On LEZ `v0.4.0-rc6` a signature
+    configured oracle program inside the keeper's transaction. On LEZ `v0.4` a signature
     grants only the root call and the engine attaches no grant to `ReadPrice`, so the oracle's
     code cannot act with the keeper's authorization (§9.5). It can still make the poke fail.
 

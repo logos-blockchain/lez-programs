@@ -56,6 +56,6 @@ name = "ata"
 path = "src/bin/ata.rs"
 
 [dependencies]
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.0-rc6" }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 risc0-zkvm = { version = "=3.1.0", default-features = false }
 ata_program = { path = "../..", package = "ata_program" }

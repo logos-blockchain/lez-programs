@@ -4,7 +4,7 @@
 # --------------------
 # Deploy the token/amm/twap/token-mint-authority programs, mint four fungible
 # tokens, initialize the AMM, and create the A/B pool — from scratch — against a
-# LEZ v0.4.0-rc6 sequencer, then deploy and initialize the stablecoin
+# LEZ v0.4.1 sequencer, then deploy and initialize the stablecoin
 # (scripts/deploy-stablecoin.sh; DEPLOY_STABLECOIN=0 skips it). This is the
 # prerequisite state the AMM UI tests exercise: swap.mjs swaps against the seeded
 # A/B pool, create-pool.mjs creates the (deliberately unseeded) A/C pool, and
@@ -42,7 +42,7 @@
 #
 # Prerequisites (managed by you, outside this script):
 #   - `wallet` and `spel` on PATH (from the SPEL toolchain)
-#   - a LEZ v0.4.0-rc6 sequencer (`make run-sequencer-standalone` in the LEZ
+#   - a LEZ v0.4.1 sequencer (`make run-sequencer-standalone` in the LEZ
 #     checkout; TEST_SEQUENCER_ADDR if it isn't at 127.0.0.1:3040) and a funded
 #     account paying every fee. By default that is the account the local debug
 #     genesis funds, imported into the test wallet (see DEPLOY_PAYER below).
