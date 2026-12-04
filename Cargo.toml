@@ -1,33 +1,41 @@
 [workspace]
 members = [
-    "modules/amm/ffi",
-    "modules/oracle/ffi",
-    "modules/stablecoin/ffi",
-    "modules/token/ffi",
     "programs/token/core",
     "programs/token",
     "programs/token/methods",
+    "programs/nft/core",
+    "programs/nft",
+    "programs/nft/methods",
+    "programs/twap_oracle/core",
+    "programs/twap_oracle",
+    "programs/twap_oracle/methods",
+    "programs/token_mint_authority/core",
+    "programs/token_mint_authority",
+    "programs/token_mint_authority/methods",
+    "programs/stablecoin/core",
+    "programs/stablecoin",
+    "programs/stablecoin/methods",
+    "programs/integration_tests",
+    "programs/integration_tests/methods",
+    "tools/risc0-packager",
+    "tools/idl-gen",
+    # Not yet ported to LEZ's actor model.
+    # Each returns to the workspace with its port:
+    # "modules/amm/ffi",
+    # "modules/oracle/ffi",
+    # "modules/stablecoin/ffi",
+    # "modules/token/ffi",
     "programs/amm/core",
     "programs/amm",
     "programs/amm/methods",
     "programs/ata/core",
     "programs/ata",
     "programs/ata/methods",
-    "programs/twap_oracle/core",
-    "programs/twap_oracle",
-    "programs/twap_oracle/methods",
-    "programs/stablecoin/core",
-    "programs/stablecoin",
-    "programs/stablecoin/methods",
-    "programs/token_mint_authority/core",
-    "programs/token_mint_authority",
-    "programs/token_mint_authority/methods",
-    "programs/integration_tests",
-    "tools/idl-gen",
-    "tools/risc0-packager",
 ]
 exclude = [
+    "programs/integration_tests/methods/guest",
     "programs/token/methods/guest",
+    "programs/nft/methods/guest",
     "programs/amm/methods/guest",
     "programs/ata/methods/guest",
     "programs/stablecoin/methods/guest",
@@ -40,10 +48,16 @@ exclude = [
 resolver = "2"
 
 [workspace.dependencies]
-lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.5-rc2", features = ["host"] }
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.5-rc2", features = ["test-utils"] }
+# SPEL client tooling for the LEZ actor model.
+spel-attrs = { git = "https://github.com/logos-co/spel.git", tag = "v0.8.1" }
+spel-framework-core = { git = "https://github.com/logos-co/spel.git", tag = "v0.8.1" }
+# LEZ actor model (v0.4.1).
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", features = ["host"] }
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", features = ["test-utils"] }
 token_core = { path = "programs/token/core" }
 token_program = { path = "programs/token" }
+nft_core = { path = "programs/nft/core" }
+nft_program = { path = "programs/nft" }
 amm_core = { path = "programs/amm/core" }
 amm_program = { path = "programs/amm" }
 ata_core = { path = "programs/ata/core" }
@@ -56,7 +70,7 @@ token_mint_authority_core = { path = "programs/token_mint_authority/core" }
 token_mint_authority_program = { path = "programs/token_mint_authority" }
 serde = { version = "1.0", features = ["derive"] }
 borsh = { version = "1.5", features = ["derive"] }
-risc0-zkvm = { version = "=3.0.5" }
+risc0-zkvm = { version = "=3.1.0" }
 serde_json = "1.0"
 tokio = { version = "1.28.2", features = ["net", "rt-multi-thread", "sync", "macros"] }
 

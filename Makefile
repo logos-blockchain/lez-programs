@@ -7,9 +7,13 @@ build-programs:
 clippy:
 	RISC0_SKIP_BUILD=1 cargo clippy --workspace --all-targets -- -D warnings
 
+# Every guest crate, all ported to the actor model.
+GUEST_PROGRAMS := nft token twap_oracle token_mint_authority ata amm stablecoin integration_tests
+
 clippy-guest:
-	for manifest in programs/*/methods/guest/Cargo.toml; do \
-		cargo clippy --manifest-path "$$manifest" --all-targets -- -D warnings || exit 1; \
+	for program in $(GUEST_PROGRAMS); do \
+		cargo clippy --manifest-path "programs/$$program/methods/guest/Cargo.toml" --all-targets \
+			-- -D warnings || exit 1; \
 	done
 
 clippy-all: clippy clippy-guest
@@ -35,10 +39,20 @@ check-lez-core-version:
 fmt:
 	cargo +nightly fmt --all
 
+# IDLs of the programs ported to the actor model, generated from their core crates, which mark
+# their message enum, state types and event trait. The others keep their v1 IDLs in artifacts/
+# until their ports. `make idl PROGRAM=<name>` generates only that one.
+IDL_PROGRAMS := token nft twap_oracle token_mint_authority ata amm stablecoin
+
 idl:
-	for src in programs/*/methods/guest/src/bin/*.rs; do \
-		program=$$(basename "$$src" .rs); \
-		cargo run -p idl-gen -- "$$src" > "artifacts/$${program}-idl.json" || exit 1; \
+	@if [ -n "$(PROGRAM)" ] && ! echo " $(IDL_PROGRAMS) " | grep -q " $(PROGRAM) "; then \
+		echo "$(PROGRAM) is not in IDL_PROGRAMS" >&2; exit 1; \
+	fi
+	@for program in $(IDL_PROGRAMS); do \
+		[ -z "$(PROGRAM)" ] || [ "$$program" = "$(PROGRAM)" ] || continue; \
+		cargo run -q -p idl-gen -- programs/$$program/core > "artifacts/$$program-idl.json.tmp" \
+			|| exit 1; \
+		mv "artifacts/$$program-idl.json.tmp" "artifacts/$$program-idl.json"; \
 	done
 
 changelog:

@@ -10,7 +10,7 @@ Five programs are implemented:
 - **token** — Fungible and non-fungible token program (create, mint, burn, transfer, print NFTs)
 - **amm** — Automated market maker (constant product AMM with add/remove liquidity and swaps)
 - **ata** — Associated Token Account program (derives and initializes deterministic token accounts for a given owner and token definition)
-- **stablecoin** — Collateral-backed position program (open positions, repay debt, withdraw collateral)
+- **stablecoin** — Collateral-backed position program (RAI-style CDPs: open positions, deposit/withdraw collateral, generate/repay debt, fee accrual, PI-controlled redemption price); spec in `docs/stablecoin/README.md`
 - **twap_oracle** — TWAP oracle (provides canonical on-chain price accounts consumed by other programs)
 
 ## Build Commands
@@ -49,7 +49,8 @@ cargo risczero build --manifest-path programs/<program>/methods/guest/Cargo.toml
 ```
 
 `make build-programs` uses `scripts/build-guests.sh` and
-`scripts/build-guests.Dockerfile` to compile every guest crate in one Docker
+`scripts/build-guests.Dockerfile` to compile every guest crate ported to the actor
+model (`make build-programs PROGRAMS="token nft"` builds some) in one Docker
 BuildKit build. Cargo git, registry, and target artifacts are shared through
 BuildKit cache mounts. Each raw guest ELF is packaged into the deployable RISC
 Zero `.bin` format, and only those final program binaries are exported.
@@ -77,19 +78,25 @@ Using the `idl-gen` crate (no external toolchain required — this is what CI us
 make idl
 ```
 
-Or individually per program:
+It generates the programs ported to the actor model, listed in the Makefile's
+`IDL_PROGRAMS`, from their core crates; `make idl PROGRAM=<program>` generates one.
+Each core crate marks its message enum, state type and event trait with
+`#[spel_attrs::message]`, `#[spel_attrs::state]` and `#[spel_attrs::event]`, so the
+generator needs no flags. The markers sit behind the crate's `idl` feature
+(`#[cfg_attr(feature = "idl", ...)]`), so guests don't build `spel-attrs`; the
+generator reads them from source either way. Or individually:
 
 ```bash
-cargo run -p idl-gen -- programs/<program>/methods/guest/src/bin/<program>.rs > artifacts/<program>-idl.json
+cargo run -p idl-gen -- programs/<program>/core > artifacts/<program>-idl.json
 ```
 
-Alternatively, using the `spel` CLI (requires the SPEL toolchain):
+Alternatively, using the `spel` CLI (same output):
 
 ```bash
-spel generate-idl programs/<program>/methods/guest/src/bin/<program>.rs > artifacts/<program>-idl.json
+spel generate-idl programs/<program>/core > artifacts/<program>-idl.json
 ```
 
-Generated IDL files live in `artifacts/`. CI checks that every program under `*/methods/guest/src/bin/` has a corresponding `artifacts/<program>-idl.json` that matches the source.
+Generated IDL files live in `artifacts/`. CI runs `make idl PROGRAM=<program>` in each program's job and fails if `artifacts/` changes. Unported programs keep their v1 IDLs until their ports. The workspace `Cargo.toml` pins spel's `spel-attrs` and actor-model generator (`spel-framework-core`, used by `tools/idl-gen`) at its `v0.8.1` tag.
 
 ## Deployment
 
@@ -97,7 +104,7 @@ Generated IDL files live in `artifacts/`. CI checks that every program under `*/
 
 **Note:** `spel` and `wallet` may use different versions of the wallet package. If `spel --idl <IDL> --program <PROGRAM_ID> --fee-payer <FEE_PAYER> -- <INSTRUCTION> ...` fails, ensure `seq_poll_timeout` is set in `$LEE_WALLET_HOME_DIR/wallet_config.json`.
 
-Since LEZ v0.2.5, `--program` is the program's header account id (spel rejects a binary path), and every transaction is charged: pass `--fee-payer` with a funded wallet account, or the first signer pays. spel prints `Transaction confirmed` even when the program rejected the instruction, so verify the result with `spel --idl <IDL> inspect <ACCOUNT_ID> --type <TYPE>`. `docs/testnet-runbook.md` has complete examples.
+Since LEZ v0.2.5, `--program` is the program's header account id (spel rejects a binary path), and every transaction is charged: pass `--fee-payer` with a funded wallet account, or the first signer pays. Since LEZ v0.4.0-rc3 the wallet simulates each send and refuses one that would revert (it would still pay its fee); `spel send` then prints `Refused in simulation, so not sent: <reason>` and exits `2`, the same code as an included no-op. Check the exit code, and verify state with `spel inspect`. `docs/testnet-runbook.md` has complete examples.
 
 For testnet and mainnet deployments, build guest binaries with the release profile in each guest manifest:
 
@@ -142,18 +149,20 @@ programs/
     src/                # Program logic: create, burn, transfer
     methods/            # Host-side zkVM method embedding
     methods/guest/      # Guest binary (separate workspace)
-  stablecoin/
-    core/src/lib.rs     # Data types & Instruction enum
-    src/                # Program logic: open_position, repay_debt, withdraw_collateral
+  stablecoin/           # Ported to the actor model
+    core/src/           # StablecoinState (Engine, Position), Message/Internal, PDAs, events, fixed-point math
+    src/                # Router and one module per operation; the engine reads the clock and the oracle
+    examples/           # stablecoin_pdas: prints the engine, definition, surplus holding and a vault
     methods/            # Host-side zkVM method embedding
-    methods/guest/      # Guest binary (separate workspace)
-  twap_oracle/
-    core/src/lib.rs     # Data types & Instruction enum
-    src/                # Program logic: noop (price account initialization)
+    methods/guest/      # Guest binary on actor_entrypoint!(raw ..) (separate workspace)
+  twap_oracle/          # Ported to the actor model
+    core/src/           # OracleState, Message/Internal, ReadPrice/PriceReply, addresses, events, price math
+    src/                # Router and one module per operation; the current-tick actor reads the clock
     methods/            # Host-side zkVM method embedding
-    methods/guest/      # Guest binary (separate workspace)
+    methods/guest/      # Guest binary on actor_entrypoint!(raw ..) (separate workspace)
   integration_tests/
-    tests/              # End-to-end tests through the zkVM (token, amm, ata)
+    tests/              # Through the real guests on a V03State (token, nft, twap_oracle, stablecoin)
+    methods/guest/      # Test-only guests: a price source standing in for the AMM
 apps/
   amm/                  # QML-based UI for the AMM program (Nix flake)
 ```
@@ -178,8 +187,10 @@ Each program follows a layered pattern:
 
 **Chained calls**: The AMM's swap and liquidity operations compose with the token program via `ChainedCall` — the AMM instructs the token program to execute transfers as part of the same atomic operation.
 
+**Stablecoin conversations**: the stablecoin is ported to the actor model. One engine actor on a PDA holds the parameters, the fee accumulator and the redemption price; a position is the stablecoin's state on its owner's own account (one per account). Owner and admin messages must be signed root messages (`is_authorized && from.is_none()`); admin messages go to the signer's own account (its seat), which forwards them to the engine. The engine parks the operation in `Engine::pending` while it waits for the clock's or the oracle's reply. `docs/stablecoin/README.md` is the spec.
+
 **`Instruction` variants and guest entries must land together**: `#[lez_program]` generates an exhaustive `match` over the program's `Instruction` enum, so every variant needs a matching `#[instruction]` guest function. Adding a variant to a `*_core` crate without its guest entry fails the guest build with `error[E0004]: non-exhaustive patterns`. Split work so the variant, host function, and guest entry ship in the same PR.
 
-**Verify guest builds before pushing**: `make clippy` runs with `RISC0_SKIP_BUILD=1` and never compiles the guests, so guest-only breakage (see above) passes locally and fails CI in both `Build Guest Programs` and `Lint`. Run `make clippy-guest` as well — it is the only local check that compiles guest crates.
+**Verify guest builds before pushing**: `make clippy` runs with `RISC0_SKIP_BUILD=1` and never compiles the guests, so guest-only breakage (see above) passes locally and fails CI in both `Build Guest Programs` and `Lint`. Run `make clippy-guest` as well — it is the only local check that compiles guest crates (the ported ones, listed in the Makefile's `GUEST_PROGRAMS`).
 
 **Testing**: Tests call program functions directly (no zkVM overhead). Set `RISC0_DEV_MODE=1` to skip ZK proof generation when running integration tests that go through the zkVM. The Rust toolchain version is pinned in `rust-toolchain.toml`.

@@ -3,10 +3,9 @@
 # setup-amm-testnet.sh
 # --------------------
 # Deploy the token/amm/twap/token-mint-authority programs, mint four fungible
-# tokens, initialize the AMM, and create the A/B pool — from scratch — against
-# whatever sequencer your `wallet` / `spel` config points at. Then deploy and
-# initialize the stablecoin against a dedicated collateral token, via
-# scripts/deploy-stablecoin.sh (DEPLOY_STABLECOIN=0 skips it). This is the
+# tokens, initialize the AMM, and create the A/B pool — from scratch — against a
+# LEZ v0.4.1 sequencer, then deploy and initialize the stablecoin
+# (scripts/deploy-stablecoin.sh; DEPLOY_STABLECOIN=0 skips it). This is the
 # prerequisite state the AMM UI tests exercise: swap.mjs swaps against the seeded
 # A/B pool, create-pool.mjs creates the (deliberately unseeded) A/C pool, and
 # custom-token.mjs adds token D by id. Run it once, then launch the UI / run the
@@ -14,7 +13,7 @@
 #
 # FAUCET MINT AUTHORITY: every test token's `mint_authority` is set — at
 # NewFungibleDefinition time — to the token-mint-authority (faucet) program's
-# singleton mint-authority PDA, derived from the deployed faucet binary's ImageID.
+# mint-authority PDA for the token program, derived from both programs' ids.
 # The initial supply is still minted to the holding accounts at creation (that's
 # independent of mint_authority), so the pool still seeds normally; but AFTER that
 # the only way to mint more of these tokens is through the faucet. That's what
@@ -43,13 +42,11 @@
 #
 # Prerequisites (managed by you, outside this script):
 #   - `wallet` and `spel` on PATH (from the SPEL toolchain)
-#   - a reachable, funded sequencer (set TEST_SEQUENCER_ADDR, or pre-configure
-#     the wallet). Account creation is local, but deploys/mints need funds.
-#     Deploys additionally need a funded PAYER, because v0.2.5 writes them into
-#     freshly-claimed header/segment accounts that cannot self-pay. That is this
-#     wallet's own root account (see DEPLOY_PAYER below); the chain's genesis must
-#     give it a supply.
-#   - `cargo` (to run the amm_pdas example)
+#   - a LEZ v0.4.1 sequencer (`make run-sequencer-standalone` in the LEZ
+#     checkout; TEST_SEQUENCER_ADDR if it isn't at 127.0.0.1:3040) and a funded
+#     account paying every fee. By default that is the account the local debug
+#     genesis funds, imported into the test wallet (see DEPLOY_PAYER below).
+#   - `cargo` (to run the amm_pdas and faucet PDA examples) and `jq`
 #   - the guest .bin files already built (`make build-programs`, which writes
 #     target/guest/<program>.bin; older per-guest docker builds are used as a
 #     fallback)
@@ -59,9 +56,7 @@
 #   apps/amm/tests/testnet/setup-amm-testnet.sh
 #   TEST_SEQUENCER_ADDR=http://127.0.0.1:8080 apps/amm/tests/testnet/setup-amm-testnet.sh
 #   FORCE_BOOTSTRAP=1 ...        # re-restore the test wallet (rewrites its storage)
-#   DEPLOY_STABLECOIN=0 ...      # skip the stablecoin deployment
-#   STABLECOIN_MINIMUM_DEBT_AMOUNT=10 STABLECOIN_DEBT_CEILING=1000000 ...
-#                              # override raw atomic-unit smoke-test limits
+#   TEST_DEPLOY_PAYER=<id> ...   # pay fees from another funded account in the test wallet
 #
 set -euo pipefail
 
@@ -75,8 +70,8 @@ cd "$REPO_ROOT"
 # TEST WALLET — isolated + deterministic
 ###############################################################################
 
-# Dedicated wallet home for tests. Kept out of git (see .gitignore). The v0.2.x
-# wallet/spel read LEE_WALLET_HOME_DIR (the old NSSA_WALLET_HOME_DIR is unused).
+# Dedicated wallet home for tests. Kept out of git (see .gitignore). The wallet
+# and spel read LEE_WALLET_HOME_DIR (the old NSSA_WALLET_HOME_DIR is unused).
 TEST_WALLET_HOME="${TEST_WALLET_HOME:-$SCRIPT_DIR/.wallet}"
 export LEE_WALLET_HOME_DIR="$TEST_WALLET_HOME"
 
@@ -89,7 +84,11 @@ export LEE_WALLET_HOME_DIR="$TEST_WALLET_HOME"
 # The deterministic test seed. A wallet restored from this mnemonic yields the
 # same account ids every time, which is why they can be shared/pinned.
 TEST_MNEMONIC="${TEST_MNEMONIC:-test test test test test test test test test test test junk}"
-TEST_WALLET_PASSWORD="${TEST_WALLET_PASSWORD:-test}"
+# The wallet reads its password from LEE_WALLET_PASSWORD and never prompts when it is
+# set. Empty keeps the storage unencrypted, so spel (and faucet-swap.mjs) can sign
+# without a prompt.
+TEST_WALLET_PASSWORD="${TEST_WALLET_PASSWORD:-}"
+export LEE_WALLET_PASSWORD="$TEST_WALLET_PASSWORD"
 TEST_WALLET_DEPTH="${TEST_WALLET_DEPTH:-3}"
 # Optional: point the test wallet's config at your sequencer. Leave empty to use
 # whatever the wallet home is already configured with.
@@ -148,7 +147,8 @@ unset _prog _i
 # The stablecoin's accounts come last, so every label above keeps its id:
 # collateral-def/-holding back a dedicated faucet-mintable collateral token,
 # stablecoin-admin is the selected initial administrator; stablecoin-header signs
-# initialize_program. stablecoin-oracle-source signs (and owns) the price account.
+# Initialize. stablecoin-oracle-source is the oracle's key price source: its
+# current-tick actor lives on its account, and it signs the oracle's creation.
 ACCOUNT_LABELS+=(collateral-def collateral-holding stablecoin-admin stablecoin-oracle-source)
 
 ###############################################################################
@@ -201,13 +201,15 @@ STABLECOIN_MINIMUM_DEBT_AMOUNT="${STABLECOIN_MINIMUM_DEBT_AMOUNT:-10}"
 STABLECOIN_DEBT_CEILING="${STABLECOIN_DEBT_CEILING:-1000000}"
 
 # --- Pool inputs ---
-CLOCK_ACCOUNT="4BdcjoXkq786TMWcBGGHqcxeLYMZmn17rL4eM9ZyRWNU"  # canonical LEZ system clock
+# clock_core::clock_actor(): a fixed account holding state only under the clock
+# program. Its id changes between LEZ versions; the clock program is read from chain.
+CLOCK_ACCOUNT="${CLOCK_ACCOUNT:-4BdcjoXkq786TMWcBGGHqcxeLYMZmn17rL4eM9ZyRWNT}"
 POOL_TOKEN_A_AMOUNT="10000"
 POOL_TOKEN_B_AMOUNT="10000"
-# Instance-wide swap fee (basis points), set once at `initialize` and stored in the AMM
-# config — no longer a per-pool value. Every swap in this namespace uses it.
+# Swap fee (basis points), set at `initialize` in the AMM config and copied into each
+# pool the namespace creates.
 SWAP_FEE_BPS="1"
-# Protocol fee as a fraction of the swap fee (basis points), also set once at `initialize`.
+# Protocol fee as a fraction of the swap fee (basis points), set and copied the same way.
 # On each swap, this % of the swap fee is diverted to the instance's protocol-fee holding;
 # the rest stays with LPs. 0 = no protocol fee.
 PROTOCOL_FEE_BPS="0"
@@ -237,11 +239,9 @@ CUSTOM_TOKEN_CONFIG_OUT="apps/amm/tests/testnet/custom-tokens.json"
 
 # Faucet manifest for the faucet-swap UI test (git-ignored, tests only). Everything
 # apps/amm/tests/faucet-swap.mjs needs to (a) submit a FaucetMint via spel and (b)
-# drive the swap from the freshly-funded holder2 account: bin/IDL paths, the six
-# FaucetMint account ids (recipient/allowance/holding/definition/authority/clock),
-# the token A definition id, and the fee payer every spel submission declares
-# (since v0.2.5 a public transaction without a fee declaration is rejected).
-# Written at the end from the derived values.
+# drive the swap from the freshly-funded holder2 account: program ids, IDL paths,
+# the actors the claim declares, and the fee payer. Written at the end from the
+# derived values.
 FAUCET_MANIFEST_OUT="apps/amm/tests/testnet/faucet.json"
 
 # Token D's definition id for the custom-token UI test (git-ignored, tests only).
@@ -249,9 +249,9 @@ FAUCET_MANIFEST_OUT="apps/amm/tests/testnet/faucet.json"
 # valid for the wallet that ran the setup (see restore_test_wallet).
 CUSTOM_TOKEN_MANIFEST_OUT="apps/amm/tests/testnet/custom-token-manifest.json"
 
-# Stablecoin deployment manifest (git-ignored, tests only): program id, the five
-# singleton PDAs, collateral definition and oracle account. Written by
-# scripts/deploy-stablecoin.sh.
+# Stablecoin deployment manifest (git-ignored, tests only): program ids, the engine,
+# stablecoin definition and surplus holding, the collateral token and the oracle's
+# accounts. Written by scripts/deploy-stablecoin.sh.
 STABLECOIN_MANIFEST_OUT="apps/amm/tests/testnet/stablecoin.json"
 DEPLOY_STABLECOIN_SCRIPT="$REPO_ROOT/scripts/deploy-stablecoin.sh"
 
@@ -274,8 +274,9 @@ die() { printf '%s\n' "${RED}✗ $*${RST}" >&2; exit 1; }
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "required command not found on PATH: $1"; }
 require_file(){ [ -f "$1" ] || die "required file not found: $1 (cwd=$(pwd))"; }
 
-# Run a transaction command, streaming its output live, then assert the
-# sequencer confirmation marker is present.
+# Run a transaction command, streaming its output live, then assert it landed.
+# spel's exit code says so (0 changed state; 2 refused in simulation or included as a
+# no-op); the wallet prints a confirmation marker.
 #   run_tx <strict|soft> "<description>" -- <cmd> [args...]
 run_tx() {
   local mode="$1"; shift
@@ -296,14 +297,7 @@ run_tx() {
     die "command exited with status $rc — $desc"
   fi
 
-  # Two tools, two phrasings for the same fact, so accept either:
-  #   spel:   "✅ Transaction confirmed — included in a block."
-  #   wallet: "Transaction is included in block 27"
-  # Recognising only spel's is why the wallet-driven steps (deploy, funding) used to
-  # run `soft` and warn on every success -- which also meant a REAL failure there was
-  # indistinguishable from the usual noise.
-  if { grep -q "Transaction confirmed" "$tmp" && grep -q "included in a block" "$tmp"; } \
-     || grep -q "Transaction is included in block" "$tmp"; then
+  if [ "$1" = spel ] || grep -q "Transaction is included in block" "$tmp"; then
     log "${GRN}✅ CONFIRMED — included in a block: ${desc}${RST}"
     rm -f "$tmp"
     return 0
@@ -311,24 +305,31 @@ run_tx() {
 
   rm -f "$tmp"
   if [ "$mode" = "soft" ]; then
-    log "${YEL}⚠ no '✅ Transaction confirmed — included in a block.' marker for: ${desc}"
-    log "  (continuing — some commands don't print the spel marker; verify manually)${RST}"
+    log "${YEL}⚠ no 'Transaction is included in block' marker for: ${desc}"
+    log "  (continuing — verify manually)${RST}"
     return 0
   fi
-  die "NOT CONFIRMED — expected '✅ Transaction confirmed — included in a block.' for: $desc"
+  die "NOT CONFIRMED — expected 'Transaction is included in block' for: $desc"
 }
 
-# Read-only account inspection (no confirmation check).
+# Read-only inspection of an account's state under one program (no confirmation check).
+#   inspect <idl> <program_id> <account>
 inspect() {
-  local idl="$1" addr="$2" type="$3"
-  sec "INSPECT: $type @ $addr"
-  log "${DIM}\$ spel --idl $idl inspect $addr --type $type${RST}"
-  spel --idl "$idl" inspect "$addr" --type "$type"
+  local idl="$1" program="$2" addr="$3"
+  sec "INSPECT: $addr@$program"
+  log "${DIM}\$ spel --idl $idl --program $program inspect $addr@$program${RST}"
+  spel --idl "$idl" --program "$program" inspect "$addr@$program"
 }
 
-# How many 96 KiB segments a binary splits into. Mirrors the wallet's own chunking
-# (`bytecode.chunks(MAX_SEGMENT_DATA_LEN)`), so the --segments list length matches
-# exactly; a mismatch is rejected with SegmentCountMismatch.
+# One field of an account's state under one program, via jq.
+#   state_field <idl> <program_id> <account> <jq filter>
+state_field() {
+  spel --idl "$1" --program "$2" inspect "$3@$2" 2>/dev/null | jq -r "$4"
+}
+
+# An upper bound on how many 96 KiB segments a binary splits into. The wallet chunks
+# the user ELF inside the .bin, not the file, so the exact count comes from a dry run
+# (see deploy_program).
 MAX_SEGMENT_DATA_LEN=98304
 segment_count() {
   local bin="$1" size
@@ -355,16 +356,33 @@ segment_count() {
 # -- a BARE base58 id fails to parse as an id and is silently retried as a LABEL, so it dies
 # with "No account found for label `<id>`". Hence the `Public/` prefixes below. (`acct_id`
 # deliberately returns the bare form; spel's `--program` wants that one.)
+# The segment accounts `${name}-seg-1` .. `${name}-seg-<n>`, as wallet mentions.
+segment_mentions() {
+  local name="$1" n="$2" i id
+  for i in $(seq 1 "$n"); do
+    id="$(acct_id "${name}-seg-${i}")" || die "missing account label: ${name}-seg-${i}"
+    printf 'Public/%s\n' "$id"
+  done
+}
+
 deploy_program() {
-  local name="$1" bin="$2" header n i segs=()
+  local name="$1" bin="$2" header n exact out line segs=()
   [ -f "$bin" ] || die "program binary not found: $bin (run 'make build-programs')"
   header="$(acct_id "${name}-header")" || die "missing account label: ${name}-header"
   n="$(segment_count "$bin")"
   [ "$n" -le "$DEPLOY_SEGMENT_SLOTS" ] \
     || die "$name needs $n segments but only $DEPLOY_SEGMENT_SLOTS labels are reserved; raise DEPLOY_SEGMENT_SLOTS"
-  for i in $(seq 1 "$n"); do
-    segs+=("Public/$(acct_id "${name}-seg-${i}")") || die "missing account label: ${name}-seg-${i}"
-  done
+  # A dry run with the upper bound either passes or names the exact count. The wallet
+  # refuses a wrong count before uploading anything.
+  while IFS= read -r line; do segs+=("$line"); done < <(segment_mentions "$name" "$n")
+  out="$(wallet program-loader deploy --dry-run --elf "$bin" --header "Public/$header" \
+           --segments "${segs[@]}" --immutable --payer "Public/$DEPLOY_PAYER" 2>&1 || true)"
+  exact="$(printf '%s' "$out" | sed -n 's/.*splits into \([0-9][0-9]*\) segment.*/\1/p' | head -1)"
+  if [ -n "$exact" ]; then
+    n="$exact"
+    segs=()
+    while IFS= read -r line; do segs+=("$line"); done < <(segment_mentions "$name" "$n")
+  fi
   log "${DIM}  $bin -> $n segment(s), header ${header}${RST}"
   run_tx strict "deploy $name program" -- wallet program-loader deploy \
     --elf "$bin" --header "Public/$header" --segments "${segs[@]}" --immutable \
@@ -372,15 +390,16 @@ deploy_program() {
   printf '%s' "$header"
 }
 
-# Compute the faucet's singleton mint-authority PDA (base58) from the faucet program's
-# account id. Delegates to the token_mint_authority `mint_authority` example. Since
-# v0.2.5 PDAs derive from the deployed header's account id, not the binary's ImageID,
-# so this takes an account id and is stable across rebuilds — but changes if the
-# program is deployed to a different header.
+# Compute the faucet's mint-authority PDA (base58) for one token program, from both
+# programs' account ids. Delegates to the token_mint_authority `mint_authority`
+# example. PDAs derive from the deployed headers' account ids, not the binaries'
+# ImageIDs, so this is stable across rebuilds — but changes if either program is
+# deployed to a different header.
+#   mint_authority_pda <faucet_program_id> <token_program_id>
 mint_authority_pda() {
-  local program="$1" out pda
+  local program="$1" token_program="$2" out pda
   out="$(RISC0_DEV_MODE=1 RISC0_SKIP_BUILD=1 cargo run -q -p token_mint_authority_program \
-           --example mint_authority -- "$program" 2>&1)" \
+           --example mint_authority -- "$program" "$token_program" 2>&1)" \
     || { echo "$out" >&2; die "mint_authority example failed for $program"; }
   # The example prints a line like:  base58: <account id>
   pda="$(printf '%s' "$out" | awk -F'base58:[[:space:]]*' 'NF>1 {print $2; exit}' \
@@ -389,20 +408,30 @@ mint_authority_pda() {
   printf '%s' "$pda"
 }
 
-# Compute the faucet's per-(recipient, definition) mint-allowance PDA (base58).
-# Delegates to the token_mint_authority `faucet_allowance` example. This is the
-# rate-limit account FaucetMint claims/reads, and a required instruction input, so
-# it must be derived up front. Derives from the faucet's deployed account id.
-#   mint_allowance_pda <faucet_program_id> <recipient_base58> <definition_base58>
+# Compute the faucet's per-(claimant, definition) allowance PDA (base58). Delegates
+# to the token_mint_authority `faucet_allowance` example. This is the rate-limit
+# account a FaucetMint claims or updates, and an actor the claim must declare.
+#   mint_allowance_pda <faucet_program_id> <token_program_id> <claimant> <definition>
 mint_allowance_pda() {
-  local program="$1" recipient="$2" definition="$3" out pda
+  local program="$1" token_program="$2" recipient="$3" definition="$4" out pda
   out="$(RISC0_DEV_MODE=1 RISC0_SKIP_BUILD=1 cargo run -q -p token_mint_authority_program \
-           --example faucet_allowance -- "$program" "$recipient" "$definition" 2>&1)" \
+           --example faucet_allowance -- "$program" "$token_program" "$recipient" "$definition" 2>&1)" \
     || { echo "$out" >&2; die "faucet_allowance example failed for $program"; }
   pda="$(printf '%s' "$out" | awk -F'base58:[[:space:]]*' 'NF>1 {print $2; exit}' \
            | grep -oE '[1-9A-HJ-NP-Za-km-z]{32,44}' | head -n1 || true)"
   [ -n "$pda" ] || { echo "$out" >&2; die "could not parse base58 mint-allowance PDA from example output"; }
   printf '%s' "$pda"
+}
+
+# Prints an account's native balance (`wallet account get` prints `Balance <n>, nonce
+# <n>`), or nothing if the read fails. Careful with `set -euo pipefail` here: a `grep`
+# that matches nothing exits 1, which pipefail promotes to the whole pipeline and
+# `set -e` turns into an aborted run. `sed` alone always exits 0, and the read itself
+# is tolerated with `|| true`.
+native_balance() {
+  local out
+  out="$(wallet account get -a "Public/$1" 2>/dev/null || true)"
+  printf '%s' "$out" | sed -n 's/^Balance \([0-9][0-9]*\).*/\1/p' | head -1
 }
 
 # Resolve a wallet account id (bare base58) from its label. Deterministic under
@@ -428,29 +457,18 @@ restore_test_wallet() {
   mkdir -p "$TEST_WALLET_HOME"
 
   # The sequencer + poll config is written by write_wallet_config() before this
-  # runs (v0.2.1 schema; `wallet config set` can't set the sequencer).
-
-  # On a FRESH home (no storage.json) `wallet` runs a first-run setup BEFORE the
-  # subcommand: main.rs reads a password (`Input password:`), auto-generates a
-  # throwaway wallet, stores it, and only THEN runs `restore-keys`, which reads the
-  # recovery phrase (`Input recovery phrase:`) and its own password. So a fresh home
-  # consumes THREE stdin lines in this order — setup-password, recovery-phrase,
-  # restore-password — not two. (An already-initialised home skips the setup read
-  # and takes only two, which is why re-running a failed bootstrap "worked".)
+  # runs. The wallet takes its password from LEE_WALLET_PASSWORD (exported above), so
+  # stdin carries only the recovery phrase, and --yes skips the overwrite prompt.
   #
-  # Force the deterministic fresh-home path by clearing storage, then feed all three
-  # lines. restore-keys REWRITES storage, so the final wallet is the deterministic
-  # $TEST_MNEMONIC one with password $TEST_WALLET_PASSWORD.
   # A failed restore must not cost the labelled wallet: without storage.json the next
   # run re-restores, and against a used chain that moves the labels (see above).
   local backup="$TEST_WALLET_HOME/storage.json.pre-restore"
   if [ -f "$TEST_WALLET_HOME/storage.json" ]; then
     mv "$TEST_WALLET_HOME/storage.json" "$backup"
   fi
-  rm -f "$TEST_WALLET_HOME/statistics.json"
-  log "${DIM}\$ printf '<password>\\n<mnemonic>\\n<password>\\n' | wallet restore-keys --depth $TEST_WALLET_DEPTH${RST}"
-  if ! printf '%s\n%s\n%s\n' "$TEST_WALLET_PASSWORD" "$TEST_MNEMONIC" "$TEST_WALLET_PASSWORD" \
-    | wallet restore-keys --depth "$TEST_WALLET_DEPTH"; then
+  rm -f "$TEST_WALLET_HOME/statistics.json" "$TEST_WALLET_HOME/storage.nullifiers"
+  log "${DIM}\$ printf '<mnemonic>\\n' | wallet restore-keys --depth $TEST_WALLET_DEPTH --yes${RST}"
+  if ! printf '%s\n' "$TEST_MNEMONIC" | wallet restore-keys --depth "$TEST_WALLET_DEPTH" --yes; then
     [ -f "$backup" ] && mv "$backup" "$TEST_WALLET_HOME/storage.json"
     die "wallet restore-keys failed"
   fi
@@ -469,30 +487,26 @@ ensure_accounts() {
       kv "exists" "$label"
     else
       log "${DIM}\$ wallet account new public --label $label${RST}"
-      # Feed the password in case the wallet prompts to unlock before writing.
-      printf '%s\n' "$TEST_WALLET_PASSWORD" \
-        | wallet account new public --label "$label" \
+      wallet account new public --label "$label" \
         || die "failed to create account: $label (try FORCE_BOOTSTRAP=1 to re-restore)"
     fi
   done
 }
 
-# Write the wallet config in the v0.2.1 schema. That version replaced the old
-# `sequencer_addr` string with a `sequencers` LIST and `wallet config set` refuses
-# the sequencer field ("Unknown field"), so we write the file directly — which
-# also replaces any stale old-format config the new wallet can't deserialize
-# ("missing field `sequencers`"). The widened poll window (see TEST_SEQ_* above)
-# is baked in here. Runs on every setup, before any wallet command reads config.
+# Write the wallet config (LEZ v0.4 schema: one `sequencer` object). Written
+# directly, which also replaces a stale config in an older schema the wallet can't
+# deserialize. The widened poll window (see TEST_SEQ_* above) is baked in here. Runs
+# on every setup, before any wallet command reads config.
 write_wallet_config() {
   local addr="${TEST_SEQUENCER_ADDR:-http://127.0.0.1:3040}"
-  sec "Write wallet config (v0.2.1 schema)"
+  sec "Write wallet config"
   mkdir -p "$TEST_WALLET_HOME"
   kv "sequencer_addr"         "$addr"
   kv "seq_tx_poll_max_blocks" "$TEST_SEQ_TX_POLL_MAX_BLOCKS"
   kv "seq_poll_timeout"       "$TEST_SEQ_POLL_TIMEOUT"
   cat > "$TEST_WALLET_HOME/wallet_config.json" <<JSON
 {
-  "sequencers": [{ "sequencer_addr": "$addr" }],
+  "sequencer": { "sequencer_addr": "$addr" },
   "seq_poll_timeout": "$TEST_SEQ_POLL_TIMEOUT",
   "seq_tx_poll_max_blocks": $TEST_SEQ_TX_POLL_MAX_BLOCKS,
   "seq_poll_max_retries": 5,
@@ -508,6 +522,7 @@ sec "Preflight"
 require_cmd wallet
 require_cmd spel
 require_cmd cargo
+require_cmd jq
 require_file "$TOKEN_BIN"; require_file "$AMM_BIN"; require_file "$TWAP_BIN"; require_file "$MINT_AUTHORITY_BIN"
 require_file "$TOKEN_IDL"; require_file "$AMM_IDL"; require_file "$MINT_AUTHORITY_IDL"
 if [ "$DEPLOY_STABLECOIN" = "1" ]; then
@@ -526,7 +541,7 @@ if [ ! -f "$TEST_WALLET_HOME/storage.json" ] || [ "${FORCE_BOOTSTRAP:-0}" = "1" 
   NEEDS_KEY_RESTORE=1
 fi
 
-# Write the v0.2.1 wallet config FIRST so every wallet command below can read it
+# Write the wallet config FIRST so every wallet command below can read it
 # (and any stale old-format config is replaced). Also sets the sequencer + widened
 # poll window.
 write_wallet_config
@@ -596,22 +611,30 @@ kv "stablecoin-oracle-source" "$STABLECOIN_ORACLE_SOURCE_ID"
 ###############################################################################
 # 2. Deploy programs
 ###############################################################################
-# The payer for every deploy. Header and segment accounts are freshly claimed and hold
-# no balance, so unlike every other transaction here they cannot self-pay.
+# The payer for every fee: deploys (header and segment accounts are freshly claimed
+# and hold no balance), the spel calls below (--fee-payer), and the funding of the
+# UI-signing accounts.
 #
-# The default is THIS wallet's root public account (the one with an empty chain index,
-# shown as `/ Public/...` by `wallet account list`) -- the account the wallet already
-# self-pays every other transaction in this script from. It is derived from
-# TEST_MNEMONIC, so it is fixed as long as that is, but it is NOT funded by default:
-# whatever chain this runs against must give it a genesis supply
-# (`genesis[].supply_account` in the sequencer config).
-#
-# Override with TEST_DEPLOY_PAYER when running against a different chain, or if
-# TEST_MNEMONIC is overridden -- a different mnemonic derives a different root account
-# and this constant no longer matches.
-DEPLOY_PAYER="${TEST_DEPLOY_PAYER:-EcduC1KZwTN7Z1LknQg8LUMtayiaJPthAsHCneX5MimP}"
+# The default is the account the LEZ debug genesis funds (7VDm7YRP…, the first of the
+# LEZ Makefile's TEST_ACCOUNT_SECRETS), imported into the test wallet from its secret.
+# Imported keys are outside the mnemonic's key tree, so this doesn't move any label,
+# and re-importing is a no-op. Against another chain, set TEST_DEPLOY_PAYER to a funded
+# account already in the test wallet (or TEST_DEPLOY_PAYER_SECRET to import one).
+DEBUG_GENESIS_SECRET="10a26a9aec7d34b82364eeae45c5294dbb0a764b000b94eeb9b58511dc487c4d"
+DEBUG_GENESIS_ACCOUNT="7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain"
 sec "Deploy payer"
+if [ -n "${TEST_DEPLOY_PAYER:-}" ] && [ -z "${TEST_DEPLOY_PAYER_SECRET:-}" ]; then
+  DEPLOY_PAYER="$TEST_DEPLOY_PAYER"
+else
+  log "${DIM}\$ wallet account import public --secret <secret>${RST}"
+  DEPLOY_PAYER="$(wallet account import public --secret "${TEST_DEPLOY_PAYER_SECRET:-$DEBUG_GENESIS_SECRET}" \
+                    | grep -oE '[1-9A-HJ-NP-Za-km-z]{32,44}' | head -n1)" \
+    || die "could not import the deploy payer's secret"
+  [ -z "${TEST_DEPLOY_PAYER_SECRET:-}" ] && [ "$DEPLOY_PAYER" != "$DEBUG_GENESIS_ACCOUNT" ] \
+    && die "imported $DEPLOY_PAYER, expected the debug genesis account $DEBUG_GENESIS_ACCOUNT"
+fi
 kv "payer" "$DEPLOY_PAYER"
+kv "balance" "$(native_balance "$DEPLOY_PAYER")"
 
 deploy_program token          "$TOKEN_BIN"          >/dev/null
 deploy_program amm            "$AMM_BIN"            >/dev/null
@@ -636,67 +659,55 @@ if [ "$DEPLOY_STABLECOIN" = "1" ]; then
   STABLECOIN_PID="$(acct_id stablecoin-header)";         kv "stablecoin program id"     "$STABLECOIN_PID"
 fi
 
-# The faucet's singleton mint-authority PDA is derived from the DEPLOYED faucet
-# binary's ImageID. Every faucet token's definition sets its mint_authority to this
-# PDA, so afterwards only the faucet — via its program seed — can mint more. Derived
-# from the exact bin deployed above, so it stays correct across guest rebuilds.
-MINT_AUTHORITY_PDA="$(mint_authority_pda "$MINT_AUTHORITY_PID")"
+# The faucet's mint-authority PDA for this token program. Every faucet token's
+# definition sets its mint_authority to this PDA, so afterwards only the faucet — via
+# its PDA seeds — can mint more.
+MINT_AUTHORITY_PDA="$(mint_authority_pda "$MINT_AUTHORITY_PID" "$TOKEN_PID")"
 kv "faucet mint-authority PDA" "$MINT_AUTHORITY_PDA"
 TOKEN_A_MINT_AUTH="$MINT_AUTHORITY_PDA"; TOKEN_B_MINT_AUTH="$MINT_AUTHORITY_PDA"
 TOKEN_C_MINT_AUTH="$MINT_AUTHORITY_PDA"; TOKEN_D_MINT_AUTH="$MINT_AUTHORITY_PDA"
 
-# The faucet-swap test's FaucetMint needs holder2's per-(recipient, token A) allowance
-# PDA — the rate-limit account it claims on first mint. Derived here (recipient=holder2,
+# The faucet-swap test's FaucetMint needs holder2's per-(claimant, token A) allowance
+# PDA — the rate-limit account it claims on first mint. Derived here (claimant=holder2,
 # definition=token A) so the test can pass it straight to spel without touching cargo.
-HOLDER2_ALLOWANCE_PDA="$(mint_allowance_pda "$MINT_AUTHORITY_PID" "$HOLDER2" "$TOKEN_A_DEF")"
+HOLDER2_ALLOWANCE_PDA="$(mint_allowance_pda "$MINT_AUTHORITY_PID" "$TOKEN_PID" "$HOLDER2" "$TOKEN_A_DEF")"
+
+# The clock's program, read from the chain: spel names an actor as <account>@<program>.
+CLOCK_PROGRAM="$(spel inspect "$CLOCK_ACCOUNT" 2>/dev/null | jq -r 'keys[0] // empty')"
+[ -n "$CLOCK_PROGRAM" ] || die "no clock state at $CLOCK_ACCOUNT — is CLOCK_ACCOUNT right for this LEZ version?"
+CLOCK_ACTOR="$CLOCK_ACCOUNT@$CLOCK_PROGRAM"
+kv "clock actor" "$CLOCK_ACTOR"
 kv "holder2 allowance PDA" "$HOLDER2_ALLOWANCE_PDA"
 
 ###############################################################################
 # 4. Create token definitions (mint supply to the holding accounts)
 ###############################################################################
-run_tx strict "create fungible definition: $TOKEN_A_NAME" -- \
-  spel --idl "$TOKEN_IDL" --program "$TOKEN_PID" --fee-payer "$DEPLOY_PAYER" -- new-fungible-definition \
-    --name "$TOKEN_A_NAME" --total-supply "$TOKEN_A_SUPPLY" \
-    --definition-target-account "$TOKEN_A_DEF" \
-    --holding-target-account "$TOKEN_A_HOLDING" \
-    --mint-authority "$TOKEN_A_MINT_AUTH"
-
-run_tx strict "create fungible definition: $TOKEN_B_NAME" -- \
-  spel --idl "$TOKEN_IDL" --program "$TOKEN_PID" --fee-payer "$DEPLOY_PAYER" -- new-fungible-definition \
-    --name "$TOKEN_B_NAME" --total-supply "$TOKEN_B_SUPPLY" \
-    --definition-target-account "$TOKEN_B_DEF" \
-    --holding-target-account "$TOKEN_B_HOLDING" \
-    --mint-authority "$TOKEN_B_MINT_AUTH"
-
+# The definition's token actor is the root; the definition and the holding both sign,
+# since each is a fresh actor the call initializes.
+#   create_token <name> <supply> <definition> <holding> <mint_authority>
+create_token() {
+  run_tx strict "create fungible definition: $1" -- \
+    spel --idl "$TOKEN_IDL" --program "$TOKEN_PID" --fee-payer "$DEPLOY_PAYER" send \
+      --root "$3" --signer "$3" --signer "$4" -- new-definition \
+      --name "$1" --total-supply "$2" --mint-authority "$5" --holding "$4"
+}
+create_token "$TOKEN_A_NAME" "$TOKEN_A_SUPPLY" "$TOKEN_A_DEF" "$TOKEN_A_HOLDING" "$TOKEN_A_MINT_AUTH"
+create_token "$TOKEN_B_NAME" "$TOKEN_B_SUPPLY" "$TOKEN_B_DEF" "$TOKEN_B_HOLDING" "$TOKEN_B_MINT_AUTH"
 # Token C has no seeded pool — the create-pool UI test creates the A/C pool.
-run_tx strict "create fungible definition: $TOKEN_C_NAME" -- \
-  spel --idl "$TOKEN_IDL" --program "$TOKEN_PID" --fee-payer "$DEPLOY_PAYER" -- new-fungible-definition \
-    --name "$TOKEN_C_NAME" --total-supply "$TOKEN_C_SUPPLY" \
-    --definition-target-account "$TOKEN_C_DEF" \
-    --holding-target-account "$TOKEN_C_HOLDING" \
-    --mint-authority "$TOKEN_C_MINT_AUTH"
-
+create_token "$TOKEN_C_NAME" "$TOKEN_C_SUPPLY" "$TOKEN_C_DEF" "$TOKEN_C_HOLDING" "$TOKEN_C_MINT_AUTH"
 # Token D is deliberately LEFT OUT of the token config below — the custom-token UI
 # test pastes its id to add it as a custom token. Its definition must exist on-chain
 # so the app can resolve it.
-run_tx strict "create fungible definition: $TOKEN_D_NAME" -- \
-  spel --idl "$TOKEN_IDL" --program "$TOKEN_PID" --fee-payer "$DEPLOY_PAYER" -- new-fungible-definition \
-    --name "$TOKEN_D_NAME" --total-supply "$TOKEN_D_SUPPLY" \
-    --definition-target-account "$TOKEN_D_DEF" \
-    --holding-target-account "$TOKEN_D_HOLDING" \
-    --mint-authority "$TOKEN_D_MINT_AUTH"
+create_token "$TOKEN_D_NAME" "$TOKEN_D_SUPPLY" "$TOKEN_D_DEF" "$TOKEN_D_HOLDING" "$TOKEN_D_MINT_AUTH"
 
 ###############################################################################
 # 5. Verify token definitions & holdings
 ###############################################################################
-inspect "$TOKEN_IDL" "$TOKEN_A_DEF"     "TokenDefinition"
-inspect "$TOKEN_IDL" "$TOKEN_A_HOLDING" "TokenHolding"
-inspect "$TOKEN_IDL" "$TOKEN_B_DEF"     "TokenDefinition"
-inspect "$TOKEN_IDL" "$TOKEN_B_HOLDING" "TokenHolding"
-inspect "$TOKEN_IDL" "$TOKEN_C_DEF"     "TokenDefinition"
-inspect "$TOKEN_IDL" "$TOKEN_C_HOLDING" "TokenHolding"
-inspect "$TOKEN_IDL" "$TOKEN_D_DEF"     "TokenDefinition"
-inspect "$TOKEN_IDL" "$TOKEN_D_HOLDING" "TokenHolding"
+for _acct in "$TOKEN_A_DEF" "$TOKEN_A_HOLDING" "$TOKEN_B_DEF" "$TOKEN_B_HOLDING" \
+             "$TOKEN_C_DEF" "$TOKEN_C_HOLDING" "$TOKEN_D_DEF" "$TOKEN_D_HOLDING"; do
+  inspect "$TOKEN_IDL" "$TOKEN_PID" "$_acct"
+done
+unset _acct
 
 ###############################################################################
 # 6. Derive AMM PDAs from the program ids + token pair
@@ -715,8 +726,10 @@ VAULT_B="$(pda vault_b)"
 POOL_LP="$(pda pool_definition_lp)"
 LP_LOCK="$(pda lp_lock_holding)"
 TICK="$(pda current_tick_account)"
+FEE_A="$(pda protocol_fee_a)"
+FEE_B="$(pda protocol_fee_b)"
 
-for name in CONFIG POOL VAULT_A VAULT_B POOL_LP LP_LOCK TICK; do
+for name in CONFIG POOL VAULT_A VAULT_B POOL_LP LP_LOCK TICK FEE_A FEE_B; do
   [ -n "${!name}" ] || die "failed to parse PDA '$name' from amm_pdas output"
 done
 
@@ -728,45 +741,60 @@ kv "vault_b"              "$VAULT_B"
 kv "pool_definition_lp"   "$POOL_LP"
 kv "lp_lock_holding"      "$LP_LOCK"
 kv "current_tick_account" "$TICK"
+kv "protocol_fee_a"       "$FEE_A"
+kv "protocol_fee_b"       "$FEE_B"
 
 ###############################################################################
 # 7. Initialize the AMM
 ###############################################################################
+# The owner's AMM actor creates the namespace's config actor; the owner signs.
+AMM_CONFIG_JSON="$(jq -cn --arg token "$TOKEN_PID" --arg twap "$TWAP_PID" --arg authority "$AMM_AUTHORITY" \
+  --argjson swap "$SWAP_FEE_BPS" --argjson protocol "$PROTOCOL_FEE_BPS" \
+  '{token_program_id: $token, twap_oracle_program_id: $twap, authority: $authority,
+    swap_fee_bps: $swap, protocol_fee_bps: $protocol}')"
 run_tx strict "initialize AMM config" -- \
-  spel --idl "$AMM_IDL" --program "$AMM_PID" --fee-payer "$DEPLOY_PAYER" -- initialize \
-    --owner "$AMM_OWNER" \
-    --config "$CONFIG" \
-    --nonce "$AMM_NONCE" \
-    --token-program-id "$TOKEN_PID" \
-    --twap-oracle-program-id "$TWAP_PID" \
-    --authority "$AMM_AUTHORITY" \
-    --swap-fee-bps "$SWAP_FEE_BPS" \
-    --protocol-fee-bps "$PROTOCOL_FEE_BPS"
+  spel --idl "$AMM_IDL" --program "$AMM_PID" --fee-payer "$DEPLOY_PAYER" send \
+    --root "$AMM_OWNER" --signer "$AMM_OWNER" --no-auto-actors --actor "$CONFIG@$AMM_PID" -- \
+    initialize --nonce "$AMM_NONCE" --config "$AMM_CONFIG_JSON"
 
 ###############################################################################
 # 8. Create the pool (seed initial liquidity)
 ###############################################################################
+# The config actor creates the pool. The three user holdings sign: A and B are
+# debited, and the LP holding is a fresh actor the token program initializes. The
+# call reaches every actor below, and a public transaction must declare each one.
 run_tx strict "create pool + seed liquidity" -- \
-  spel --idl "$AMM_IDL" --program "$AMM_PID" --fee-payer "$DEPLOY_PAYER" -- new-definition \
-    --config "$CONFIG" \
-    --pool "$POOL" \
-    --vault-a "$VAULT_A" \
-    --vault-b "$VAULT_B" \
-    --pool-definition-lp "$POOL_LP" \
-    --lp-lock-holding "$LP_LOCK" \
-    --user-holding-a "$USER_HOLDING_A" \
-    --user-holding-b "$USER_HOLDING_B" \
-    --user-holding-lp "$USER_HOLDING_LP" \
-    --current-tick-account "$TICK" \
-    --clock "$CLOCK_ACCOUNT" \
-    --token-a-amount "$POOL_TOKEN_A_AMOUNT" \
-    --token-b-amount "$POOL_TOKEN_B_AMOUNT" \
-    --deadline "$POOL_DEADLINE"
+  spel --idl "$AMM_IDL" --program "$AMM_PID" --fee-payer "$DEPLOY_PAYER" send \
+    --root "$CONFIG@$AMM_PID" \
+    --signer "$USER_HOLDING_A" --signer "$USER_HOLDING_B" --signer "$USER_HOLDING_LP" \
+    --no-auto-actors \
+    --actor "$POOL@$AMM_PID" \
+    --actor "$USER_HOLDING_A@$TOKEN_PID" --actor "$USER_HOLDING_B@$TOKEN_PID" \
+    --actor "$USER_HOLDING_LP@$TOKEN_PID" \
+    --actor "$TOKEN_A_DEF@$TOKEN_PID" --actor "$TOKEN_B_DEF@$TOKEN_PID" \
+    --actor "$VAULT_A@$TOKEN_PID" --actor "$VAULT_B@$TOKEN_PID" \
+    --actor "$FEE_A@$TOKEN_PID" --actor "$FEE_B@$TOKEN_PID" \
+    --actor "$POOL_LP@$TOKEN_PID" --actor "$LP_LOCK@$TOKEN_PID" \
+    --actor "$TICK@$TWAP_PID" --actor "$CLOCK_ACTOR" -- \
+    new-definition \
+      --config "$CONFIG" \
+      --definition-token-a-id "$TOKEN_A_DEF" \
+      --definition-token-b-id "$TOKEN_B_DEF" \
+      --user-holding-a "$USER_HOLDING_A" \
+      --user-holding-b "$USER_HOLDING_B" \
+      --user-holding-lp "$USER_HOLDING_LP" \
+      --token-a-amount "$POOL_TOKEN_A_AMOUNT" \
+      --token-b-amount "$POOL_TOKEN_B_AMOUNT" \
+      --deadline "$POOL_DEADLINE"
 
 ###############################################################################
 # 9. Verify the pool
 ###############################################################################
-inspect "$AMM_IDL" "$POOL" "PoolDefinition"
+inspect "$AMM_IDL" "$AMM_PID" "$POOL"
+_reserves="$(state_field "$AMM_IDL" "$AMM_PID" "$POOL" '.Pool | "\(.reserve_a) \(.reserve_b)"')"
+[ "$_reserves" = "$POOL_TOKEN_A_AMOUNT $POOL_TOKEN_B_AMOUNT" ] \
+  || die "pool reserves are '$_reserves', expected '$POOL_TOKEN_A_AMOUNT $POOL_TOKEN_B_AMOUNT'"
+unset _reserves
 
 ###############################################################################
 # 10. Fund the UI-signing accounts so they can pay transaction fees
@@ -780,31 +808,19 @@ inspect "$AMM_IDL" "$POOL" "PoolDefinition"
 # ("Incorrect fee" / PayerCannotFund) -- before execution, so nothing reaches a
 # block and the UI just sees a failed submit.
 #
-# This MUST run after section 8: the creating instructions (`new_fungible_definition`,
-# the pool's `new_definition`) assert their targets equal `Account::default()`, and a
+# This MUST run after section 8: the creating instructions (the token's and the
+# pool's `new_definition`) assert their targets equal `Account::default()`, and a
 # balance is enough to break that -- permanently, since signing the reverted tx still
 # burns the account's nonce.
 #
-# `holder2-a-holding` is deliberately NOT funded: it does not exist yet. faucet-swap.mjs
-# creates it with the token program's `initialize_account`, which asserts
-# `Account::default()` too. It needs funding between that step and its first swap.
+# `holder2-a-holding` is deliberately NOT funded: it holds nothing yet. faucet-swap.mjs
+# claims into it, with its signature, which initializes it. It needs funding between
+# that claim and its first swap.
 FUND_AMOUNT="${TEST_FUND_AMOUNT:-1000000000000}"
 FUND_ACCOUNTS=(token-a-holding token-b-holding token-c-holding token-d-holding lp-holding holder2)
 
 # Idempotent: re-running tops up only what has fallen below the target, so repeated
 # setups neither drain the payer nor pile up balance.
-# Prints the account's native balance, or nothing at all when the account does not
-# exist on chain yet (which is the normal state for an account nothing has funded).
-# Careful with `set -euo pipefail` here: a `grep` that matches nothing exits 1, which
-# pipefail promotes to the whole pipeline and `set -e` turns into an aborted run. `sed`
-# alone always exits 0, and the read itself is tolerated with `|| true`, so a missing
-# account yields an empty string rather than killing the script.
-native_balance() {
-  local out
-  out="$(wallet account get -a "Public/$1" 2>/dev/null || true)"
-  printf '%s' "$out" | sed -n 's/.*"balance":\([0-9][0-9]*\).*/\1/p' | head -1
-}
-
 fund_account() {
   local label="$1" id bal
   id="$(acct_id "$label")" || die "missing account label: $label"
@@ -947,13 +963,13 @@ kv "wrote" "$CUSTOM_TOKEN_CONFIG_OUT (empty)"
 # 14. Write the faucet manifest for the faucet-swap UI test
 ###############################################################################
 sec "Write faucet manifest -> $FAUCET_MANIFEST_OUT"
-# Everything apps/amm/tests/faucet-swap.mjs needs. The six faucet accounts are the
-# exact, ordered FaucetMint inputs (recipient, mint_allowance, user_holding,
-# token_definition, mint_authority, clock). tokenProgramId/tokenIdl let the test first
-# `initialize_account` holder2's token A holding (the faucet only mints into an
-# EXISTING holding — it doesn't sign user_holding, so it can't create a fresh one),
-# then FaucetMint into it. Since v0.2.5 spel names a program by its deployed header
-# account id, so the manifest carries ids rather than binary paths; IDL paths stay
+# Everything apps/amm/tests/faucet-swap.mjs needs. A FaucetMint is a call to the
+# claimant's (`recipient`) faucet actor, which must sign; its message names the token
+# program, `tokenDefinition` and the destination `userHolding`. It declares the
+# claimant's `mintAllowance` and the `clock` actor under the faucet program, the
+# destination under the faucet program, and the destination, `mintAuthority` and
+# `tokenDefinition` under the token program. A destination with no holding yet must
+# sign too, so the claim initializes it. Ids rather than binary paths; IDL paths stay
 # repo-relative (resolved against the repo root).
 cat > "$FAUCET_MANIFEST_OUT" <<JSON
 {
@@ -966,7 +982,7 @@ cat > "$FAUCET_MANIFEST_OUT" <<JSON
   "userHolding": "$HOLDER2_A_HOLDING",
   "tokenDefinition": "$TOKEN_A_DEF",
   "mintAuthority": "$MINT_AUTHORITY_PDA",
-  "clock": "$CLOCK_ACCOUNT",
+  "clock": "$CLOCK_ACTOR",
   "feePayer": "$DEPLOY_PAYER",
   "fundAmount": "$FUND_AMOUNT",
   "tokenASymbol": "$TOKEN_A_SYMBOL",
@@ -1009,7 +1025,6 @@ if [ "$DEPLOY_STABLECOIN" = "1" ]; then
   TWAP_IDL="$TWAP_IDL" \
   TWAP_PROGRAM_ID="$TWAP_PID" \
   FEE_PAYER="$DEPLOY_PAYER" \
-  WALLET_PASSWORD="$TEST_WALLET_PASSWORD" \
   CLOCK_ACCOUNT="$CLOCK_ACCOUNT" \
   STABLECOIN_MANIFEST_OUT="$STABLECOIN_MANIFEST_OUT" \
   REPO_ROOT="$REPO_ROOT" \
