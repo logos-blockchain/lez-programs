@@ -134,10 +134,9 @@ cargo +1.98.1 install --locked --git https://github.com/logos-co/spel.git \
   --tag v0.8.1 spel
 ```
 
-Run `make idl` from the repository root to regenerate the ported programs' IDLs
-under `artifacts/` (`make idl PROGRAM=<program>` for one); CI runs the same and
-fails if `artifacts/` changes. The unported programs (amm, ata, stablecoin) keep
-their v1 IDLs until their ports. To print one IDL, give SPEL its core crate. From
+Run `make idl` from the repository root to regenerate every program's IDL under
+`artifacts/` (`make idl PROGRAM=<program>` for one); CI runs the same and fails if
+`artifacts/` changes. To print one IDL, give SPEL its core crate. From
 a program directory with a `spel.toml`, `spel generate-idl` finds the core crate
 and `spel encode` loads the program's IDL. Both commands work offline.
 
@@ -159,9 +158,10 @@ spel --idl artifacts/token-idl.json --program "$TOKEN" inspect "$TO"
 
 For public sends, exit status 0 means a declared actor changed. Status 2 means
 simulation refused the call or the included transaction changed no declared
-actor. Status 1 reports an error. The token and NFT guides cover actor calls.
-The v0.2.5 runbook covers legacy instruction-based programs.
-[Token guide](docs/token/README.md) · [NFT guide](docs/nft/README.md) · [v0.2.5 runbook](docs/testnet-runbook.md)
+actor. Status 1 reports an error. The token and NFT guides cover actor calls; the
+testnet runbook deploys every program and runs the AMM, its TWAP oracle, the faucet and
+the stablecoin end to end.
+[Token guide](docs/token/README.md) · [NFT guide](docs/nft/README.md) · [Testnet runbook](docs/testnet-runbook.md)
 
 ### Claim from the v0.4 faucet
 

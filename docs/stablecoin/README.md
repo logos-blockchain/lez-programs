@@ -1747,7 +1747,7 @@ addressed, authorized and composed:
 8. **No setup validation by reading.** `Initialize` no longer checks that the collateral definition is a fungible token definition or that an existing oracle has the right owner and pair, and `SetMarketPriceOracle` no longer checks the new oracle account. The collateral is checked when a vault is opened, the pair on every price reply. Unchanged from v0.2.5: both still reject an all-zero oracle program id (`"Market price oracle program must not be the default owner"`).
 9. **Owner and admin messages must be signed root messages.** v0.2.5 accepted any input account marked authorized. Now each such message must be sent by a transaction, to the signer's own stablecoin actor, signed by that account (§9.3). Programs cannot send them.
 10. **No `schema_version`.** v0.2.5's global accounts carried a version byte and rejected legacy layouts. The actor state is new and lives under a new program id; versioning is the append-only `StablecoinState` enum (§4.9).
-11. **Repayment through the surplus holding.** v0.2.5 burned at the user's holding. The position now transfers the repayment into the surplus holding and burns it there, in a `SettleRepay` run after the engine has priced it, so only the stablecoin can repay stablecoin debt (§10.9). The repaying holding's account signs for the transfer, as does the collateral holding's for a deposit or an open; on LEZ `v0.4.0-rc6` the transaction also marks each such holding's token actor `Signer` (§9.5).
+11. **Repayment through the surplus holding.** v0.2.5 burned at the user's holding. The position now transfers the repayment into the surplus holding and burns it there, in a `SettleRepay` run after the engine has priced it, so only the stablecoin can repay stablecoin debt (§10.9). The repaying holding's account signs for the transfer, as does the collateral holding's for a deposit or an open; on LEZ `v0.4` the transaction also marks each such holding's token actor `Signer` (§9.5).
 12. **`Initialize` at the program's own account.** v0.2.5's `initialize_program` took the header as a `deployment_authority` input among nine accounts. `Initialize` is now sent to the program's own actor, signed by it, and creates the token with an empty holding on the program account as its initial holding, then initializes the surplus holding (§10.1). `collateral_definition_id` and `market_price_oracle_id`, accounts before, are now fields; `token_program_id` is new; the field order differs from v0.2.5's `initialize_program`, so an old encoder cannot be reused.
 13. **Messages, not instructions.** There are no account lists, no `AccountWithMetadata` inputs, no post-states, no `ChainedCall`s and no `CLOCK_01` account input. Each message is Borsh with named fields; other actors are reached by messages, and the clock by a read (§5.4). The renamed fields: `RepayDebt`'s `amount` is `maximum_amount`; `SetMarketPriceOracle` takes `oracle_account_id` and `oracle_program_id` as fields; position messages name their holdings (`collateral_holding`, `to`, `stablecoin_holding`).
 14. **Vault seed.** The vault's seed pre-image is the owner's account id followed by `"POSITION_VAULT"` (v0.2.5 hashed the position PDA). The three fixed seeds are unchanged, so the engine, the stablecoin definition and the surplus holding (v0.2.5's master holding) keep their v0.2.5 seeds.
@@ -1766,13 +1766,11 @@ addressed, authorized and composed:
    execution. And the integration harness has no private-transaction helpers yet. Note also
    that a position on a private owner account can be run by nobody but its owner: no one else
    can send it a message, which matters for any future liquidation (§14).
-2. **The module and the runbook still target v0.2.5.** `modules/stablecoin` still builds
-   v0.2.5 transactions (account lists, nonces, three global accounts), and the stablecoin
-   section of [`docs/testnet-runbook.md`](../testnet-runbook.md) still describes that
-   deployment and calls the `stablecoin_pdas` example with v0.2.5 arguments
-   (`<program> globals`); the example now takes `<program> [<owner>]` (§3.1).
-   `scripts/deploy-stablecoin.sh` deploys and initializes this program, with a key-owned TWAP
-   oracle price source.
+2. **The module still targets v0.2.5.** `modules/stablecoin` still builds v0.2.5
+   transactions (account lists, nonces, three global accounts).
+   `scripts/deploy-stablecoin.sh` and the stablecoin section of
+   [`docs/testnet-runbook.md`](../testnet-runbook.md) deploy and initialize this program,
+   with a key-owned TWAP oracle price source.
 3. **Setup does not validate the collateral definition or the oracle pair** (§10.1, §10.11). A
    collateral id that is not a token definition surfaces as a failing `OpenPosition`; a real
    definition of the wrong token is silently accepted as the collateral; a wrong pair surfaces
