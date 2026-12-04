@@ -1,6 +1,10 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
 
+import Logos.Theme
+
+import "../liquidity"
+
 Item {
     id: root
 
@@ -16,8 +20,8 @@ Item {
     property string boundText: ""
 
     readonly property color priceImpactColor: {
-        if (root.priceImpactPercent > 5) return "#F08A76";
-        if (root.priceImpactPercent > 1) return "#F2B366";
+        if (root.priceImpactPercent > 5) return root.theme.colors.error;
+        if (root.priceImpactPercent > 1) return root.theme.colors.warning;
         return root.theme.colors.textPrimary;
     }
 
@@ -27,131 +31,42 @@ Item {
         id: column
 
         anchors.fill: parent
-        spacing: 8
+        spacing: Theme.spacing.small
 
-        Item {
-            implicitHeight: 18
+        SummaryRow {
+            Layout.fillWidth: true
             visible: root.swapModeText.length > 0
-
-            Layout.fillWidth: true
-
-            Text {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.theme.colors.textSecondary
-                font.pixelSize: 12
-                text: qsTr("Type of swap")
-            }
-
-            Text {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.theme.colors.textPrimary
-                font.bold: true
-                font.pixelSize: 12
-                text: root.swapModeText
-                textFormat: Text.PlainText
-            }
+            label: qsTr("Type of swap")
+            value: root.swapModeText
         }
 
-        Item {
-            implicitHeight: 18
-
+        SummaryRow {
             Layout.fillWidth: true
-
-            Text {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.theme.colors.textSecondary
-                font.pixelSize: 12
-                text: qsTr("Fee")
-            }
-
-            Text {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.theme.colors.textPrimary
-                font.bold: true
-                font.pixelSize: 12
-                text: root.feeText
-                objectName: "swapSummaryFee"
-                textFormat: Text.PlainText
-            }
+            label: qsTr("Fee")
+            value: root.feeText
+            valueObjectName: "swapSummaryFee"
         }
 
-        Item {
-            implicitHeight: 18
-
+        SummaryRow {
             Layout.fillWidth: true
-
-            Text {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.theme.colors.textSecondary
-                font.pixelSize: 12
-                text: qsTr("Price impact")
-            }
-
-            Text {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.priceImpactColor
-                font.bold: true
-                font.pixelSize: 12
-                text: root.priceImpactText
-                textFormat: Text.PlainText
-            }
+            label: qsTr("Price impact")
+            value: root.priceImpactText
+            valueColor: root.priceImpactColor
         }
 
-        Item {
-            implicitHeight: 18
+        SummaryRow {
+            Layout.fillWidth: true
             visible: root.slippageText.length > 0
-
-            Layout.fillWidth: true
-
-            Text {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.theme.colors.textSecondary
-                font.pixelSize: 12
-                text: qsTr("Slippage tolerance")
-            }
-
-            Text {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.theme.colors.textPrimary
-                font.bold: true
-                font.pixelSize: 12
-                text: root.slippageText
-                textFormat: Text.PlainText
-            }
+            label: qsTr("Slippage tolerance")
+            value: root.slippageText
         }
 
-        Item {
-            implicitHeight: 18
-
+        SummaryRow {
             Layout.fillWidth: true
-
-            Text {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.theme.colors.textSecondary
-                font.pixelSize: 12
-                text: root.boundLabel
-                textFormat: Text.PlainText
-            }
-
-            Text {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.theme.colors.textPrimary
-                font.bold: true
-                font.pixelSize: 12
-                text: root.boundText
-                objectName: "swapSummaryBound"
-                textFormat: Text.PlainText
-            }
+            label: root.boundLabel
+            value: root.boundText
+            valueObjectName: "swapSummaryBound"
+            valueWrapAnywhere: true
         }
     }
 }

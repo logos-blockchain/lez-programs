@@ -1,61 +1,37 @@
 import QtQuick
-import QtQuick.Controls
 
+import Logos.Theme
+import Logos.Icons
+import Logos.Controls
+
+// A divider with a button on it that swaps the pair's two sides.
 Item {
     id: root
 
     required property var theme
-    property string symbol: "\u2193"
     property string accessibleName: qsTr("Swap token order")
 
     signal clicked
 
-    implicitHeight: 40
+    implicitHeight: button.height
 
     Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 1
+        height: Theme.size.borderWidth
         color: root.theme.colors.divider
     }
 
-    Button {
+    // The arrow points down: a right arrow turned.
+    LogosIconButton {
         id: button
 
         anchors.centerIn: parent
-        width: 36
-        height: 36
-        hoverEnabled: true
+        rotation: 90
         enabled: root.enabled
-
+        iconSource: LogosIcons.arrowRight
         Accessible.name: root.accessibleName
-        ToolTip.visible: hovered
-        ToolTip.text: Accessible.name
-
         onClicked: root.clicked()
-
-        contentItem: Text {
-            text: root.symbol
-            color: button.enabled
-                   ? root.theme.colors.textPrimary
-                   : root.theme.colors.textPlaceholder
-            font.pixelSize: 16
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
-
-        background: Rectangle {
-            radius: 18
-            color: button.hovered || button.activeFocus
-                   ? root.theme.colors.panelHoverBg
-                   : root.theme.colors.panelBg
-            border.color: root.theme.colors.borderStrong
-            border.width: 1
-
-            Behavior on color {
-                ColorAnimation { duration: 120 }
-            }
-        }
     }
 }

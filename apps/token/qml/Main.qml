@@ -1,6 +1,7 @@
 import QtQuick 2.15
 
 import Logos.Theme
+import Logos.Controls
 
 import "chrome"
 import "pages"
@@ -16,6 +17,12 @@ Item {
     readonly property var accountModel: logos.model("token_ui", "accountModel")
 
     property bool ready: false
+
+    // The app's own background, behind the bars and the pages.
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.palette.background
+    }
 
     // Fixture data remains available before a wallet is connected. Once the
     // wallet opens, ManagePage replaces it with live token-module reads.
@@ -46,7 +53,7 @@ Item {
 
         readonly property bool show: root.ready && root.backend && root.backend.isWalletOpen && root.backend.sequencerAddr.length > 0 && !root.backend.sequencerReachable
 
-        height: show ? 32 : 0
+        height: show ? Theme.size.controlSmall : 0
         visible: height > 0
         clip: true
         color: Theme.palette.warning
@@ -58,13 +65,13 @@ Item {
             }
         }
 
-        Text {
+        LogosText {
             anchors.centerIn: parent
-            width: parent.width - 40
+            width: parent.width - 2 * Theme.spacing.xlarge
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideMiddle
-            font.pixelSize: 12
-            font.weight: Font.Medium
+            font.pixelSize: Theme.typography.secondaryText
+            font.weight: Theme.typography.weightMedium
             color: Theme.palette.background
             text: qsTr("Unable to connect to network")
         }
