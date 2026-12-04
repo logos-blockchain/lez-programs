@@ -149,8 +149,7 @@ pub(super) fn create_pool_plan(request: CreatePoolPlanRequest) -> Result<Value, 
 
     let amount_a = positive_amount(request.amount_a.as_deref())?;
     let amount_b = positive_amount(request.amount_b.as_deref())?;
-    // The swap fee is set once per namespace at `initialize` (AmmConfig::swap_fee_bps); pools no
-    // longer carry a fee, so pool creation takes none.
+    // The pool copies its fee from the instance config at creation.
     let deadline = parse_u64(&request.deadline_ms, "deadlineMs")?;
     // Canonical orientation: (token, amount, holding) all move together, so user_a is
     // the canonical token-a holding and canonical_amount_a its deposit — matching the
@@ -792,7 +791,7 @@ mod tests {
     }
 
     fn pool_hex(pool: &PoolDefinition) -> String {
-        hex::encode(borsh::to_vec(&amm_core::AmmState::Pool(pool.clone())).unwrap())
+        hex::encode(borsh::to_vec(&amm_core::AmmState::Pool(Box::new(pool.clone()))).unwrap())
     }
 
     #[test]
@@ -960,6 +959,7 @@ mod tests {
             liquidity_pool_supply: 1_000_000,
             reserve_a: 1_000_000,
             reserve_b: 2_000_000,
+            ..crate::api::tests::empty_pool()
         };
 
         let holding_a = AccountId::new([0x0A; 32]); // token_a holding
@@ -1255,6 +1255,7 @@ mod tests {
             liquidity_pool_supply: 1_000_000,
             reserve_a: 1_000_000,
             reserve_b: 2_000_000,
+            ..crate::api::tests::empty_pool()
         };
 
         let holding_a = AccountId::new([0x0A; 32]); // token_a holding (receives)
@@ -1412,6 +1413,7 @@ mod tests {
             liquidity_pool_supply: 1_000_000,
             reserve_a: 1_000_000,
             reserve_b: 2_000_000,
+            ..crate::api::tests::empty_pool()
         };
         let value = sync_reserves_plan(SyncReservesPlanRequest {
             amm_program_id: program.clone(),

@@ -71,7 +71,8 @@ inline std::string configData() {
     return "00" + HOLDING_A + HOLDING_B + SIGNER + littleHex(30, 16) + littleHex(2000, 16);
 }
 inline std::string poolData() {
-    return "01" + CONFIG + TOKEN_A + TOKEN_B + std::string(64, 'c') + std::string(64, 'd') + std::string(64, '0') +
+    return "01" + CONFIG + HOLDING_A + HOLDING_B + littleHex(30, 16) +
+                littleHex(2000, 16) + TOKEN_A + TOKEN_B + std::string(64, 'c') + std::string(64, 'd') + std::string(64, '0') +
            littleHex(1000000, 16) + littleHex(1000000, 16) + littleHex(2000000, 16);
 }
 

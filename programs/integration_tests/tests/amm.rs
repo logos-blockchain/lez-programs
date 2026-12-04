@@ -1161,7 +1161,7 @@ fn module_plans_execute_with_only_their_declared_actors_and_signers() {
             .expect("create plan"),
     );
     let pool = chain.pool();
-    request["poolData"] = json!(hex::encode(AmmState::Pool(pool).encode()));
+    request["poolData"] = json!(hex::encode(AmmState::Pool(Box::new(pool)).encode()));
     request["maxAmountA"] = json!("10000");
     request["maxAmountB"] = json!("20000");
     request["minLp"] = json!("1");
