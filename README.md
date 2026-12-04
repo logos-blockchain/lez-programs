@@ -194,3 +194,21 @@ spel --idl artifacts/token_mint_authority-idl.json --program "$FAUCET" --fee-pay
 
 A successful claim credits 10,000 tokens (18 decimals) and starts the 24-hour cooldown.
 A rejected claim changes neither the allowance nor the balance.
+
+### Poke the stablecoin
+
+The stablecoin's messages are actor calls too. The fee poke is permissionless: its root is
+the engine, and it reaches the clock and, when fees accrued, the stablecoin definition and
+the surplus holding under the token program.
+
+```bash
+spel --idl artifacts/stablecoin-idl.json --program "$STABLECOIN" --fee-payer "$PAYER" \
+  send --root "$ENGINE" --actor "$CLOCK_ACTOR" \
+  --actor "$STABLECOIN_DEFINITION@$TOKEN" --actor "$SURPLUS_HOLDING@$TOKEN" \
+  -- accrue-stability-fee
+```
+
+`cargo run -p stablecoin_program --example stablecoin_pdas -- "$STABLECOIN"` prints the
+engine, stablecoin definition and surplus holding ids.
+[`docs/stablecoin/README.md`](docs/stablecoin/README.md) §9.5 lists the root, the declared
+actors and the signers of every stablecoin message.
