@@ -1,14 +1,15 @@
 import QtQuick 2.15
-import QtQuick.Controls 2.15
-import QtQuick.Layouts 1.15
 
 import Logos.Theme
+import Logos.Controls
 
 import "chrome"
 import "pages"
 
 Item {
     id: root
+
+    objectName: "ammApp"
 
     // Backend replica + account model, bridged from the C++ backend.
     readonly property var backend: logos.module("amm_ui")
@@ -53,6 +54,13 @@ Item {
         root.ready = root.backend !== null && logos.isViewModuleReady("amm_ui")
     }
 
+    // The app's own background: the tab bar draws none, and the window's shows
+    // through otherwise.
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.palette.background
+    }
+
     // Connectivity banner: shown when a wallet is open but its configured
     // sequencer doesn't answer reachability probes (so transactions will fail).
     Rectangle {
@@ -68,20 +76,20 @@ Item {
                                      && root.backend.sequencerAddr.length > 0
                                      && !root.backend.sequencerReachable
 
-        height: show ? 32 : 0
+        height: show ? Theme.size.controlSmall : 0
         visible: height > 0
         clip: true
         color: Theme.palette.warning
 
         Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-        Text {
+        LogosText {
             anchors.centerIn: parent
-            width: parent.width - 40
+            width: parent.width - 2 * Theme.pageMargin(parent.width)
             horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideMiddle
-            font.pixelSize: 12
-            font.weight: Font.Medium
+            elide: Text.ElideRight
+            font.pixelSize: Theme.typography.secondaryText
+            font.weight: Theme.typography.weightMedium
             color: Theme.palette.background
             text: qsTr("Unable to connect to network")
         }
@@ -109,6 +117,8 @@ Item {
             if (navbar.currentIndex === 2 && navbar.currentSubIndex === 1)
                 liquidityPage.resetForm()
         }
+
+        onSettingsRequested: settingsModal.open()
     }
 
     Item {
@@ -171,42 +181,10 @@ Item {
         }
     }
 
-    // App settings: a cogwheel in the bottom-right corner opens the settings modal
-    // (registry URL + network picker). App-specific, so it lives here rather than
-    // in the shared wallet UI.
-    Rectangle {
-        id: settingsButton
-        objectName: "appSettingsButton"
-        anchors.right:  parent.right
-        anchors.bottom: parent.bottom
-        anchors.rightMargin:  20
-        anchors.bottomMargin: 20
-        z: 200
-        width: 44
-        height: 44
-        radius: 22
-        color: settingsMouse.pressed ? Theme.palette.borderSecondary
-                                     : Theme.palette.backgroundSecondary
-        border.color: Theme.palette.borderSecondary
-        border.width: 1
-
-        Text {
-            anchors.centerIn: parent
-            text: "⚙"  // gear
-            font.pixelSize: 20
-            color: Theme.palette.textSecondary
-        }
-
-        MouseArea {
-            id: settingsMouse
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: settingsModal.open()
-        }
-    }
-
+    // App settings (registry URL + network picker), from the header's ⋯ menu.
     SettingsModal {
         id: settingsModal
+        objectName: "settingsModal"
         backend: root.ready ? root.backend : null
     }
 }

@@ -4,6 +4,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
 Rectangle {
     id: root
 
@@ -27,6 +31,8 @@ Rectangle {
     property Component footer
     property real footerHeight: 0
     readonly property bool footerActive: root.footer !== null
+    // The accessory is under the amount, not beside it.
+    readonly property bool stacked: contentRow.wrapped
     property alias footerItem: footerLoader.item
 
     signal amountEdited(string value)
@@ -36,14 +42,14 @@ Rectangle {
     implicitHeight: root.footerActive
                     ? Math.max(110, contentRow.implicitHeight + root.footerHeight + 30)
                     : Math.max(110, contentRow.implicitHeight + 24)
-    radius: 16
+    radius: Theme.spacing.radiusXlarge
     color: root.muted ? root.theme.colors.panelBg : root.theme.colors.inputBg
     border.color: root.invalid
                   ? root.theme.colors.error
                   : amountInput.activeFocus
                     ? root.theme.colors.ctaBg
                     : "transparent"
-    border.width: 1
+    border.width: Theme.size.borderWidth
 
     Binding {
         target: amountInput
@@ -51,45 +57,42 @@ Rectangle {
         value: root.amount
     }
 
-    RowLayout {
+    // The amount, and the token beside it while the amount keeps its room;
+    // under it on a narrow card.
+    LogosItemLayout {
         id: contentRow
 
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        // When a footer is present it takes the bottom of the card; otherwise the
-        // row fills the card exactly as before (12px inset).
-        anchors.bottom: footerLoader.top
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        anchors.topMargin: 12
-        anchors.bottomMargin: root.footerActive ? 6 : 12
-        spacing: 10
+        anchors.leftMargin: Theme.spacing.large
+        anchors.rightMargin: Theme.spacing.large
+        anchors.topMargin: Theme.spacing.medium
+        spacing: Theme.spacing.medium
 
         ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 2
+            spacing: Theme.spacing.tiny
 
-            Text {
+            LogosText {
                 text: root.label
                 color: root.theme.colors.textSecondary
-                font.pixelSize: 13
+                font.pixelSize: Theme.typography.primaryText
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
 
-            Text {
+            LogosText {
                 Layout.fillWidth: true
                 visible: root.errorText.length > 0
                 text: root.errorText
                 color: root.theme.colors.error
-                font.pixelSize: 11
+                font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.Wrap
             }
 
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 44
+                Layout.preferredHeight: Theme.size.controlXLarge
 
                 TextInput {
                     id: amountInput
@@ -101,9 +104,10 @@ Rectangle {
                            : root.theme.colors.textPrimary
                     font.pixelSize: {
                         var length = Math.max(1, String(root.amount || "0").length)
-                        return Math.max(14, Math.min(34, Math.floor(width / (length * 0.68))))
+                        return Math.max(Theme.typography.primaryText,
+                                        Math.min(Theme.typography.pageTitleText, Math.floor(width / (length * 0.68))))
                     }
-                    font.weight: Font.Bold
+                    font.weight: Theme.typography.weightBold
                     horizontalAlignment: Text.AlignLeft
                     selectionColor: root.theme.colors.selection
                     selectedTextColor: root.theme.colors.textPrimary
@@ -126,7 +130,7 @@ Rectangle {
                     }
                 }
 
-                Text {
+                LogosText {
                     anchors.fill: parent
                     text: "0"
                     color: root.theme.colors.textPlaceholder
@@ -136,67 +140,71 @@ Rectangle {
                 }
             }
 
-            RowLayout {
+            // The price field (or Max) and the help beside it, the help under
+            // them where the card is narrow.
+            LogosItemLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: Theme.spacing.small
 
-                Loader {
-                    active: root.adjustment !== null
-                    visible: active
-                    sourceComponent: root.adjustment
-                    Layout.preferredWidth: active ? root.adjustmentWidth : 0
-                    Layout.preferredHeight: active ? root.adjustmentHeight : 0
-                }
-
-                Button {
+                leading: Button {
                     id: supportingAction
 
                     visible: root.supportingActionText.length > 0
                     enabled: visible && !root.readOnly
-                    implicitWidth: 40
-                    implicitHeight: 24
+                    implicitWidth: Math.max(Theme.size.controlLarge, implicitContentWidth + leftPadding + rightPadding)
+                    implicitHeight: Theme.size.controlXSmall
+                    leftPadding: Theme.spacing.tiny
+                    rightPadding: Theme.spacing.tiny
                     text: root.supportingActionText
                     hoverEnabled: true
                     Accessible.name: text
                     onClicked: root.supportingActionClicked()
 
-                    contentItem: Text {
+                    contentItem: LogosText {
                         text: supportingAction.text
                         color: supportingAction.enabled
                                ? root.theme.colors.ctaBg
                                : root.theme.colors.textPlaceholder
-                        font.pixelSize: 11
-                        font.weight: Font.Bold
+                        font.pixelSize: Theme.typography.secondaryText
+                        font.weight: Theme.typography.weightBold
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
 
                     background: Rectangle {
-                        radius: 6
+                        radius: Theme.spacing.radiusMedium
                         color: supportingAction.hovered || supportingAction.activeFocus
                                ? root.theme.colors.selection : "transparent"
                     }
                 }
 
-                Text {
+                Loader {
+                    active: root.adjustment !== null
+                    visible: active
+                    sourceComponent: root.adjustment
+                    Layout.maximumWidth: active ? root.adjustmentWidth : 0
+                    Layout.preferredHeight: active ? root.adjustmentHeight : 0
+                }
+
+                meta: LogosText {
                     Layout.fillWidth: true
+                    Layout.preferredWidth: implicitWidth
                     text: root.supportingText
                     color: root.theme.colors.textSecondary
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.typography.secondaryText
                     horizontalAlignment: root.adjustment !== null
                                          || root.supportingActionText.length > 0
                                          ? Text.AlignRight : Text.AlignLeft
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                     visible: text.length > 0
                 }
             }
         }
 
-        Loader {
+        meta: Loader {
             sourceComponent: root.accessory
             visible: status === Loader.Ready
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: 17
             Layout.preferredWidth: root.accessoryWidth
             Layout.preferredHeight: root.accessoryHeight
         }
@@ -212,12 +220,8 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        anchors.bottomMargin: active ? 12 : 0
-    }
-
-    Behavior on color {
-        ColorAnimation { duration: 180 }
+        anchors.leftMargin: Theme.spacing.large
+        anchors.rightMargin: Theme.spacing.large
+        anchors.bottomMargin: active ? Theme.spacing.medium : 0
     }
 }

@@ -1,8 +1,12 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import Logos.Theme
+import Logos.Controls
 import Logos.Wallet
+import "../components/liquidity"
 import "../components/shared"
 import "../components/swap"
 
@@ -124,115 +128,74 @@ Item {
         }
     }
 
-    QtObject {
-        id: pageTheme
-        property bool isDark: true
-        property var colors: isDark ? dark : light
-
-        readonly property var light: ({
-            background:      "#f4ede3",
-            cardBg:          "#ffffff",
-            inputBg:         "#efe7db",
-            panelBg:         "#e7e1d8",
-            panelHoverBg:    "#d9d0c2",
-            textPrimary:     "#151515",
-            textSecondary:   "#7d756e",
-            textPlaceholder: "#a9a098",
-            border:          Qt.rgba(0,0,0,0.08),
-            borderStrong:    Qt.rgba(0,0,0,0.10),
-            divider:         Qt.rgba(0,0,0,0.06),
-            ctaBg:           "#f26a21",
-            ctaHoverBg:      "#d95c1e",
-            selection:       "#f2d8c7",
-            noTokenCircle:   "#a9a098"
-        })
-
-        readonly property var dark: ({
-            background:      "#151515",
-            cardBg:          "#1b1b1b",
-            inputBg:         "#101010",
-            panelBg:         "#181818",
-            panelHoverBg:    "#202020",
-            textPrimary:     "#e7e1d8",
-            textSecondary:   "#a9a098",
-            textPlaceholder: "#8e8780",
-            border:          Qt.rgba(1,1,1,0.08),
-            borderStrong:    Qt.rgba(1,1,1,0.10),
-            divider:         Qt.rgba(1,1,1,0.06),
-            ctaBg:           "#f26a21",
-            ctaHoverBg:      "#ff8a3d",
-            selection:       "#211914",
-            noTokenCircle:   "#343434"
-        })
-    }
+    AmmTheme { id: pageTheme }
 
     Rectangle {
         anchors.fill: parent
         color: pageTheme.colors.background
-        Behavior on color { ColorAnimation { duration: 300 } }
 
-        // Theme toggle
-        Rectangle {
-            anchors.top:    parent.top
-            anchors.right:  parent.right
-            anchors.margins: 16
-            width: 44; height: 24; radius: 12
-            color: pageTheme.colors.panelBg
-            border.color: pageTheme.colors.border
-            border.width: 1
-            Text {
-                anchors.centerIn: parent
-                text: pageTheme.isDark ? "☀" : "☾"
-                font.pixelSize: 13
-                color: pageTheme.colors.textSecondary
-            }
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: pageTheme.isDark = !pageTheme.isDark
-            }
-        }
+        // The card, centred while it fits the page; a taller one scrolls.
+        Flickable {
+            id: scroll
 
-        ColumnLayout {
-            anchors.centerIn: parent
-            spacing: 28
+            readonly property real margin: Theme.pageMargin(width)
 
-            SwapCard {
-                id: swapCard
-                objectName: "swapCard"
-                Layout.alignment: Qt.AlignHCenter
-                theme: pageTheme
-                tokens: root.tokens
-                holdings: root.holdings
-                backend: root.backend
-                width: Math.min(480, root.width - 32)
+            anchors.fill: parent
+            clip: true
+            contentWidth: width
+            contentHeight: Math.max(height, swapColumn.implicitHeight + 2 * margin)
+            boundsBehavior: Flickable.StopAtBounds
 
-                onRequestTokenSelect: function(side) {
-                    tokenModal.targetSide = side
-                    tokenModal.open()
+            ScrollBar.vertical: LogosScrollBar {}
+
+            ColumnLayout {
+                id: swapColumn
+
+                x: scroll.margin
+                y: Math.max(scroll.margin, (scroll.height - implicitHeight) / 2)
+                width: scroll.width - 2 * scroll.margin
+                spacing: Theme.spacing.xlarge
+
+                SwapCard {
+                    id: swapCard
+                    objectName: "swapCard"
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    theme: pageTheme
+                    tokens: root.tokens
+                    holdings: root.holdings
+                    backend: root.backend
+
+                    onRequestTokenSelect: function(side) {
+                        tokenModal.targetSide = side
+                        tokenModal.open()
+                    }
+
+                    onSubmitRequested: function(snapshot) {
+                        swapConfirmationDialog.openWithSnapshot(snapshot)
+                    }
+
+                    onSwapSucceeded: function(result) {
+                        swapToast.show(qsTr("Swap submitted"),
+                                       qsTr("tx %1").arg(result.txHash))
+                    }
+
+                    onSwapFailed: function(message) {
+                        console.warn("Swap failed:", message)
+                    }
                 }
 
-                onSubmitRequested: function(snapshot) {
-                    swapConfirmationDialog.openWithSnapshot(snapshot)
+                LogosText {
+                    Layout.fillWidth: true
+                    // Static copy: the only markup is the app's own.
+                    text: qsTr("Buy and sell crypto on <b>LEZ</b>.")
+                    textFormat: Text.StyledText
+                    color: pageTheme.colors.textSecondary
+                    font.pixelSize: Theme.typography.primaryText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
                 }
-
-                onSwapSucceeded: function(result) {
-                    swapToast.show(qsTr("Swap submitted"),
-                                   qsTr("tx %1").arg(result.txHash))
-                }
-
-                onSwapFailed: function(message) {
-                    console.warn("Swap failed:", message)
-                }
-            }
-
-            Text {
-                Layout.alignment: Qt.AlignHCenter
-                text: "Buy and sell crypto on <font color='" + pageTheme.colors.textPrimary + "'>LEZ</font>."
-                textFormat: Text.RichText
-                color: pageTheme.colors.textSecondary
-                font.pixelSize: 15
-                horizontalAlignment: Text.AlignHCenter
             }
         }
 
@@ -260,14 +223,17 @@ Item {
             }
         }
 
-        SuccessToast {
+        LogosToast {
             id: swapToast
 
-            width: Math.max(0, Math.min(380, parent.width - 32))
+            z: 30
+            severity: LogosNotice.Success
+            duration: 3600
+            width: Math.max(0, Math.min(380, parent.width - 2 * Theme.pageMargin(parent.width)))
 
             anchors {
                 bottom: parent.bottom
-                bottomMargin: 24
+                bottomMargin: Theme.spacing.xlarge
                 horizontalCenter: parent.horizontalCenter
             }
         }

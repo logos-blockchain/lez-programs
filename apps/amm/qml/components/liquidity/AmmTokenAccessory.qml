@@ -3,6 +3,9 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Controls
+
 import "../shared"
 
 ColumnLayout {
@@ -16,18 +19,21 @@ ColumnLayout {
     property string balance: ""
     property string accessibleName: qsTr("Select token")
     property bool invalid: false
+    // Under the amount: the balance lines up with the start, not the button's end.
+    property bool stacked: false
 
     signal clicked
 
-    spacing: 2
+    spacing: Theme.spacing.tiny
 
-    Text {
+    LogosText {
+        objectName: "tokenBalance"
         Layout.fillWidth: true
         visible: root.balance.length > 0
         text: qsTr("Balance %1").arg(root.balance)
         color: root.theme.colors.textSecondary
-        font.pixelSize: 10
-        horizontalAlignment: Text.AlignRight
+        font.pixelSize: Theme.typography.secondaryText
+        horizontalAlignment: root.stacked ? Text.AlignLeft : Text.AlignRight
         elide: Text.ElideRight
     }
 

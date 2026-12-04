@@ -4,15 +4,20 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
 import "TokenVisuals.js" as TokenVisuals
 
-Popup {
+// Picks a token: a search, the popular ones and the list. Centred beside a wide
+// page, the whole page on a phone.
+LogosDialog {
     id: root
 
     required property var theme
     property var tokens: []
     property string searchText: ""
-    property string title: qsTr("Select a token")
     property string searchPlaceholder: qsTr("Search tokens")
     property string popularTitle: qsTr("Popular tokens")
     property string listTitle: qsTr("Tokens by 24H volume")
@@ -33,136 +38,52 @@ Popup {
     signal tokenEntered(string value)
 
     parent: Overlay.overlay
-    x: parent ? Math.round((parent.width - width) / 2) : 0
-    y: parent ? Math.round((parent.height - height) / 2) : 0
-    width: parent && parent.width > 32
-           ? Math.max(0, Math.min(480, parent.width - 32)) : 280
-    height: parent && parent.height > 32
-            ? Math.max(0, Math.min(600, parent.height - 32)) : 360
-    padding: root.compact ? 8 : 20
-    modal: true
+    title: qsTr("Select a token")
+    preferredWidth: 480
+    // As tall as the window allows, up to this: the list scrolls inside.
+    implicitHeight: 600
+    fullPage: true
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     onOpened: {
         root.searchText = ""
         searchField.text = ""
-        Qt.callLater(searchField.forceActiveFocus)
+        Qt.callLater(function() { searchField.textInput.forceActiveFocus() })
     }
 
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.4)
-    }
-
-    background: Rectangle {
-        radius: 24
-        color: root.theme.colors.cardBg
-        border.color: root.theme.colors.border
-        border.width: 1
-
-        Behavior on color {
-            ColorAnimation { duration: 180 }
+    rightActions: [
+        LogosButton {
+            text: qsTr("Cancel")
+            onClicked: root.close()
         }
-    }
+    ]
 
     contentItem: ColumnLayout {
-        spacing: root.compact ? 8 : 16
+        spacing: root.compact ? Theme.spacing.small : Theme.spacing.large
 
-        RowLayout {
+        LogosSearchBar {
+            id: searchField
+
+            objectName: "tokenSearchField"
+
             Layout.fillWidth: true
-
-            Text {
-                Layout.fillWidth: true
-                text: root.title
-                color: root.theme.colors.textPrimary
-                font.pixelSize: 18
-                font.weight: Font.Bold
-            }
-
-            Button {
-                id: closeButton
-
-                Layout.preferredWidth: 32
-                Layout.preferredHeight: 32
-                text: "\u00D7"
-                hoverEnabled: true
-                Accessible.name: qsTr("Close token selector")
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
-                onClicked: root.close()
-
-                contentItem: Text {
-                    text: closeButton.text
-                    color: root.theme.colors.textSecondary
-                    font.pixelSize: 16
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                background: Rectangle {
-                    radius: 16
-                    color: closeButton.hovered || closeButton.activeFocus
-                           ? root.theme.colors.panelHoverBg
-                           : root.theme.colors.panelBg
-                }
-            }
+            placeholderText: root.searchPlaceholder
+            onTextChanged: root.searchText = text
+            onSubmitted: function(text) { root.acceptInput(text) }
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: root.compact ? 40 : 48
-            radius: 16
-            color: root.theme.colors.inputBg
-            border.color: searchField.activeFocus
-                          ? root.theme.colors.ctaBg
-                          : root.theme.colors.border
-            border.width: 1
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 8
-
-                Text {
-                    text: "\u2315"
-                    color: root.theme.colors.textSecondary
-                    font.pixelSize: 20
-                }
-
-                TextField {
-                    id: searchField
-
-                    objectName: "tokenSearchField"
-
-                    Layout.fillWidth: true
-                    color: root.theme.colors.textPrimary
-                    placeholderText: root.searchPlaceholder
-                    placeholderTextColor: root.theme.colors.textPlaceholder
-                    selectionColor: root.theme.colors.selection
-                    selectedTextColor: root.theme.colors.textPrimary
-                    font.pixelSize: 15
-                    selectByMouse: true
-                    background: null
-
-                    onTextEdited: root.searchText = text
-                    onAccepted: root.acceptInput(text)
-                }
-            }
-        }
-
-        Text {
+        LogosText {
             Layout.fillWidth: true
             visible: root.showPopular
             text: root.popularTitle
             color: root.theme.colors.textSecondary
-            font.pixelSize: 13
         }
 
         Flow {
             Layout.fillWidth: true
             visible: root.showPopular
-            spacing: 8
+            spacing: Theme.spacing.small
 
             Repeater {
                 model: root.popularTokens
@@ -178,18 +99,16 @@ Popup {
                     text: root.tokenSymbol(modelData).length > 0
                           ? root.tokenSymbol(modelData) : root.tokenName(modelData)
                     maximumTextWidth: 84
-                    width: Math.min(140, implicitWidth)
                     onClicked: root.chooseToken(modelData)
                 }
             }
         }
 
-        Text {
+        LogosText {
             Layout.fillWidth: true
             visible: !root.compact
             text: root.listTitle
             color: root.theme.colors.textSecondary
-            font.pixelSize: 13
         }
 
         Item {
@@ -203,10 +122,10 @@ Popup {
 
                 anchors.fill: parent
                 clip: true
-                spacing: 2
+                spacing: Theme.spacing.tiny
                 model: root.rows
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollIndicator.vertical: ScrollIndicator { }
+                ScrollBar.vertical: LogosScrollBar { }
 
                 delegate: Item {
                     id: tokenRow
@@ -221,11 +140,14 @@ Popup {
                                                                  modelData.code
                                                                  || modelData.status)
                     readonly property bool pointerHovered: rowHover.containsMouse
+                    // The reason is on the row; the tooltip only repeats it.
                     readonly property bool disabledReasonVisible: (pointerHovered || activeFocus)
                                                                    && !selectable
 
                     width: ListView.view.width
-                    height: 56
+                    implicitHeight: Math.max(Theme.size.touchTarget,
+                                             rowLayout.implicitHeight + 2 * Theme.spacing.small)
+                    height: implicitHeight
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.name: root.tokenName(modelData)
@@ -248,75 +170,75 @@ Popup {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: 12
+                        radius: Theme.spacing.radiusLarge
                         color: tokenRow.pointerHovered || tokenRow.activeFocus
                                ? root.theme.colors.panelBg : "transparent"
+                    }
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 8
-                            spacing: 12
+                    LogosItemLayout {
+                        id: rowLayout
 
-                            Rectangle {
-                                Layout.preferredWidth: 36
-                                Layout.preferredHeight: 36
-                                radius: 18
-                                color: root.tokenColor(tokenRow.modelData)
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Theme.spacing.small
+                        anchors.rightMargin: Theme.spacing.small
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: root.tokenLetter(tokenRow.modelData)
-                                    color: "#FFFFFF"
-                                    font.pixelSize: 14
-                                    font.weight: Font.Bold
-                                }
-                            }
+                        leading: TokenAvatar {
+                            theme: root.theme
+                            symbol: tokenRow.tokenSymbol
+                            size: Theme.size.controlMedium
+                        }
 
-                            ColumnLayout {
+                        ColumnLayout {
+                            spacing: Theme.spacing.tiny
+
+                            LogosText {
                                 Layout.fillWidth: true
-                                spacing: 2
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: root.tokenName(tokenRow.modelData)
-                                    color: tokenRow.selectable
-                                           ? root.theme.colors.textPrimary
-                                           : root.theme.colors.textPlaceholder
-                                    font.pixelSize: 15
-                                    elide: Text.ElideRight
-                                }
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-
-                                    Text {
-                                        visible: text.length > 0
-                                        text: root.tokenSymbol(tokenRow.modelData)
-                                        color: root.theme.colors.textSecondary
-                                        font.pixelSize: 12
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: root.shortAddress(root.tokenAddress(tokenRow.modelData))
-                                        color: root.theme.colors.textPlaceholder
-                                        font.family: "monospace"
-                                        font.pixelSize: 11
-                                        elide: Text.ElideMiddle
-                                    }
-                                }
-                            }
-
-                            Text {
-                                Layout.maximumWidth: 118
-                                text: root.detailForToken(tokenRow.modelData)
-                                color: root.theme.colors.textSecondary
-                                font.pixelSize: 11
-                                horizontalAlignment: Text.AlignRight
+                                text: root.tokenName(tokenRow.modelData)
+                                color: tokenRow.selectable
+                                       ? root.theme.colors.textPrimary
+                                       : root.theme.colors.textPlaceholder
                                 elide: Text.ElideRight
                             }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spacing.small
+
+                                LogosText {
+                                    visible: text.length > 0
+                                    text: root.tokenSymbol(tokenRow.modelData)
+                                    color: root.theme.colors.textSecondary
+                                    font.pixelSize: Theme.typography.secondaryText
+                                }
+
+                                LogosText {
+                                    Layout.fillWidth: true
+                                    text: root.shortAddress(root.tokenAddress(tokenRow.modelData))
+                                    color: root.theme.colors.textPlaceholder
+                                    font.family: Theme.typography.mono
+                                    font.pixelSize: Theme.typography.secondaryText
+                                    elide: Text.ElideMiddle
+                                }
+                            }
+
+                            LogosText {
+                                Layout.fillWidth: true
+                                visible: !tokenRow.selectable
+                                text: tokenRow.disabledReason
+                                color: root.theme.colors.textSecondary
+                                font.pixelSize: Theme.typography.secondaryText
+                                wrapMode: Text.Wrap
+                            }
+                        }
+
+                        meta: LogosText {
+                            visible: text.length > 0
+                            text: root.detailForToken(tokenRow.modelData)
+                            color: root.theme.colors.textSecondary
+                            font.pixelSize: Theme.typography.secondaryText
+                            horizontalAlignment: Text.AlignRight
                         }
                     }
 
@@ -349,52 +271,53 @@ Popup {
                 visible: root.rows.length === 0
                          && root.allowCustomEntry
                          && root.searchText.trim().length > 0
-                implicitHeight: 56
+                topPadding: Theme.spacing.small
+                bottomPadding: Theme.spacing.small
                 text: qsTr("Use TokenDefinition address")
                 onClicked: root.acceptInput(root.searchText)
 
-                contentItem: Column {
-                    leftPadding: 8
-                    spacing: 2
+                contentItem: ColumnLayout {
+                    spacing: Theme.spacing.tiny
 
-                    Text {
-                        width: parent.width - 16
+                    LogosText {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.spacing.small
                         text: qsTr("Use TokenDefinition address")
                         color: root.theme.colors.textPrimary
-                        font.pixelSize: 14
-                        font.weight: Font.Medium
+                        font.weight: Theme.typography.weightMedium
                         elide: Text.ElideRight
                     }
 
-                    Text {
-                        width: parent.width - 16
+                    LogosText {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.spacing.small
                         text: root.searchText
                         color: root.theme.colors.textSecondary
-                        font.family: "monospace"
-                        font.pixelSize: 11
+                        font.family: Theme.typography.mono
+                        font.pixelSize: Theme.typography.secondaryText
                         elide: Text.ElideMiddle
                     }
                 }
 
                 background: Rectangle {
-                    radius: 12
+                    radius: Theme.spacing.radiusLarge
                     color: customEntryButton.hovered || customEntryButton.activeFocus
                            ? root.theme.colors.panelBg : "transparent"
                 }
             }
 
-            Text {
+            LogosText {
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.topMargin: 16
+                anchors.topMargin: Theme.spacing.large
                 visible: root.rows.length === 0
                          && (!root.allowCustomEntry
                              || root.searchText.trim().length === 0)
                 text: qsTr("No tokens found")
                 color: root.theme.colors.textSecondary
-                font.pixelSize: 13
                 horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
             }
         }
     }
@@ -479,9 +402,9 @@ Popup {
 
     function tokenColor(token) {
         // Token config carries no color field; derive it from the symbol the
-        // same way TokenInput / PoolsPage do (see TokenVisuals.js). Fall back to
+        // same way TokenInput / PoolsPage do (AmmTheme.tokenColor). Fall back to
         // the name for resolved tokens (e.g. custom ids) that carry no symbol.
-        return token ? TokenVisuals.colorFor(root.tokenSymbol(token) || root.tokenName(token))
+        return token ? root.theme.tokenColor(root.tokenSymbol(token) || root.tokenName(token))
                      : root.theme.colors.noTokenCircle
     }
 

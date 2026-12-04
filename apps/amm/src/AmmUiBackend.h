@@ -14,6 +14,7 @@
 
 #include "WalletAccountModel.h"
 #include "WalletController.h"
+#include "logos_module_context.h"
 
 class LogosAPI;
 struct LogosModules;
@@ -30,13 +31,18 @@ class RegistryLoader;
 // creating a fresh LP holding for add-liquidity: that mutates the wallet keyset,
 // so it stays here (via the wallet provider, which keeps the account model and
 // on-disk storage coherent) and its id is handed to the module's submit.
-class AmmUiBackend : public AmmUiBackendSimpleSource {
+// Runs as the core module amm_ui_backend ("backend": "module").
+class AmmUiBackend : public AmmUiBackendSimpleSource,
+                     public LogosModuleContext {
     Q_OBJECT
     Q_PROPERTY(WalletAccountModel* accountModel READ accountModel CONSTANT)
 
 public:
-    explicit AmmUiBackend(LogosAPI* logosAPI = nullptr, QObject* parent = nullptr);
+    explicit AmmUiBackend(QObject* parent = nullptr);
     ~AmmUiBackend() override;
+
+    // modules() is live from here: builds the wallet and loads the registry.
+    void onContextReady() override;
 
     WalletAccountModel* accountModel() const;
 
@@ -128,14 +134,15 @@ private:
     QStringList loadCustomTokenIds() const;
     bool saveCustomTokenIds(const QStringList& ids) const;
     QString customTokenStorePath() const;
+    // Copies the custom tokens the ui-host backend kept, once, if there are none here.
+    void migrateLegacyCustomTokens();
 
-    LogosAPI* m_logosAPI;
     // Handle for the amm_module core module (resolvePool / swapExactInput /
     // resolveTokens). The module wraps the amm_ffi brain and
     // reaches the shared wallet through its own lez_core dependency;
-    // this backend keeps a thin LogosModules over the same LogosAPI as the
-    // wallet provider so both resolve that one shared wallet instance.
-    std::unique_ptr<LogosModules> m_logos;
+    // the wallet provider uses this same modules() so both resolve that one
+    // shared wallet instance. Set in onContextReady().
+    LogosModules* m_logos = nullptr;
     std::unique_ptr<LogosWalletProvider> m_wallet;
     std::unique_ptr<WalletController> m_walletController;
     WalletUiState m_lastWalletState;

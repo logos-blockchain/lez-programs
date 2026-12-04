@@ -2,6 +2,9 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Controls
+
 Item {
     id: root
 
@@ -13,72 +16,58 @@ Item {
     implicitWidth: 420
     implicitHeight: resultCard.implicitHeight
 
-    TextEdit {
-        id: clipboardProxy
-        visible: false
-    }
-
-    function copyTransactionId() {
-        if (!root.transactionId)
-            return
-        clipboardProxy.text = root.transactionId
-        clipboardProxy.selectAll()
-        clipboardProxy.copy()
-        clipboardProxy.deselect()
-        clipboardProxy.text = ""
-    }
-
     Rectangle {
         id: resultCard
         anchors.left: parent.left
         anchors.right: parent.right
-        implicitHeight: resultContent.implicitHeight + 32
-        color: "#18181b"
-        border.color: "#3f3f46"
-        border.width: 1
-        radius: 8
+        implicitHeight: resultContent.implicitHeight + 2 * resultContent.anchors.margins
+        color: Theme.palette.backgroundSecondary
+        border.color: Theme.palette.border
+        border.width: Theme.size.borderWidth
+        radius: Theme.spacing.radiusLarge
 
         ColumnLayout {
             id: resultContent
             anchors.fill: parent
-            anchors.margins: 16
-            spacing: 12
+            anchors.margins: Theme.spacing.large
+            spacing: Theme.spacing.medium
 
-            Label {
+            LogosText {
                 Layout.fillWidth: true
                 text: root.title
-                color: "#f4f4f5"
-                font.bold: true
-                font.pixelSize: 17
+                color: Theme.palette.text
+                font.weight: Theme.typography.weightBold
+                font.pixelSize: Theme.typography.subtitleText
                 wrapMode: Text.WordWrap
             }
 
-            Label {
+            LogosText {
                 Layout.fillWidth: true
                 text: qsTr("Transaction ID")
-                color: "#a1a1aa"
-                font.pixelSize: 12
+                color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
             }
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: Theme.spacing.small
 
-                Label {
+                LogosText {
                     id: transactionLabel
                     objectName: "submittedTransactionId"
                     Layout.fillWidth: true
                     text: root.transactionId
-                    color: "#f4f4f5"
-                    font.family: "monospace"
+                    color: Theme.palette.text
+                    font.family: Theme.typography.mono
                     wrapMode: Text.WrapAnywhere
                     Accessible.name: qsTr("Transaction ID %1").arg(root.transactionId)
                 }
 
-                CopyButton {
+                LogosCopyButton {
                     objectName: "copySubmittedTransactionButton"
                     enabled: root.transactionId.length > 0
-                    onCopyRequested: root.copyTransactionId()
+                    value: root.transactionId
+                    Accessible.name: qsTr("Copy transaction ID")
                 }
             }
         }

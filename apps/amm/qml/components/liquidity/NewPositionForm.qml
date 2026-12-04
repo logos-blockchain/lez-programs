@@ -4,6 +4,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import Logos.Theme
+
 import Logos.Controls
 import Logos.Icons
 import Logos.Wallet
@@ -103,7 +105,6 @@ AmmActionCard {
     // undefined ⇒ not resolved yet (neither branch shown).
     readonly property bool activePool: root.flowState.poolExists === true
     readonly property bool missingPool: root.flowState.poolExists === false
-    readonly property bool compact: root.width < 420
     readonly property bool hasPair: root.selectedTokenAId.length > 0
                                     && root.selectedTokenBId.length > 0
                                     && root.selectedTokenAId !== root.selectedTokenBId
@@ -153,7 +154,7 @@ AmmActionCard {
     signal pairReset
     signal refreshRequested
 
-    readonly property int contentPadding: width >= 600 ? 24 : 16
+    readonly property int contentPadding: Theme.spacing.xlarge
 
     implicitHeight: content.implicitHeight + root.contentPadding * 2
     implicitWidth: 480
@@ -199,47 +200,44 @@ AmmActionCard {
 
         anchors.fill: parent
         anchors.margins: root.contentPadding
-        spacing: 16
+        spacing: Theme.spacing.large
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: Theme.spacing.medium
 
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 3
+                spacing: Theme.spacing.tiny
 
-                Text {
+                LogosText {
                     text: root.headingText
                     color: root.theme.colors.textPrimary
-                    font.pixelSize: 18
-                    font.weight: Font.DemiBold
+                    font.pixelSize: Theme.typography.subtitleText
+                    font.weight: Theme.typography.weightBold
                     font.letterSpacing: 0
                 }
 
-                Text {
+                LogosText {
                     text: root.headingDetail.length > 0
                           ? root.headingDetail : root.contextStatusText()
                     color: root.theme.colors.textSecondary
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.typography.secondaryText
                     elide: Text.ElideRight
                     Layout.fillWidth: true
                 }
             }
 
-            BusyIndicator {
+            LogosSpinner {
                 running: root.contextLoading || root.quoteLoading
                 visible: running
-                implicitWidth: 24
-                implicitHeight: 24
+                Accessible.name: qsTr("Loading")
             }
 
             LogosIconButton {
                 iconSource: LogosIcons.refresh
                 iconColor: root.theme.colors.textSecondary
-                iconSize: 18
-                Layout.preferredWidth: 36
-                Layout.preferredHeight: 36
+                iconSize: Theme.size.iconMedium
                 enabled: !root.contextLoading && !root.submitting
                 visible: root.showRefreshAction
                 Accessible.name: qsTr("Refresh position data")
@@ -262,8 +260,7 @@ AmmActionCard {
                 text: root.amountA
                 label: qsTr("Token A amount")
                 balance: root.contextLoading ? "" : root.balanceText(root.tokenA, root.decimalsA)
-                helperText: root.missingPool && !root.compact
-                            ? root.minimumAmountText("A") : ""
+                helperText: root.missingPool ? root.minimumAmountText("A") : ""
                 errorText: root.formErrorText()
                 invalid: root.fieldHasError("amountA")
                 readOnly: root.submitting || (!root.activePool && !root.missingPool)
@@ -278,8 +275,8 @@ AmmActionCard {
                 tokenInvalid: root.tokenHasError("A")
                 tokenSelectionEnabled: !root.contextLoading && !root.submitting
                 adjustment: root.missingPool ? priceAmountAAdjustment : null
-                adjustmentWidth: root.missingPool ? (root.compact ? 100 : 142) : 0
-                adjustmentHeight: root.missingPool ? 24 : 0
+                adjustmentWidth: root.missingPool ? 3 * Theme.size.touchTarget : 0
+                adjustmentHeight: root.missingPool ? Theme.size.controlXSmall : 0
                 disabledReasonForCode: function(code) { return root.issueText(code) }
                 detailForToken: function(token) { return root.tokenBalanceDetail(token) }
                 onEditingChanged: function(value) {
@@ -315,8 +312,7 @@ AmmActionCard {
                 text: root.amountB
                 label: qsTr("Token B amount")
                 balance: root.contextLoading ? "" : root.balanceText(root.tokenB, root.decimalsB)
-                helperText: root.missingPool && !root.compact
-                            ? root.minimumAmountText("B") : ""
+                helperText: root.missingPool ? root.minimumAmountText("B") : ""
                 invalid: root.fieldHasError("amountB")
                 readOnly: root.submitting || (!root.activePool && !root.missingPool)
                 showMaxButton: root.activePool
@@ -330,8 +326,8 @@ AmmActionCard {
                 tokenInvalid: root.tokenHasError("B")
                 tokenSelectionEnabled: !root.contextLoading && !root.submitting
                 adjustment: root.missingPool ? priceAmountBAdjustment : null
-                adjustmentWidth: root.missingPool ? (root.compact ? 100 : 142) : 0
-                adjustmentHeight: root.missingPool ? 24 : 0
+                adjustmentWidth: root.missingPool ? 3 * Theme.size.touchTarget : 0
+                adjustmentHeight: root.missingPool ? Theme.size.controlXSmall : 0
                 disabledReasonForCode: function(code) { return root.issueText(code) }
                 detailForToken: function(token) { return root.tokenBalanceDetail(token) }
                 onEditingChanged: function(value) {
@@ -352,24 +348,24 @@ AmmActionCard {
             }
         }
 
-        Text {
+        LogosText {
             Layout.fillWidth: true
             visible: root.resolvingToken || root.tokenResolutionMessage.length > 0
             text: root.resolvingToken
                   ? qsTr("Resolving TokenDefinition...")
                   : root.tokenResolutionMessage
             color: root.theme.colors.textSecondary
-            font.pixelSize: 11
+            font.pixelSize: Theme.typography.secondaryText
             wrapMode: Text.Wrap
         }
 
-        Text {
+        LogosText {
             Layout.fillWidth: true
             visible: text.length > 0
             text: root.activePool ? root.activePriceText()
                                   : root.missingPool ? root.depositMultiplierText() : ""
             color: root.theme.colors.textSecondary
-            font.pixelSize: 12
+            font.pixelSize: Theme.typography.secondaryText
             horizontalAlignment: Text.AlignRight
             wrapMode: Text.Wrap
         }
@@ -382,13 +378,13 @@ AmmActionCard {
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: Theme.spacing.medium
             visible: root.activePool
 
-            Text {
+            LogosText {
                 text: qsTr("Slippage")
                 color: root.theme.colors.textSecondary
-                font.pixelSize: 12
+                font.pixelSize: Theme.typography.secondaryText
                 Layout.fillWidth: true
             }
 
@@ -422,16 +418,16 @@ AmmActionCard {
                     anchors.fill: parent
                     visible: root.fieldHasError("slippageBps")
                     color: "transparent"
-                    radius: 6
+                    radius: Theme.spacing.radiusMedium
                     border.color: root.theme.colors.error
-                    border.width: 1
+                    border.width: Theme.size.borderWidth
                 }
             }
         }
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 9
+            spacing: Theme.spacing.small
             visible: root.quotePayload.status === "ok"
                      && root.quoteMatchesPair()
                      && !root.quoteStale
@@ -442,41 +438,48 @@ AmmActionCard {
                 color: root.theme.colors.divider
             }
 
-            LabelValueRow {
+            SummaryRow {
+                Layout.fillWidth: true
                 label: root.activePool ? qsTr("Expected spend") : qsTr("Opening deposit")
                 value: root.depositSummary()
             }
 
-            LabelValueRow {
+            SummaryRow {
+                Layout.fillWidth: true
                 visible: root.missingPool
                 label: qsTr("Initial price")
                 value: root.initialPriceText(false)
             }
 
-            LabelValueRow {
+            SummaryRow {
+                Layout.fillWidth: true
                 visible: root.missingPool
                 label: qsTr("Inverse price")
                 value: root.initialPriceText(true)
             }
 
-            LabelValueRow {
+            SummaryRow {
+                Layout.fillWidth: true
                 visible: root.missingPool
                 label: qsTr("Deposit multiplier")
                 value: root.depositMultiplierValue()
             }
 
-            LabelValueRow {
+            SummaryRow {
+                Layout.fillWidth: true
                 visible: root.missingPool
                 label: qsTr("Deposit scale")
                 value: root.depositBasisPointsText()
             }
 
-            LabelValueRow {
+            SummaryRow {
+                Layout.fillWidth: true
                 label: qsTr("Expected LP")
                 value: root.rawLpText(root.quotePayload.expectedLp)
             }
 
-            LabelValueRow {
+            SummaryRow {
+                Layout.fillWidth: true
                 label: root.activePool ? qsTr("Minimum LP") : qsTr("Locked LP")
                 value: root.rawLpText(root.activePool
                                       ? root.quotePayload.minimumLp
@@ -490,12 +493,12 @@ AmmActionCard {
             // mints a fresh one.
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: Theme.spacing.medium
 
-                Text {
+                LogosText {
                     text: qsTr("Receive LP into")
                     color: root.theme.colors.textSecondary
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.typography.secondaryText
                     Layout.fillWidth: true
                 }
 
@@ -532,7 +535,6 @@ AmmActionCard {
         AmmPrimaryButton {
             objectName: "newPositionSubmitButton"
             Layout.fillWidth: true
-            Layout.minimumHeight: 56
             theme: root.theme
             text: root.submitting
                   ? qsTr("Submitting…")
@@ -540,32 +542,6 @@ AmmActionCard {
                   : root.missingPool ? qsTr("Create pool") : qsTr("Add liquidity")
             enabled: root.canConfirm
             onClicked: root.confirmationRequested(root.submissionSnapshot())
-        }
-    }
-
-    component LabelValueRow: RowLayout {
-        required property string label
-        required property string value
-        property bool valueWrapAnywhere: false
-        Layout.fillWidth: true
-        spacing: 12
-
-        Text {
-            text: parent.label
-            color: root.theme.colors.textSecondary
-            font.pixelSize: 12
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-        }
-
-        Text {
-            text: parent.value
-            color: root.theme.colors.textPrimary
-            font.pixelSize: 12
-            font.weight: Font.Medium
-            horizontalAlignment: Text.AlignRight
-            wrapMode: parent.valueWrapAnywhere ? Text.WrapAnywhere : Text.Wrap
-            Layout.maximumWidth: root.compact ? 190 : 280
         }
     }
 
@@ -578,40 +554,40 @@ AmmActionCard {
 
         signal edited(string value)
 
-        implicitWidth: 142
-        implicitHeight: 24
-        spacing: 6
+        implicitWidth: 3 * Theme.size.touchTarget
+        implicitHeight: Theme.size.controlXSmall
+        spacing: Theme.spacing.small
 
-        Text {
+        LogosText {
             text: qsTr("Price")
             color: root.theme.colors.textSecondary
-            font.pixelSize: 11
+            font.pixelSize: Theme.typography.secondaryText
         }
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 24
-            radius: 6
+            Layout.preferredHeight: Theme.size.controlXSmall
+            radius: Theme.spacing.radiusMedium
             color: root.theme.colors.panelBg
             border.color: ratioAdjustment.invalid
                           ? root.theme.colors.error
                           : ratioInput.activeFocus
                             ? root.theme.colors.ctaBg
                             : root.theme.colors.borderStrong
-            border.width: 1
+            border.width: Theme.size.borderWidth
 
             TextInput {
                 id: ratioInput
 
                 objectName: ratioAdjustment.fieldName
                 anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
+                anchors.leftMargin: Theme.spacing.small
+                anchors.rightMargin: Theme.spacing.small
                 text: ratioAdjustment.amount
                 enabled: ratioAdjustment.enabled
                 color: enabled ? root.theme.colors.textPrimary
                                : root.theme.colors.textSecondary
-                font.pixelSize: 12
+                font.pixelSize: Theme.typography.secondaryText
                 selectionColor: root.theme.colors.selection
                 selectedTextColor: root.theme.colors.textPrimary
                 horizontalAlignment: Text.AlignRight

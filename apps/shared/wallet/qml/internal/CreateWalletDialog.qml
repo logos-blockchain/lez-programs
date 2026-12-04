@@ -1,8 +1,14 @@
 import QtQuick
-import QtQuick.Controls.Basic
+import QtQuick.Controls
 import QtQuick.Layouts
 
-Popup {
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
+// Creates a wallet, then shows its recovery phrase until the user says it is
+// backed up. Nothing closes it while it works or while the phrase shows.
+LogosDialog {
     id: root
 
     property string walletHome: ""
@@ -16,190 +22,132 @@ Popup {
     property int syncRemainingBlocks: 0
     property string syncError: ""
 
+    readonly property bool showingPhrase: root.mnemonic.length > 0
+
     signal createRequested(string password)
     signal copyRequested(string text)
     signal cancelSyncRequested()
 
-    modal: true
-    dim: true
+    function tryCreate() {
+        if (passwordField.text.length === 0) {
+            root.errorText = qsTr("Password cannot be empty.")
+        } else if (passwordField.text !== confirmField.text) {
+            root.errorText = qsTr("Passwords do not match.")
+        } else {
+            root.errorText = ""
+            root.createRequested(passwordField.text)
+        }
+    }
+
     parent: Overlay.overlay
-    width: Math.max(0, Math.min(420, parent ? parent.width - 32 : 420))
-    x: parent ? Math.max(0, Math.round((parent.width - width) / 2)) : 0
-    y: parent ? Math.max(0, Math.round((parent.height - height) / 2)) : 0
-    padding: 20
-    closePolicy: root.busy || root.mnemonic.length > 0
+    title: root.showingPhrase ? qsTr("Back up recovery phrase") : qsTr("Create wallet")
+    preferredWidth: 420
+    fullPage: true
+    closePolicy: root.busy || root.showingPhrase
         ? Popup.NoAutoClose
         : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-    onOpened: {
+    onAboutToShow: {
         passwordField.text = ""
         confirmField.text = ""
         acknowledgement.checked = false
         root.errorText = ""
         root.mnemonic = ""
-        passwordField.forceActiveFocus()
     }
+    onOpened: passwordField.forceActiveFocus()
 
-    background: Rectangle {
-        color: "#18181b"
-        border.color: "#3f3f46"
-        border.width: 1
-        radius: 8
-    }
-
-    contentItem: ColumnLayout {
-        spacing: 16
+    body: ColumnLayout {
+        spacing: Theme.spacing.large
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 14
-            visible: root.mnemonic.length === 0
+            spacing: Theme.spacing.large
+            visible: !root.showingPhrase
 
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Create wallet")
-                color: "#f4f4f5"
-                font.bold: true
-                font.pixelSize: 17
-            }
-
-            Label {
+            LogosText {
                 Layout.fillWidth: true
                 text: root.walletHome.length > 0
                     ? qsTr("Wallet will be stored at %1").arg(root.walletHome)
                     : qsTr("Wallet will use default storage")
-                color: "#a1a1aa"
-                wrapMode: Text.WordWrap
+                color: Theme.palette.textSecondary
+                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             }
 
-            TextField {
-                id: passwordField
-                objectName: "walletPasswordField"
+            LogosFormField {
                 Layout.fillWidth: true
-                placeholderText: qsTr("Password")
-                echoMode: TextInput.Password
-                enabled: !root.busy
-                Keys.onReturnPressed: createButton.tryCreate()
-            }
+                label: qsTr("Password")
 
-            TextField {
-                id: confirmField
-                objectName: "walletConfirmPasswordField"
-                Layout.fillWidth: true
-                placeholderText: qsTr("Confirm password")
-                echoMode: TextInput.Password
-                enabled: !root.busy
-                Keys.onReturnPressed: createButton.tryCreate()
-            }
-
-            Label {
-                Layout.fillWidth: true
-                visible: root.errorText.length > 0
-                text: root.errorText
-                color: "#f87171"
-                wrapMode: Text.WordWrap
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
-                Button {
-                    Layout.fillWidth: true
-                    text: qsTr("Cancel")
+                LogosTextField {
+                    id: passwordField
+                    objectName: "walletPasswordField"
+                    placeholderText: qsTr("Password")
+                    echoMode: TextInput.Password
                     enabled: !root.busy
-                    onClicked: root.close()
+                    Keys.onReturnPressed: root.tryCreate()
                 }
+            }
 
-                Button {
-                    id: createButton
-                    objectName: "createWalletButton"
-                    Layout.fillWidth: true
-                    text: root.busy ? qsTr("Creating...") : qsTr("Create wallet")
+            LogosFormField {
+                Layout.fillWidth: true
+                label: qsTr("Confirm password")
+                error: root.errorText
+
+                LogosTextField {
+                    id: confirmField
+                    objectName: "walletConfirmPasswordField"
+                    placeholderText: qsTr("Confirm password")
+                    echoMode: TextInput.Password
                     enabled: !root.busy
-
-                    function tryCreate() {
-                        if (passwordField.text.length === 0) {
-                            root.errorText = qsTr("Password cannot be empty.")
-                        } else if (passwordField.text !== confirmField.text) {
-                            root.errorText = qsTr("Passwords do not match.")
-                        } else {
-                            root.errorText = ""
-                            root.createRequested(passwordField.text)
-                        }
-                    }
-
-                    onClicked: tryCreate()
+                    Keys.onReturnPressed: root.tryCreate()
                 }
             }
         }
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 14
-            visible: root.mnemonic.length > 0
+            spacing: Theme.spacing.large
+            visible: root.showingPhrase
 
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Back up recovery phrase")
-                color: "#f4f4f5"
-                font.bold: true
-                font.pixelSize: 17
-            }
-
-            Label {
+            LogosText {
                 Layout.fillWidth: true
                 text: qsTr("Write these words down in order. Anyone with this phrase can control this wallet.")
-                color: "#d4d4d8"
+                color: Theme.palette.textSubtle
                 wrapMode: Text.WordWrap
             }
 
-            Rectangle {
+            LogosFrame {
                 Layout.fillWidth: true
-                implicitHeight: phraseLabel.implicitHeight + 24
-                color: "#27272a"
-                radius: 6
+                backgroundColor: Theme.palette.backgroundTertiary
+                borderColor: Theme.palette.borderSubtle
 
-                Label {
+                LogosText {
                     id: phraseLabel
                     objectName: "walletMnemonic"
-                    anchors.fill: parent
-                    anchors.margins: 12
+                    width: parent.width
                     text: root.mnemonic
-                    color: "#f4f4f5"
-                    font.bold: true
+                    font.weight: Theme.typography.weightBold
                     wrapMode: Text.WordWrap
                 }
             }
 
-            Rectangle {
+            LogosNotice {
+                objectName: "walletSyncStatus"
                 Layout.fillWidth: true
-                visible: root.syncing || root.syncError.length > 0
-                implicitHeight: syncStatusLabel.implicitHeight + 24
-                color: root.syncError.length > 0 ? "#321b1b" : "#211914"
-                border.color: root.syncError.length > 0 ? "#8f3f3f" : "#6b4329"
-                border.width: 1
-                radius: 6
-
-                Label {
-                    id: syncStatusLabel
-                    objectName: "walletSyncStatus"
-                    anchors.fill: parent
-                    anchors.margins: 12
-                    text: root.syncError.length > 0
-                        ? qsTr("Synchronization failed: %1").arg(root.syncError)
-                        : root.syncProgressKnown && root.syncTargetBlock > 0
-                            ? qsTr("Synchronizing wallet: %1 / %2 (%3 blocks left)")
-                                .arg(root.syncCurrentBlock)
-                                .arg(root.syncTargetBlock)
-                                .arg(root.syncRemainingBlocks)
-                            : qsTr("Synchronizing wallet…")
-                    color: root.syncError.length > 0 ? "#fca5a5" : "#f2d8c7"
-                    wrapMode: Text.WordWrap
-                }
+                shown: root.syncing || root.syncError.length > 0
+                severity: root.syncError.length > 0 ? LogosNotice.Error : LogosNotice.Info
+                // The status as text, for the tests.
+                readonly property string text: message
+                message: root.syncError.length > 0
+                    ? qsTr("Synchronization failed: %1").arg(root.syncError)
+                    : root.syncProgressKnown && root.syncTargetBlock > 0
+                        ? qsTr("Synchronizing wallet: %1 / %2 (%3 blocks left)")
+                            .arg(root.syncCurrentBlock)
+                            .arg(root.syncTargetBlock)
+                            .arg(root.syncRemainingBlocks)
+                        : qsTr("Synchronizing wallet…")
             }
 
-            Button {
+            LogosButton {
                 objectName: "walletCancelSyncButton"
                 Layout.fillWidth: true
                 visible: root.syncing
@@ -207,26 +155,47 @@ Popup {
                 onClicked: root.cancelSyncRequested()
             }
 
-            Button {
+            LogosButton {
                 Layout.fillWidth: true
                 text: qsTr("Copy recovery phrase")
                 onClicked: root.copyRequested(root.mnemonic)
             }
 
-            CheckBox {
+            LogosCheckbox {
                 id: acknowledgement
                 objectName: "walletBackupAcknowledgement"
                 Layout.fillWidth: true
                 text: qsTr("I have safely backed up my recovery phrase")
             }
-
-            Button {
-                objectName: "walletContinueButton"
-                Layout.fillWidth: true
-                text: qsTr("Continue")
-                enabled: acknowledgement.checked
-                onClicked: root.close()
-            }
         }
     }
+
+    leftActions: [
+        LogosButton {
+            visible: !root.showingPhrase
+            text: qsTr("Cancel")
+            enabled: !root.busy
+            onClicked: root.close()
+        }
+    ]
+
+    rightActions: [
+        LogosButton {
+            id: createButton
+            objectName: "createWalletButton"
+            visible: !root.showingPhrase
+            variant: LogosButton.Variant.Primary
+            text: root.busy ? qsTr("Creating...") : qsTr("Create wallet")
+            enabled: !root.busy
+            onClicked: root.tryCreate()
+        },
+        LogosButton {
+            objectName: "walletContinueButton"
+            visible: root.showingPhrase
+            variant: LogosButton.Variant.Primary
+            text: qsTr("Continue")
+            enabled: acknowledgement.checked
+            onClicked: root.close()
+        }
+    ]
 }

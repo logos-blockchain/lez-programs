@@ -1,8 +1,14 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls.Basic
+import QtQuick.Controls
 import QtQuick.Layouts
+
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
+import "../components"
 
 Item {
     id: root
@@ -338,27 +344,27 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#151515"
+        color: Theme.palette.background
     }
 
-    Menu {
+    LogosMenu {
         id: examplesMenu
 
         objectName: "tokenExamplesMenu"
 
-        MenuItem {
+        LogosMenuItem {
             objectName: "tokenFixedTemplate"
             text: qsTr("Fixed supply")
             onTriggered: root.setPattern("fixed")
         }
 
-        MenuItem {
+        LogosMenuItem {
             objectName: "tokenMetadataTemplate"
             text: qsTr("Metadata-backed fungible")
             onTriggered: root.setPattern("metadata")
         }
 
-        MenuItem {
+        LogosMenuItem {
             objectName: "tokenNftTemplate"
             text: qsTr("NFT collection")
             onTriggered: root.setPattern("nft")
@@ -371,704 +377,342 @@ Item {
         anchors.fill: parent
         clip: true
         contentWidth: width
-        contentHeight: contentColumn.implicitHeight + 32
+        contentHeight: contentColumn.implicitHeight + 2 * Theme.spacing.large
         flickableDirection: Flickable.VerticalFlick
+        boundsBehavior: Flickable.StopAtBounds
 
-        ScrollBar.vertical: ScrollBar {
-            id: verticalScrollBar
-
-            parent: scroll.parent
-            anchors.top: scroll.top
-            anchors.right: scroll.right
-            anchors.bottom: scroll.bottom
-            anchors.topMargin: 4
-            anchors.rightMargin: 4
-            anchors.bottomMargin: 4
-            policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-            active: true
-            visible: policy === ScrollBar.AlwaysOn
-            width: 12
-            z: 10
-
-            background: Rectangle {
-                radius: 6
-                color: "#292929"
-            }
-
-            contentItem: Rectangle {
-                implicitWidth: 8
-                implicitHeight: 32
-                radius: 4
-                color: verticalScrollBar.pressed ? "#F26A21" : "#9A8C81"
-                opacity: 1
-            }
-        }
+        ScrollBar.vertical: LogosScrollBar {}
 
         ColumnLayout {
             id: contentColumn
 
-            width: Math.max(240, Math.min(scroll.width - 32, 1120))
-            x: Math.max(16, (scroll.width - width) / 2)
-            y: 16
-            spacing: 12
+            readonly property real margin: Theme.pageMargin(scroll.width)
 
-            ColumnLayout {
-                id: pageHeader
+            width: scroll.width - 2 * margin
+            x: (scroll.width - width) / 2
+            y: Theme.spacing.large
+            spacing: Theme.spacing.medium
 
+            LogosText {
                 Layout.fillWidth: true
-                spacing: 8
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    spacing: 3
-
-                    Text {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        color: "#E7E1D8"
-                        font.pixelSize: 28
-                        font.weight: Font.DemiBold
-                        wrapMode: Text.Wrap
-                        text: qsTr("Create definition")
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        color: "#A9A098"
-                        font.pixelSize: 14
-                        wrapMode: Text.Wrap
-                        text: qsTr("Configure the token, confirm its account targets, then create the definition.")
-                    }
-                }
-
-                RowLayout {
-                    id: progressRow
-
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    spacing: 5
-
-                    Repeater {
-                        model: [qsTr("Configure"), qsTr("Account targets"), qsTr("Review")]
-
-                        delegate: RowLayout {
-                            id: stepItem
-
-                            required property int index
-                            required property var modelData
-
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            spacing: 5
-
-                            Rectangle {
-                                Layout.preferredWidth: 24
-                                Layout.preferredHeight: 24
-                                radius: 12
-                                color: root.step === stepItem.index ? "#F26A21" : root.step > stepItem.index ? "#183222" : "#202020"
-                                border.color: root.step === stepItem.index ? "#F26A21" : root.step > stepItem.index ? "#39C06A" : "#343434"
-                                border.width: 1
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    color: root.step === stepItem.index ? "#151515" : root.step > stepItem.index ? "#78C88D" : "#A9A098"
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                    text: (stepItem.index + 1).toString()
-                                }
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                color: root.step === stepItem.index ? "#E7E1D8" : "#A9A098"
-                                font.pixelSize: 13
-                                font.weight: root.step === stepItem.index ? Font.DemiBold : Font.Normal
-                                horizontalAlignment: Text.AlignLeft
-                                wrapMode: Text.Wrap
-                                text: stepItem.modelData
-                                verticalAlignment: Text.AlignVCenter
-                            }
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                Layout.preferredHeight: 1
-                                visible: stepItem.index < 2
-                                color: root.step > stepItem.index ? "#39C06A" : "#343434"
-                            }
-                        }
-                    }
-                }
+                font.pixelSize: Theme.typography.pageTitleText
+                font.weight: Theme.typography.weightBold
+                wrapMode: Text.Wrap
+                text: qsTr("Create definition")
             }
 
-            GridLayout {
-                id: stage
+            LogosText {
+                Layout.fillWidth: true
+                color: Theme.palette.textSecondary
+                wrapMode: Text.Wrap
+                text: qsTr("Configure the token, confirm its account targets, then create the definition.")
+            }
 
-                readonly property int columnCount: contentColumn.width >= 860 ? 2 : 1
+            LogosStageLane {
+                id: progressRow
 
                 Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                columns: columnCount
-                columnSpacing: 12
-                rowSpacing: 12
+                currentIndex: root.prepared ? 3 : root.step
+                busy: root.submitting
+                stages: [
+                    LogosStage { label: qsTr("Configure") },
+                    LogosStage { label: qsTr("Account targets") },
+                    LogosStage { label: qsTr("Review") }
+                ]
+            }
 
-                Rectangle {
+            LogosCardPair {
+                id: stage
+
+                Layout.fillWidth: true
+
+                main: LogosFrame {
                     id: mainPanel
 
-                    Layout.alignment: Qt.AlignTop
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: stage.columnCount === 2 ? 640 : 0
-                    Layout.maximumWidth: stage.columnCount === 2 ? 680 : 1120
-                    implicitHeight: editor.implicitHeight + 32
-                    radius: 16
-                    color: "#1B1B1B"
-                    border.color: "#303030"
-                    border.width: 1
+                    padding: Theme.spacing.large
+                    radius: Theme.spacing.radiusXlarge
+                    backgroundColor: Theme.palette.backgroundTertiary
+                    borderColor: Theme.palette.borderSubtle
 
                     ColumnLayout {
                         id: editor
 
-                        anchors.fill: parent
-                        anchors.margins: 14
-                        spacing: 10
+                        width: parent.width
+                        spacing: Theme.spacing.medium
 
-                        ColumnLayout {
+                        LogosText {
                             Layout.fillWidth: true
-                            spacing: 3
+                            font.pixelSize: Theme.typography.panelTitleText
+                            font.weight: Theme.typography.weightBold
+                            wrapMode: Text.Wrap
+                            text: root.step === 0 ? qsTr("Token settings") : root.step === 1 ? qsTr("Account targets") : qsTr("Review definition")
+                        }
 
-                            Text {
-                                color: "#E7E1D8"
-                                font.pixelSize: 20
-                                font.weight: Font.DemiBold
-                                text: root.step === 0 ? qsTr("Token settings") : root.step === 1 ? qsTr("Account targets") : qsTr("Review definition")
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                color: "#A9A098"
-                                font.pixelSize: 13
-                                wrapMode: Text.Wrap
-                                text: root.step === 0 ? qsTr("Choose the fields that define this token.") : root.step === 1 ? qsTr("These accounts are created with the token definition.") : qsTr("Review the definition before creating it.")
-                            }
+                        LogosText {
+                            Layout.fillWidth: true
+                            color: Theme.palette.textSecondary
+                            wrapMode: Text.Wrap
+                            text: root.step === 0 ? qsTr("Choose the fields that define this token.") : root.step === 1 ? qsTr("These accounts are created with the token definition.") : qsTr("Review the definition before creating it.")
                         }
 
                         ColumnLayout {
                             id: configureView
 
                             Layout.fillWidth: true
-                            Layout.preferredHeight: visible ? implicitHeight : 0
-                            spacing: 10
+                            spacing: Theme.spacing.medium
                             visible: root.step === 0
 
-                            Rectangle {
+                            LogosTabBar {
                                 id: kindTabs
 
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 44
-                                Layout.minimumHeight: 44
-                                Layout.maximumHeight: 44
-                                radius: 8
-                                color: "#101010"
-                                border.color: "#343434"
-                                border.width: 1
+                                currentIndex: root.tokenKind
 
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
+                                // TabBar sets its own currentIndex on a click; a
+                                // template sets the kind through the page.
+                                onCurrentIndexChanged: {
+                                    if (kindTabs.currentIndex !== root.tokenKind)
+                                        root.selectTokenKind(kindTabs.currentIndex)
+                                }
 
-                                    Button {
+                                Connections {
+                                    target: root
+                                    function onTokenKindChanged() { kindTabs.currentIndex = root.tokenKind }
+                                }
+
+                                LogosTabButton {
                                     id: fungibleTab
 
                                     objectName: "tokenFungibleTab"
 
-                                    property bool selected: root.tokenKind === 0
+                                    readonly property bool selected: root.tokenKind === 0
 
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
                                     text: qsTr("Fungible")
-                                    activeFocusOnTab: true
                                     Accessible.name: qsTr("Create fungible token definition")
-                                    onClicked: root.selectTokenKind(0)
+                                }
 
-                                    contentItem: Text {
-                                        color: fungibleTab.selected ? "#F2D8C7" : "#A9A098"
-                                        font.pixelSize: 14
-                                        font.weight: fungibleTab.selected ? Font.DemiBold : Font.Normal
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: fungibleTab.text
-                                    }
-
-                                    background: Rectangle {
-                                        radius: 7
-                                        color: fungibleTab.selected ? "#211914" : "transparent"
-                                        border.color: fungibleTab.activeFocus ? "#FFB26B" : fungibleTab.selected ? "#F26A21" : "transparent"
-                                        border.width: fungibleTab.activeFocus ? 2 : fungibleTab.selected ? 1 : 0
-                                    }
-                                    }
-
-                                    Button {
+                                LogosTabButton {
                                     id: nonFungibleTab
 
                                     objectName: "tokenNonFungibleTab"
 
-                                    property bool selected: root.tokenKind === 1
+                                    readonly property bool selected: root.tokenKind === 1
 
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
                                     text: qsTr("Non-fungible")
-                                    activeFocusOnTab: true
                                     Accessible.name: qsTr("Create non-fungible token definition")
-                                    onClicked: root.selectTokenKind(1)
-
-                                    contentItem: Text {
-                                        color: nonFungibleTab.selected ? "#F2D8C7" : "#A9A098"
-                                        font.pixelSize: 14
-                                        font.weight: nonFungibleTab.selected ? Font.DemiBold : Font.Normal
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: nonFungibleTab.text
-                                    }
-
-                                    background: Rectangle {
-                                        radius: 7
-                                        color: nonFungibleTab.selected ? "#211914" : "transparent"
-                                        border.color: nonFungibleTab.activeFocus ? "#FFB26B" : nonFungibleTab.selected ? "#F26A21" : "transparent"
-                                        border.width: nonFungibleTab.activeFocus ? 2 : nonFungibleTab.selected ? 1 : 0
-                                    }
-                                    }
                                 }
                             }
 
-                            Text {
+                            LogosText {
                                 Layout.fillWidth: true
-                                color: "#A9A098"
-                                font.pixelSize: 13
+                                color: Theme.palette.textSecondary
                                 wrapMode: Text.Wrap
                                 text: root.isFungible ? qsTr("One initial holding receives the full raw supply.") : qsTr("Metadata is required. The initial master holding controls printing.")
                             }
 
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 1
-                                color: "#303030"
-                            }
+                            Divider {}
 
-                            Text {
-                                color: "#E7E1D8"
-                                font.pixelSize: 16
-                                font.weight: Font.DemiBold
+                            SectionTitle {
                                 text: qsTr("Identity")
                             }
 
-                            Text {
-                                color: "#A9A098"
-                                font.pixelSize: 12
-                                text: qsTr("Name")
-                            }
-
-                            TextField {
-                                id: nameField
-
-                                objectName: "tokenNameField"
-
+                            LogosFormField {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 44
-                                Accessible.name: qsTr("Token definition name")
-                                color: "#E7E1D8"
-                                font.pixelSize: 15
-                                placeholderText: qsTr("Name stored on the definition")
-                                placeholderTextColor: "#8E8780"
-                                selectByMouse: true
-                                text: qsTr("New token")
+                                label: qsTr("Name")
 
-                                onTextEdited: root.clearDraftState()
+                                Field {
+                                    id: nameField
 
-                                background: Rectangle {
-                                    radius: 7
-                                    color: "#101010"
-                                    border.color: nameField.activeFocus ? "#F26A21" : "#343434"
-                                    border.width: 1
+                                    objectName: "tokenNameField"
+                                    placeholderText: qsTr("Name stored on the definition")
+                                    text: qsTr("New token")
+
+                                    onTextEdited: root.clearDraftState()
                                 }
                             }
 
-                            Text {
-                                color: "#A9A098"
-                                font.pixelSize: 12
-                                text: root.supplyLabel
-                            }
-
-                            TextField {
-                                id: supplyField
-
-                                objectName: "tokenSupplyField"
-
+                            LogosFormField {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 44
-                                Accessible.name: root.supplyLabel
-                                color: "#E7E1D8"
-                                font.pixelSize: 15
-                                inputMethodHints: Qt.ImhDigitsOnly
-                                placeholderText: qsTr("Unsigned 128-bit integer")
-                                placeholderTextColor: "#8E8780"
-                                selectByMouse: true
-                                text: "1000000"
-                                validator: RegularExpressionValidator {
-                                    regularExpression: /^[0-9]*$/
+                                label: root.supplyLabel
+                                help: qsTr("Raw u128 value. Display decimals are inferred by clients, not stored here.")
+                                error: root.validSupply ? "" : qsTr("Enter an unsigned 128-bit integer between 0 and 340282366920938463463374607431768211455.")
+
+                                Field {
+                                    id: supplyField
+
+                                    objectName: "tokenSupplyField"
+                                    inputMethodHints: Qt.ImhDigitsOnly
+                                    placeholderText: qsTr("Unsigned 128-bit integer")
+                                    text: "1000000"
+                                    validator: RegularExpressionValidator {
+                                        regularExpression: /^[0-9]*$/
+                                    }
+
+                                    onTextEdited: root.clearDraftState()
                                 }
-
-                                onTextEdited: root.clearDraftState()
-
-                                background: Rectangle {
-                                    radius: 7
-                                    color: "#101010"
-                                    border.color: supplyField.activeFocus ? "#F26A21" : supplyField.text.length > 0 && !root.validSupply ? "#D85F4B" : "#343434"
-                                    border.width: 1
-                                }
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                color: root.validSupply ? "#A9A098" : "#F08A76"
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
-                                text: root.validSupply ? qsTr("Raw u128 value. Display decimals are inferred by clients, not stored here.") : qsTr("Enter an unsigned 128-bit integer between 0 and 340282366920938463463374607431768211455.")
                             }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 visible: root.isFungible
-                                Layout.preferredHeight: visible ? implicitHeight : 0
-                                spacing: 8
+                                spacing: Theme.spacing.medium
 
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 1
-                                    color: "#303030"
-                                }
+                                Divider {}
 
-                                Text {
-                                    color: "#E7E1D8"
-                                    font.pixelSize: 16
-                                    font.weight: Font.DemiBold
+                                SectionTitle {
                                     text: qsTr("Mint authority")
                                 }
 
-                                ComboBox {
+                                LogosComboBox {
                                     id: authoritySelector
 
                                     objectName: "tokenAuthoritySelector"
 
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 44
                                     Accessible.name: qsTr("Mint authority policy")
                                     currentIndex: root.authorityMode
                                     model: [qsTr("Fixed supply — no future minting"), qsTr("Self authority — definition account mints"), qsTr("External authority — another account mints")]
 
-                                    onActivated: {
-                                        root.authorityMode = currentIndex;
+                                    onActivated: function(index) {
+                                        root.authorityMode = index;
                                         root.clearDraftState();
                                     }
-
-                                    contentItem: Text {
-                                        leftPadding: 12
-                                        rightPadding: authoritySelector.indicator.width + authoritySelector.spacing
-                                        color: "#E7E1D8"
-                                        elide: Text.ElideRight
-                                        font.pixelSize: 14
-                                        text: authoritySelector.currentText
-                                        verticalAlignment: Text.AlignVCenter
-                                    }
-
-                                    background: Rectangle {
-                                        radius: 7
-                                        color: "#101010"
-                                        border.color: authoritySelector.activeFocus ? "#F26A21" : "#343434"
-                                        border.width: 1
-                                    }
                                 }
 
-                                TextField {
-                                    id: externalAuthorityField
-
+                                LogosFormField {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: root.authorityMode === 2 ? 44 : 0
-                                    Accessible.name: qsTr("External mint authority account ID")
-                                    clip: true
-                                    color: "#E7E1D8"
-                                    font.pixelSize: 14
-                                    placeholderText: qsTr("External authority account ID")
-                                    placeholderTextColor: "#8E8780"
-                                    selectByMouse: true
                                     visible: root.authorityMode === 2
+                                    error: externalAuthorityField.text.length > 0 && !root.validExternalAuthority ? qsTr("Enter a base58 account ID or 64-character hex account ID.") : ""
 
-                                    onTextEdited: root.clearDraftState()
+                                    Field {
+                                        id: externalAuthorityField
 
-                                    background: Rectangle {
-                                        radius: 7
-                                        color: "#101010"
-                                        border.color: externalAuthorityField.activeFocus ? "#F26A21" : externalAuthorityField.text.length > 0 && !root.validExternalAuthority ? "#D85F4B" : "#343434"
-                                        border.width: 1
+                                        mono: true
+                                        placeholderText: qsTr("External authority account ID")
+
+                                        onTextEdited: root.clearDraftState()
                                     }
                                 }
                             }
 
-                            Rectangle {
+                            Divider {}
+
+                            LogosItemLayout {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 1
-                                color: "#303030"
-                            }
 
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 8
+                                ColumnLayout {
+                                    spacing: Theme.spacing.tiny
 
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 10
-
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 3
-
-                                        Text {
-                                            color: "#E7E1D8"
-                                            font.pixelSize: 16
-                                            font.weight: Font.DemiBold
-                                            text: qsTr("Metadata")
-                                        }
-
-                                        Text {
-                                            color: "#A9A098"
-                                            font.pixelSize: 12
-                                            text: root.requiresMetadata ? qsTr("Required for non-fungible definitions") : qsTr("Optional for fungible definitions")
-                                        }
+                                    SectionTitle {
+                                        text: qsTr("Metadata")
                                     }
 
-                                CheckBox {
+                                    LogosText {
+                                        Layout.fillWidth: true
+                                        color: Theme.palette.textSecondary
+                                        font.pixelSize: Theme.typography.secondaryText
+                                        wrapMode: Text.Wrap
+                                        text: root.requiresMetadata ? qsTr("Required for non-fungible definitions") : qsTr("Optional for fungible definitions")
+                                    }
+                                }
+
+                                trailing: LogosCheckbox {
                                     id: metadataCheckBox
 
                                     objectName: "tokenMetadataCheckBox"
 
-                                        Layout.alignment: Qt.AlignVCenter
-                                        Accessible.name: qsTr("Include metadata account")
-                                        checked: root.hasMetadata
-                                        enabled: !root.requiresMetadata
-                                        text: qsTr("Include")
+                                    Accessible.name: qsTr("Include metadata account")
+                                    checked: root.hasMetadata
+                                    enabled: !root.requiresMetadata
+                                    text: qsTr("Include")
 
-                                        onToggled: {
-                                            root.metadataEnabled = checked;
-                                            root.clearDraftState();
-                                        }
-
-                                        contentItem: Text {
-                                            leftPadding: metadataCheckBox.indicator.width + metadataCheckBox.spacing
-                                            color: metadataCheckBox.enabled ? "#B8ADA3" : "#6D6761"
-                                            font.pixelSize: 12
-                                            text: metadataCheckBox.text
-                                            verticalAlignment: Text.AlignVCenter
-                                        }
-
-                                        indicator: Rectangle {
-                                            implicitWidth: 18
-                                            implicitHeight: 18
-                                            x: metadataCheckBox.leftPadding
-                                            y: metadataCheckBox.topPadding + (metadataCheckBox.availableHeight - height) / 2
-                                            radius: 4
-                                            color: metadataCheckBox.checked ? "#F26A21" : "#101010"
-                                            border.color: metadataCheckBox.activeFocus ? "#FFB26B" : metadataCheckBox.checked ? "#F26A21" : "#8E8780"
-                                            border.width: metadataCheckBox.activeFocus ? 2 : 1
-
-                                            Rectangle {
-                                                anchors.centerIn: parent
-                                                width: 6
-                                                height: 6
-                                                radius: 3
-                                                color: "#151515"
-                                                visible: metadataCheckBox.checked
-                                            }
-                                        }
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    visible: root.hasMetadata
-                                    Layout.preferredHeight: visible ? implicitHeight : 0
-                                    spacing: 8
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        color: "#A9A098"
-                                        font.pixelSize: 12
-                                        wrapMode: Text.Wrap
-                                        text: qsTr("Only the standard, URI, creators, definition link, and primary-sale date are stored. URI content is not validated by the program.")
-                                    }
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 8
-
-                                        Text {
-                                            color: "#A9A098"
-                                            font.pixelSize: 12
-                                            text: qsTr("Standard")
-                                        }
-
-                                        ComboBox {
-                                            id: metadataStandardSelector
-
-                                            Layout.preferredWidth: 150
-                                            Layout.preferredHeight: 36
-                                            Accessible.name: qsTr("Metadata standard")
-                                            currentIndex: root.metadataStandard
-                                            model: [qsTr("Simple"), qsTr("Expanded")]
-
-                                            onActivated: {
-                                                root.metadataStandard = currentIndex;
-                                                root.clearDraftState();
-                                            }
-
-                                            background: Rectangle {
-                                                radius: 7
-                                                color: "#101010"
-                                                border.color: metadataStandardSelector.activeFocus ? "#F26A21" : "#343434"
-                                                border.width: 1
-                                            }
-                                        }
-
-                                        Item {
-                                            Layout.fillWidth: true
-                                        }
-                                    }
-
-                                    Text {
-                                        color: "#A9A098"
-                                        font.pixelSize: 12
-                                        text: qsTr("URI")
-                                    }
-
-                                    TextField {
-                                        id: metadataUriField
-
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: 44
-                                        Accessible.name: qsTr("Metadata URI")
-                                        color: "#E7E1D8"
-                                        font.pixelSize: 14
-                                        placeholderText: qsTr("data:application/json;base64,... or external URI")
-                                        placeholderTextColor: "#8E8780"
-                                        selectByMouse: true
-
-                                        onTextEdited: root.clearDraftState()
-
-                                        background: Rectangle {
-                                            radius: 7
-                                            color: "#101010"
-                                            border.color: metadataUriField.activeFocus ? "#F26A21" : "#343434"
-                                            border.width: 1
-                                        }
-                                    }
-
-                                    Text {
-                                        color: "#A9A098"
-                                        font.pixelSize: 12
-                                        text: qsTr("Creators")
-                                    }
-
-                                    TextField {
-                                        id: creatorsField
-
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: 44
-                                        Accessible.name: qsTr("Metadata creators string")
-                                        color: "#E7E1D8"
-                                        font.pixelSize: 14
-                                        placeholderText: qsTr("Creator account or attribution string")
-                                        placeholderTextColor: "#8E8780"
-                                        selectByMouse: true
-
-                                        onTextEdited: root.clearDraftState()
-
-                                        background: Rectangle {
-                                            radius: 7
-                                            color: "#101010"
-                                            border.color: creatorsField.activeFocus ? "#F26A21" : "#343434"
-                                            border.width: 1
-                                        }
+                                    onToggled: {
+                                        root.metadataEnabled = checked;
+                                        root.clearDraftState();
                                     }
                                 }
                             }
 
-                            RowLayout {
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 8
+                                visible: root.hasMetadata
+                                spacing: Theme.spacing.medium
 
-                            Button {
+                                LogosText {
+                                    Layout.fillWidth: true
+                                    color: Theme.palette.textSecondary
+                                    font.pixelSize: Theme.typography.secondaryText
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Only the standard, URI, creators, definition link, and primary-sale date are stored. URI content is not validated by the program.")
+                                }
+
+                                LogosFormField {
+                                    Layout.fillWidth: true
+                                    label: qsTr("Standard")
+
+                                    LogosComboBox {
+                                        id: metadataStandardSelector
+
+                                        currentIndex: root.metadataStandard
+                                        model: [qsTr("Simple"), qsTr("Expanded")]
+
+                                        onActivated: function(index) {
+                                            root.metadataStandard = index;
+                                            root.clearDraftState();
+                                        }
+                                    }
+                                }
+
+                                LogosFormField {
+                                    Layout.fillWidth: true
+                                    label: qsTr("URI")
+
+                                    Field {
+                                        id: metadataUriField
+
+                                        placeholderText: qsTr("data:application/json;base64,... or external URI")
+
+                                        onTextEdited: root.clearDraftState()
+                                    }
+                                }
+
+                                LogosFormField {
+                                    Layout.fillWidth: true
+                                    label: qsTr("Creators")
+
+                                    Field {
+                                        id: creatorsField
+
+                                        placeholderText: qsTr("Creator account or attribution string")
+
+                                        onTextEdited: root.clearDraftState()
+                                    }
+                                }
+                            }
+
+                            LogosButton {
                                 id: examplesButton
 
                                 objectName: "tokenExamplesButton"
 
-                                    Layout.preferredHeight: 36
-                                    text: qsTr("Use template")
-                                    activeFocusOnTab: true
-                                    Accessible.name: qsTr("Choose a token definition template")
-                                    onClicked: examplesMenu.popup(examplesButton, Qt.point(0, examplesButton.height))
-
-                                    contentItem: Text {
-                                        color: "#B8ADA3"
-                                        font.pixelSize: 12
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: examplesButton.text
-                                    }
-
-                                    background: Rectangle {
-                                        radius: 7
-                                        color: "#101010"
-                                        border.color: examplesButton.activeFocus ? "#FFB26B" : "#343434"
-                                        border.width: examplesButton.activeFocus ? 2 : 1
-                                    }
-                                }
-
-                                Item {
-                                    Layout.fillWidth: true
-                                }
+                                compact: true
+                                text: qsTr("Use template")
+                                Accessible.name: qsTr("Choose a token definition template")
+                                onClicked: examplesMenu.popupUnder(examplesButton)
                             }
 
-                            Button {
+                            LogosButton {
                                 id: continueButton
 
                                 objectName: "tokenContinueButton"
 
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: visible ? 46 : 0
-                                activeFocusOnTab: true
+                                variant: LogosButton.Variant.Primary
                                 Accessible.name: qsTr("Continue to account targets")
                                 enabled: root.canContinue
                                 text: root.canContinue ? qsTr("Continue to account targets") : qsTr("Complete required fields")
-                                visible: stage.columnCount === 1
+                                visible: !stage.sideBySide
                                 onClicked: root.step = 1
-
-                                contentItem: Text {
-                                    color: continueButton.enabled ? "#FFFFFF" : "#8E8780"
-                                    font.pixelSize: 15
-                                    font.weight: Font.DemiBold
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    text: continueButton.text
-                                }
-
-                                background: Rectangle {
-                                    radius: 8
-                                    color: continueButton.enabled ? "#F26A21" : "#282522"
-                                    border.color: continueButton.activeFocus ? "#FFB26B" : continueButton.enabled ? "#F26A21" : "#3C3833"
-                                    border.width: continueButton.activeFocus ? 2 : 1
-                                }
                             }
                         }
 
@@ -1076,257 +720,105 @@ Item {
                             id: accountsView
 
                             Layout.fillWidth: true
-                            Layout.preferredHeight: visible ? implicitHeight : 0
-                            spacing: 12
+                            spacing: Theme.spacing.medium
                             visible: root.step === 1
 
-                            Rectangle {
+                            LogosNotice {
                                 Layout.fillWidth: true
-                                implicitHeight: accountList.implicitHeight + 24
-                                radius: 10
-                                color: "#101010"
-                                border.color: "#343434"
-                                border.width: 1
-
-                                ColumnLayout {
-                                    id: accountList
-
-                                    anchors.fill: parent
-                                    anchors.margins: 12
-                                    spacing: 6
-
-                                    Text {
-                                        color: "#E7E1D8"
-                                        font.pixelSize: 15
-                                        font.weight: Font.DemiBold
-                                        text: qsTr("What this definition creates")
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        color: "#A9A098"
-                                        font.pixelSize: 12
-                                        wrapMode: Text.Wrap
-                                        text: root.hasMetadata ? qsTr("A definition account, an initial holding, and a metadata account.") : qsTr("A definition account and an initial holding.")
-                                    }
-                                }
+                                title: qsTr("What this definition creates")
+                                message: root.hasMetadata ? qsTr("A definition account, an initial holding, and a metadata account.") : qsTr("A definition account and an initial holding.")
                             }
 
-                            Button {
+                            LogosButton {
                                 id: createAccountsButton
 
                                 objectName: "tokenCreateAccountsButton"
 
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 38
                                 enabled: root.walletReady && !root.accountBusy
                                 text: root.accountBusy ? qsTr("Creating fresh accounts…") : qsTr("Create fresh wallet accounts")
                                 Accessible.name: qsTr("Create fresh wallet accounts for this definition")
                                 onClicked: root.createTargetAccounts()
-
-                                contentItem: Text {
-                                    color: parent.enabled ? "#F2D8C7" : "#8E8780"
-                                    font.pixelSize: 13
-                                    font.weight: Font.DemiBold
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    text: createAccountsButton.text
-                                }
-
-                                background: Rectangle {
-                                    radius: 7
-                                    color: parent.enabled ? "#211914" : "#282522"
-                                    border.color: parent.enabled ? "#49301F" : "#3C3833"
-                                    border.width: 1
-                                }
                             }
 
-                            Text {
-                                color: "#A9A098"
-                                font.pixelSize: 12
-                                text: qsTr("Definition target account")
-                            }
-
-                            TextField {
-                                id: definitionTargetField
-
-                                objectName: "tokenDefinitionTargetField"
-
+                            LogosFormField {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 44
-                                Accessible.name: qsTr("Definition target account ID")
-                                clip: true
-                                color: "#E7E1D8"
-                                font.family: "monospace"
-                                font.pixelSize: 13
-                                placeholderText: qsTr("New authorized account ID")
-                                placeholderTextColor: "#8E8780"
-                                selectByMouse: true
+                                label: qsTr("Definition target account")
+                                help: qsTr("Fresh public wallet account; accepts base58 or 64-character hex.")
+                                error: definitionTargetField.text.length === 0 || root.validDefinitionTarget ? "" : qsTr("Enter a base58 account ID or 64-character hex account ID.")
 
-                                onTextEdited: root.clearDraftState()
+                                Field {
+                                    id: definitionTargetField
 
-                                background: Rectangle {
-                                    radius: 7
-                                    color: "#101010"
-                                    border.color: definitionTargetField.activeFocus ? "#F26A21" : definitionTargetField.text.length > 0 && !root.validDefinitionTarget ? "#D85F4B" : "#343434"
-                                    border.width: 1
+                                    objectName: "tokenDefinitionTargetField"
+                                    mono: true
+                                    placeholderText: qsTr("New authorized account ID")
+
+                                    onTextEdited: root.clearDraftState()
                                 }
                             }
 
-                            Text {
+                            LogosFormField {
                                 Layout.fillWidth: true
-                                color: definitionTargetField.text.length === 0 || root.validDefinitionTarget ? "#A9A098" : "#F08A76"
-                                font.pixelSize: 12
-                                text: definitionTargetField.text.length === 0 || root.validDefinitionTarget ? qsTr("Fresh public wallet account; accepts base58 or 64-character hex.") : qsTr("Enter a base58 account ID or 64-character hex account ID.")
-                            }
+                                label: root.isFungible ? qsTr("Initial fungible holding target") : qsTr("NFT master holding target")
+                                help: qsTr("Fresh public wallet account; receives the initial state.")
+                                error: holdingTargetField.text.length === 0 || root.validHoldingTarget ? "" : qsTr("Enter a base58 account ID or 64-character hex account ID.")
 
-                            Text {
-                                color: "#A9A098"
-                                font.pixelSize: 12
-                                text: root.isFungible ? qsTr("Initial fungible holding target") : qsTr("NFT master holding target")
-                            }
+                                Field {
+                                    id: holdingTargetField
 
-                            TextField {
-                                id: holdingTargetField
+                                    objectName: "tokenHoldingTargetField"
+                                    mono: true
+                                    placeholderText: qsTr("New authorized account ID")
 
-                                objectName: "tokenHoldingTargetField"
-
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 44
-                                Accessible.name: root.isFungible ? qsTr("Initial fungible holding target account ID") : qsTr("NFT master holding target account ID")
-                                clip: true
-                                color: "#E7E1D8"
-                                font.family: "monospace"
-                                font.pixelSize: 13
-                                placeholderText: qsTr("New authorized account ID")
-                                placeholderTextColor: "#8E8780"
-                                selectByMouse: true
-
-                                onTextEdited: root.clearDraftState()
-
-                                background: Rectangle {
-                                    radius: 7
-                                    color: "#101010"
-                                    border.color: holdingTargetField.activeFocus ? "#F26A21" : holdingTargetField.text.length > 0 && !root.validHoldingTarget ? "#D85F4B" : "#343434"
-                                    border.width: 1
+                                    onTextEdited: root.clearDraftState()
                                 }
                             }
 
-                            Text {
-                                Layout.fillWidth: true
-                                color: holdingTargetField.text.length === 0 || root.validHoldingTarget ? "#A9A098" : "#F08A76"
-                                font.pixelSize: 12
-                                text: holdingTargetField.text.length === 0 || root.validHoldingTarget ? qsTr("Fresh public wallet account; receives the initial state.") : qsTr("Enter a base58 account ID or 64-character hex account ID.")
-                            }
-
-                            ColumnLayout {
+                            LogosFormField {
                                 Layout.fillWidth: true
                                 visible: root.hasMetadata
-                                Layout.preferredHeight: visible ? implicitHeight : 0
-                                spacing: 7
+                                label: qsTr("Metadata target account")
+                                help: qsTr("Fresh public wallet account; stores the metadata record.")
+                                error: metadataTargetField.text.length === 0 || root.validMetadataTarget ? "" : qsTr("Enter a base58 account ID or 64-character hex account ID.")
 
-                                Text {
-                                    color: "#A9A098"
-                                    font.pixelSize: 12
-                                    text: qsTr("Metadata target account")
-                                }
-
-                                TextField {
+                                Field {
                                     id: metadataTargetField
 
                                     objectName: "tokenMetadataTargetField"
-
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 44
-                                    Accessible.name: qsTr("Metadata target account ID")
-                                    clip: true
-                                    color: "#E7E1D8"
-                                    font.family: "monospace"
-                                    font.pixelSize: 13
+                                    mono: true
                                     placeholderText: qsTr("New authorized account ID")
-                                    placeholderTextColor: "#8E8780"
-                                    selectByMouse: true
 
                                     onTextEdited: root.clearDraftState()
-
-                                    background: Rectangle {
-                                        radius: 7
-                                        color: "#101010"
-                                        border.color: metadataTargetField.activeFocus ? "#F26A21" : metadataTargetField.text.length > 0 && !root.validMetadataTarget ? "#D85F4B" : "#343434"
-                                        border.width: 1
-                                    }
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    color: metadataTargetField.text.length === 0 || root.validMetadataTarget ? "#A9A098" : "#F08A76"
-                                    font.pixelSize: 12
-                                    text: metadataTargetField.text.length === 0 || root.validMetadataTarget ? qsTr("Fresh public wallet account; stores the metadata record.") : qsTr("Enter a base58 account ID or 64-character hex account ID.")
                                 }
                             }
 
-                            RowLayout {
+                            LogosButtonRow {
                                 Layout.fillWidth: true
-                                spacing: 8
+                                leftActions: [
+                                    LogosButton {
+                                        id: backToConfigureButton
 
-                                Button {
-                                    id: backToConfigureButton
+                                        objectName: "tokenBackToConfigureButton"
 
-                                    objectName: "tokenBackToConfigureButton"
-
-                                    Layout.preferredWidth: 112
-                                    Layout.preferredHeight: 46
-                                    activeFocusOnTab: true
-                                    Accessible.name: qsTr("Back to token settings")
-                                    text: qsTr("Back")
-                                    onClicked: root.step = 0
-
-                                    contentItem: Text {
-                                        color: "#E7E1D8"
-                                        font.pixelSize: 14
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: backToConfigureButton.text
+                                        Accessible.name: qsTr("Back to token settings")
+                                        text: qsTr("Back")
+                                        onClicked: root.step = 0
                                     }
+                                ]
+                                rightActions: [
+                                    LogosButton {
+                                        id: reviewButton
 
-                                    background: Rectangle {
-                                        radius: 8
-                                        color: "#101010"
-                                        border.color: backToConfigureButton.activeFocus ? "#FFB26B" : "#343434"
-                                        border.width: backToConfigureButton.activeFocus ? 2 : 1
+                                        objectName: "tokenReviewButton"
+
+                                        variant: LogosButton.Variant.Primary
+                                        Accessible.name: qsTr("Review token definition")
+                                        enabled: root.canPrepare
+                                        text: root.canPrepare ? qsTr("Review definition") : qsTr("Complete targets")
+                                        onClicked: root.step = 2
                                     }
-                                }
-
-                            Button {
-                                id: reviewButton
-
-                                objectName: "tokenReviewButton"
-
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 46
-                                    activeFocusOnTab: true
-                                    Accessible.name: qsTr("Review token definition")
-                                    enabled: root.canPrepare
-                                    text: root.canPrepare ? qsTr("Review definition") : qsTr("Complete targets")
-                                    onClicked: root.step = 2
-
-                                    contentItem: Text {
-                                        color: reviewButton.enabled ? "#FFFFFF" : "#8E8780"
-                                        elide: Text.ElideRight
-                                        font.pixelSize: 15
-                                        font.weight: Font.DemiBold
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: reviewButton.text
-                                    }
-
-                                    background: Rectangle {
-                                        radius: 8
-                                        color: reviewButton.enabled ? "#F26A21" : "#282522"
-                                        border.color: reviewButton.activeFocus ? "#FFB26B" : reviewButton.enabled ? "#F26A21" : "#3C3833"
-                                        border.width: reviewButton.activeFocus ? 2 : 1
-                                    }
-                                }
+                                ]
                             }
                         }
 
@@ -1334,550 +826,253 @@ Item {
                             id: reviewView
 
                             Layout.fillWidth: true
-                            Layout.preferredHeight: visible ? implicitHeight : 0
-                            spacing: 12
+                            spacing: Theme.spacing.medium
                             visible: root.step === 2
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                implicitHeight: reviewContent.implicitHeight + 24
-                                radius: 10
-                                color: "#101010"
-                                border.color: "#343434"
-                                border.width: 1
+                                implicitHeight: reviewContent.implicitHeight + 2 * Theme.spacing.medium
+                                radius: Theme.spacing.radiusLarge
+                                color: Theme.palette.backgroundInset
+                                border.color: Theme.palette.borderSubtle
+                                border.width: Theme.size.borderWidth
 
                                 ColumnLayout {
                                     id: reviewContent
 
                                     anchors.fill: parent
-                                    anchors.margins: 12
-                                    spacing: 9
+                                    anchors.margins: Theme.spacing.medium
+                                    spacing: Theme.spacing.small
 
-                                    RowLayout {
+                                    LogosItemLayout {
                                         Layout.fillWidth: true
 
-                                        Rectangle {
-                                            Layout.preferredWidth: 78
-                                            Layout.preferredHeight: 28
-                                            radius: 14
-                                            color: root.isFungible ? "#211914" : "#182534"
-                                            border.color: root.isFungible ? "#6A4329" : "#40607A"
-                                            border.width: 1
-
-                                            Text {
-                                                anchors.centerIn: parent
-                                                color: root.isFungible ? "#F2D8C7" : "#BFD8F4"
-                                                font.pixelSize: 12
-                                                font.weight: Font.DemiBold
-                                                text: root.isFungible ? qsTr("Fungible") : qsTr("NFT")
-                                            }
+                                        leading: KindBadge {
+                                            fungible: root.isFungible
+                                            text: root.isFungible ? qsTr("Fungible") : qsTr("NFT")
                                         }
 
-                                        Text {
-                                            Layout.fillWidth: true
-                                            color: "#E7E1D8"
+                                        LogosText {
                                             elide: Text.ElideRight
-                                            font.pixelSize: 18
-                                            font.weight: Font.DemiBold
+                                            font.pixelSize: Theme.typography.subtitleText
+                                            font.weight: Theme.typography.weightBold
                                             text: nameField.text.length > 0 ? nameField.text : qsTr("Untitled definition")
                                         }
                                     }
 
-                                    Rectangle {
+                                    Divider {}
+
+                                    KeyValue {
                                         Layout.fillWidth: true
-                                        Layout.preferredHeight: 1
-                                        color: "#303030"
+                                        label: root.supplyLabel
+                                        value: root.supplyValue
+                                        valueColor: root.validSupply ? Theme.palette.text : Theme.palette.error
                                     }
 
-                                    RowLayout {
+                                    KeyValue {
                                         Layout.fillWidth: true
-
-                                        Text {
-                                            color: "#A9A098"
-                                            font.pixelSize: 13
-                                            text: root.supplyLabel
-                                        }
-
-                                        Item {
-                                            Layout.fillWidth: true
-                                        }
-
-                                        Text {
-                                            color: root.validSupply ? "#E7E1D8" : "#F08A76"
-                                            font.pixelSize: 14
-                                            font.weight: Font.Medium
-                                            text: root.supplyValue
-                                        }
+                                        label: root.isFungible ? qsTr("Mint authority") : qsTr("Printing")
+                                        value: root.authorityValue
+                                        valueElide: Text.ElideMiddle
                                     }
 
-                                    RowLayout {
+                                    KeyValue {
                                         Layout.fillWidth: true
-
-                                        Text {
-                                            color: "#A9A098"
-                                            font.pixelSize: 13
-                                            text: root.isFungible ? qsTr("Mint authority") : qsTr("Printing")
-                                        }
-
-                                        Item {
-                                            Layout.fillWidth: true
-                                        }
-
-                                        Text {
-                                            Layout.maximumWidth: 280
-                                            color: "#E7E1D8"
-                                            elide: Text.ElideRight
-                                            font.pixelSize: 13
-                                            text: root.authorityValue
-                                            horizontalAlignment: Text.AlignRight
-                                        }
-                                    }
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-
-                                        Text {
-                                            color: "#A9A098"
-                                            font.pixelSize: 13
-                                            text: qsTr("Metadata")
-                                        }
-
-                                        Item {
-                                            Layout.fillWidth: true
-                                        }
-
-                                        Text {
-                                            color: "#E7E1D8"
-                                            font.pixelSize: 13
-                                            text: root.hasMetadata ? root.metadataStandard === 0 ? qsTr("Simple") : qsTr("Expanded") : qsTr("None")
-                                        }
+                                        label: qsTr("Metadata")
+                                        value: root.hasMetadata ? root.metadataStandard === 0 ? qsTr("Simple") : qsTr("Expanded") : qsTr("None")
                                     }
                                 }
                             }
 
-                            Text {
-                                color: "#A9A098"
-                                font.pixelSize: 12
+                            SectionTitle {
                                 text: qsTr("Account targets")
                             }
 
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 6
+                            Repeater {
+                                model: [
+                                    { label: qsTr("Definition"), value: definitionTargetField.text, ok: root.validDefinitionTarget, metadata: false },
+                                    { label: root.isFungible ? qsTr("Initial holding") : qsTr("Master holding"), value: holdingTargetField.text, ok: root.validHoldingTarget, metadata: false },
+                                    { label: qsTr("Metadata"), value: metadataTargetField.text, ok: root.validMetadataTarget, metadata: true }
+                                ]
 
-                                Repeater {
-                                    model: [
-                                        { label: qsTr("Definition"), value: definitionTargetField.text, ok: root.validDefinitionTarget, metadata: false },
-                                        { label: root.isFungible ? qsTr("Initial holding") : qsTr("Master holding"), value: holdingTargetField.text, ok: root.validHoldingTarget, metadata: false },
-                                        { label: qsTr("Metadata"), value: metadataTargetField.text, ok: root.validMetadataTarget, metadata: true }
-                                    ]
+                                delegate: ColumnLayout {
+                                    id: reviewTargetRow
 
-                                    delegate: RowLayout {
-                                        id: reviewTargetRow
-
-                                        required property var modelData
-
-                                        Layout.fillWidth: true
-                                        visible: !reviewTargetRow.modelData.metadata || root.hasMetadata
-                                        spacing: 8
-
-                                        Text {
-                                            Layout.preferredWidth: 112
-                                            color: "#A9A098"
-                                            font.pixelSize: 12
-                                            text: reviewTargetRow.modelData.label
-                                        }
-
-                                        Text {
-                                            Layout.fillWidth: true
-                                            color: "#E7E1D8"
-                                            elide: Text.ElideMiddle
-                                            font.family: "monospace"
-                                            font.pixelSize: 12
-                                            text: reviewTargetRow.modelData.value.length > 0 ? reviewTargetRow.modelData.value : qsTr("Missing")
-                                        }
-
-                                        Text {
-                                            color: reviewTargetRow.modelData.value.length > 0 && reviewTargetRow.modelData.ok ? "#78C88D" : "#F08A76"
-                                            font.pixelSize: 12
-                                            text: reviewTargetRow.modelData.value.length > 0 && reviewTargetRow.modelData.ok ? qsTr("Ready") : qsTr("Needs input")
-                                        }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                implicitHeight: reviewNotice.implicitHeight + 20
-                                radius: 8
-                                color: "#211914"
-                                border.color: "#49301F"
-                                border.width: 1
-
-                                Text {
-                                    id: reviewNotice
-
-                                    anchors.fill: parent
-                                    anchors.margins: 10
-                                    color: "#F2D8C7"
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                    text: root.hasMetadata ? qsTr("Metadata-backed definitions use typed serialization.") : qsTr("Fungible definitions use the standard Token Program fields.")
-                                }
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                visible: root.prepared || root.errorMessage.length > 0
-                                color: root.errorMessage.length > 0 ? "#F08A76" : "#78C88D"
-                                font.pixelSize: 13
-                                wrapMode: Text.Wrap
-                                text: root.errorMessage.length > 0 ? root.errorMessage : root.preparedMessage
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 8
-
-                                Button {
-                                    id: backToAccountsButton
-
-                                    objectName: "tokenBackToAccountsButton"
-
-                                    Layout.preferredWidth: 112
-                                    Layout.preferredHeight: 46
-                                    activeFocusOnTab: true
-                                    Accessible.name: qsTr("Back to account targets")
-                                    enabled: !root.prepared && !root.submitting
-                                    text: qsTr("Back")
-                                    onClicked: root.step = 1
-
-                                    contentItem: Text {
-                                        color: backToAccountsButton.enabled ? "#E7E1D8" : "#8E8780"
-                                        font.pixelSize: 14
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: backToAccountsButton.text
-                                    }
-
-                                    background: Rectangle {
-                                        radius: 8
-                                        color: "#101010"
-                                        border.color: backToAccountsButton.activeFocus ? "#FFB26B" : "#343434"
-                                        border.width: backToAccountsButton.activeFocus ? 2 : 1
-                                    }
-                                }
-
-                            Button {
-                                id: prepareButton
-
-                                objectName: "tokenPrepareButton"
+                                    required property var modelData
+                                    readonly property bool ready: reviewTargetRow.modelData.value.length > 0 && reviewTargetRow.modelData.ok
 
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 46
-                                    activeFocusOnTab: true
-                                    Accessible.name: qsTr("Create token definition")
-                                    enabled: root.canSubmit
-                                    text: root.submitting ? qsTr("Submitting…") : root.prepared ? qsTr("Transaction submitted") : !root.walletReady ? root.synchronizing ? qsTr("Synchronizing wallet…") : qsTr("Connect wallet to create") : root.canPrepare ? qsTr("Create token definition") : qsTr("Complete required fields")
-                                    onClicked: root.prepareDefinition()
+                                    visible: !reviewTargetRow.modelData.metadata || root.hasMetadata
+                                    spacing: Theme.spacing.tiny
 
-                                    contentItem: Text {
-                                        color: prepareButton.enabled ? "#FFFFFF" : root.prepared ? "#78C88D" : "#8E8780"
-                                        font.pixelSize: 15
-                                        font.weight: Font.DemiBold
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: prepareButton.text
+                                    KeyValue {
+                                        Layout.fillWidth: true
+                                        label: reviewTargetRow.modelData.label
+                                        value: reviewTargetRow.ready ? qsTr("Ready") : qsTr("Needs input")
+                                        valueColor: reviewTargetRow.ready ? Theme.palette.success : Theme.palette.error
                                     }
 
-                                    background: Rectangle {
-                                        radius: 8
-                                        color: prepareButton.enabled ? "#F26A21" : root.prepared ? "#183222" : "#282522"
-                                        border.color: prepareButton.activeFocus ? "#FFB26B" : prepareButton.enabled ? "#F26A21" : root.prepared ? "#39C06A" : "#3C3833"
-                                        border.width: prepareButton.activeFocus ? 2 : 1
+                                    LogosText {
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideMiddle
+                                        font.family: Theme.typography.mono
+                                        font.pixelSize: Theme.typography.secondaryText
+                                        color: reviewTargetRow.modelData.value.length > 0 ? Theme.palette.text : Theme.palette.textTertiary
+                                        text: reviewTargetRow.modelData.value.length > 0 ? reviewTargetRow.modelData.value : qsTr("Missing")
                                     }
                                 }
                             }
 
-                            Button {
+                            LogosNotice {
+                                Layout.fillWidth: true
+                                message: root.hasMetadata ? qsTr("Metadata-backed definitions use typed serialization.") : qsTr("Fungible definitions use the standard Token Program fields.")
+                            }
+
+                            LogosNotice {
+                                objectName: "tokenCreateResult"
+
+                                Layout.fillWidth: true
+                                severity: root.errorMessage.length > 0 ? LogosNotice.Error : root.prepared ? LogosNotice.Success : LogosNotice.Info
+                                message: root.errorMessage.length > 0 ? root.errorMessage : root.preparedMessage
+                                shown: root.prepared || root.errorMessage.length > 0
+                            }
+
+                            LogosButtonRow {
+                                Layout.fillWidth: true
+                                leftActions: [
+                                    LogosButton {
+                                        id: backToAccountsButton
+
+                                        objectName: "tokenBackToAccountsButton"
+
+                                        Accessible.name: qsTr("Back to account targets")
+                                        enabled: !root.prepared && !root.submitting
+                                        text: qsTr("Back")
+                                        onClicked: root.step = 1
+                                    }
+                                ]
+                                rightActions: [
+                                    LogosButton {
+                                        id: prepareButton
+
+                                        objectName: "tokenPrepareButton"
+
+                                        variant: LogosButton.Variant.Primary
+                                        Accessible.name: qsTr("Create token definition")
+                                        enabled: root.canSubmit
+                                        text: root.submitting ? qsTr("Submitting…") : root.prepared ? qsTr("Transaction submitted") : !root.walletReady ? root.synchronizing ? qsTr("Synchronizing wallet…") : qsTr("Connect wallet to create") : root.canPrepare ? qsTr("Create token definition") : qsTr("Complete required fields")
+                                        onClicked: root.prepareDefinition()
+                                    }
+                                ]
+                            }
+
+                            LogosButton {
                                 id: inspectButton
 
                                 objectName: "tokenInspectButton"
 
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 42
                                 visible: root.prepared
-                                activeFocusOnTab: true
                                 Accessible.name: qsTr("Inspect token definition")
                                 text: qsTr("Open in Inspect")
                                 onClicked: root.requestInspect()
-
-                                contentItem: Text {
-                                    color: "#F2D8C7"
-                                    font.pixelSize: 14
-                                    font.weight: Font.DemiBold
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    text: inspectButton.text
-                                }
-
-                                background: Rectangle {
-                                    radius: 8
-                                    color: "#211914"
-                                    border.color: inspectButton.activeFocus ? "#FFB26B" : "#49301F"
-                                    border.width: inspectButton.activeFocus ? 2 : 1
-                                }
                             }
 
-                            Button {
+                            LogosButton {
                                 id: createAnotherButton
 
                                 objectName: "tokenCreateAnotherButton"
 
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 42
                                 visible: root.prepared
-                                activeFocusOnTab: true
                                 Accessible.name: qsTr("Create another token definition")
                                 text: qsTr("Create another")
                                 onClicked: root.startOver()
-
-                                contentItem: Text {
-                                    color: "#F2D8C7"
-                                    font.pixelSize: 14
-                                    font.weight: Font.DemiBold
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    text: createAnotherButton.text
-                                }
-
-                                background: Rectangle {
-                                    radius: 8
-                                    color: "#211914"
-                                    border.color: createAnotherButton.activeFocus ? "#FFB26B" : "#49301F"
-                                    border.width: createAnotherButton.activeFocus ? 2 : 1
-                                }
                             }
                         }
                     }
                 }
 
-                Rectangle {
+                side: LogosFrame {
                     id: summaryPanel
 
-                    Layout.alignment: Qt.AlignTop
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: stage.columnCount === 2 ? 300 : 0
-                    Layout.maximumWidth: 1120
-                    implicitHeight: summaryContent.implicitHeight + 32
-                    radius: 16
-                    color: "#181818"
-                    border.color: "#303030"
-                    border.width: 1
+                    padding: Theme.spacing.large
+                    radius: Theme.spacing.radiusXlarge
+                    backgroundColor: Theme.palette.backgroundTertiary
+                    borderColor: Theme.palette.borderSubtle
 
                     ColumnLayout {
                         id: summaryContent
 
-                        anchors.fill: parent
-                        anchors.margins: 16
-                        spacing: 12
+                        width: parent.width
+                        spacing: Theme.spacing.medium
 
-                        Text {
-                            color: "#E7E1D8"
-                            font.pixelSize: 18
-                            font.weight: Font.DemiBold
+                        LogosText {
+                            Layout.fillWidth: true
+                            font.pixelSize: Theme.typography.subtitleText
+                            font.weight: Theme.typography.weightBold
+                            wrapMode: Text.Wrap
                             text: qsTr("Definition summary")
                         }
 
-                        Rectangle {
+                        LogosItemLayout {
                             Layout.fillWidth: true
-                            implicitHeight: summaryHeadline.implicitHeight + 20
-                            radius: 10
-                            color: root.isFungible ? "#211914" : "#182534"
-                            border.color: root.isFungible ? "#49301F" : "#31435D"
-                            border.width: 1
 
-                            ColumnLayout {
-                                id: summaryHeadline
+                            leading: KindBadge {
+                                fungible: root.isFungible
+                                text: root.isFungible ? qsTr("Fungible") : qsTr("Non-fungible")
+                            }
 
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                spacing: 5
-
-                                Text {
-                                    color: root.isFungible ? "#F2D8C7" : "#BFD8F4"
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                    text: root.isFungible ? qsTr("Fungible") : qsTr("Non-fungible")
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    color: "#E7E1D8"
-                                    elide: Text.ElideRight
-                                    font.pixelSize: 18
-                                    font.weight: Font.DemiBold
-                                    text: nameField.text.length > 0 ? nameField.text : qsTr("Untitled definition")
-                                }
+                            LogosText {
+                                elide: Text.ElideRight
+                                font.pixelSize: Theme.typography.subtitleText
+                                font.weight: Theme.typography.weightBold
+                                text: nameField.text.length > 0 ? nameField.text : qsTr("Untitled definition")
                             }
                         }
 
-                        ColumnLayout {
+                        KeyValue {
                             Layout.fillWidth: true
-                            spacing: 8
-
-                            RowLayout {
-                                Layout.fillWidth: true
-
-                                Text {
-                                    color: "#A9A098"
-                                    font.pixelSize: 12
-                                    text: root.supplyLabel
-                                }
-
-                                Item {
-                                    Layout.fillWidth: true
-                                }
-
-                                Text {
-                                    color: root.validSupply ? "#E7E1D8" : "#F08A76"
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
-                                    text: root.supplyValue
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-
-                                Text {
-                                    color: "#A9A098"
-                                    font.pixelSize: 12
-                                    text: root.isFungible ? qsTr("Authority") : qsTr("Printing")
-                                }
-
-                                Item {
-                                    Layout.fillWidth: true
-                                }
-
-                                Text {
-                                    Layout.maximumWidth: 170
-                                    color: "#E7E1D8"
-                                    elide: Text.ElideRight
-                                    font.pixelSize: 12
-                                    text: root.authorityValue
-                                    horizontalAlignment: Text.AlignRight
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-
-                                Text {
-                                    color: "#A9A098"
-                                    font.pixelSize: 12
-                                    text: qsTr("Metadata")
-                                }
-
-                                Item {
-                                    Layout.fillWidth: true
-                                }
-
-                                Text {
-                                    color: "#E7E1D8"
-                                    font.pixelSize: 12
-                                    text: root.hasMetadata ? root.metadataStandard === 0 ? qsTr("Simple") : qsTr("Expanded") : qsTr("Not included")
-                                }
-                            }
+                            label: root.supplyLabel
+                            value: root.supplyValue
+                            valueColor: root.validSupply ? Theme.palette.text : Theme.palette.error
                         }
 
-                        Rectangle {
+                        KeyValue {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 1
-                            color: "#303030"
+                            label: root.isFungible ? qsTr("Authority") : qsTr("Printing")
+                            value: root.authorityValue
+                            valueElide: Text.ElideMiddle
                         }
 
-                        Text {
-                            color: "#E7E1D8"
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
-                            text: qsTr("Readiness")
-                        }
-
-                        RowLayout {
+                        KeyValue {
                             Layout.fillWidth: true
-                            spacing: 8
-
-                            Rectangle {
-                                Layout.preferredWidth: 28
-                                Layout.preferredHeight: 28
-                                radius: 14
-                                color: root.validTargetCount === root.targetCount ? "#183222" : "#332521"
-                                border.color: root.validTargetCount === root.targetCount ? "#39C06A" : "#D85F4B"
-                                border.width: 1
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    color: root.validTargetCount === root.targetCount ? "#78C88D" : "#F08A76"
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                    text: root.validTargetCount === root.targetCount ? qsTr("OK") : qsTr("!")
-                                }
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-
-                                Text {
-                                    color: "#E7E1D8"
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
-                                    text: root.validTargetCount === root.targetCount ? qsTr("All targets look valid") : qsTr("%1 of %2 targets ready").arg(root.validTargetCount).arg(root.targetCount)
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    color: "#A9A098"
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                    text: root.step === 0 ? qsTr("Account targets appear next.") : root.step === 1 ? qsTr("Review unlocks when every target is valid.") : root.prepared ? qsTr("Transaction submitted to the Token Program.") : qsTr("Ready for final review.")
-                                }
-                            }
+                            label: qsTr("Metadata")
+                            value: root.hasMetadata ? root.metadataStandard === 0 ? qsTr("Simple") : qsTr("Expanded") : qsTr("Not included")
                         }
 
-                        Button {
+                        Divider {}
+
+                        LogosNotice {
+                            Layout.fillWidth: true
+                            severity: root.validTargetCount === root.targetCount ? LogosNotice.Success : LogosNotice.Warning
+                            title: root.validTargetCount === root.targetCount ? qsTr("All targets look valid") : qsTr("%1 of %2 targets ready").arg(root.validTargetCount).arg(root.targetCount)
+                            message: root.step === 0 ? qsTr("Account targets appear next.") : root.step === 1 ? qsTr("Review unlocks when every target is valid.") : root.prepared ? qsTr("Transaction submitted to the Token Program.") : qsTr("Ready for final review.")
+                        }
+
+                        LogosButton {
                             id: summaryContinueButton
 
                             objectName: "tokenSummaryContinueButton"
 
                             Layout.fillWidth: true
-                            Layout.preferredHeight: visible ? 46 : 0
-                            visible: root.step === 0 && stage.columnCount === 2
-                            activeFocusOnTab: true
+                            visible: root.step === 0 && stage.sideBySide
+                            variant: LogosButton.Variant.Primary
                             Accessible.name: qsTr("Continue to account targets")
                             enabled: root.canContinue
                             text: root.canContinue ? qsTr("Continue to account targets") : qsTr("Complete required fields")
                             onClicked: root.step = 1
-
-                            contentItem: Text {
-                                color: summaryContinueButton.enabled ? "#FFFFFF" : "#8E8780"
-                                font.pixelSize: 14
-                                font.weight: Font.DemiBold
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                text: summaryContinueButton.text
-                            }
-
-                            background: Rectangle {
-                                radius: 8
-                                color: summaryContinueButton.enabled ? "#F26A21" : "#282522"
-                                border.color: summaryContinueButton.activeFocus ? "#FFB26B" : summaryContinueButton.enabled ? "#F26A21" : "#3C3833"
-                                border.width: summaryContinueButton.activeFocus ? 2 : 1
-                            }
                         }
-
                     }
                 }
             }

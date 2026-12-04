@@ -19,7 +19,6 @@
 #include "RegistryLoader.h"
 #include "SwapConfirmation.h"
 #include "WalletController.h"
-#include "logos_api.h"
 #include "logos_sdk.h"
 
 namespace {
@@ -36,16 +35,19 @@ bool walletReady(const AmmUiBackend& backend)
 }
 }
 
-AmmUiBackend::AmmUiBackend(LogosAPI* logosAPI, QObject* parent)
+AmmUiBackend::AmmUiBackend(QObject* parent)
     : AmmUiBackendSimpleSource(parent),
-      m_logosAPI(logosAPI ? logosAPI : new LogosAPI("amm_ui", this)),
-      m_logos(std::make_unique<LogosModules>(m_logosAPI)),
-      m_wallet(std::make_unique<LogosWalletProvider>(m_logosAPI)),
-      m_walletController(std::make_unique<WalletController>(
-          *m_wallet, QStringLiteral("AmmUI"))),
       m_registry(std::make_unique<RegistryLoader>())
 {
     setWalletStateReady(false);
+}
+
+void AmmUiBackend::onContextReady()
+{
+    m_logos = &modules();
+    m_wallet = std::make_unique<LogosWalletProvider>(m_logos);
+    m_walletController = std::make_unique<WalletController>(*m_wallet, QStringLiteral("AmmUI"));
+    migrateLegacyCustomTokens();
 
     // Whenever the known-tokens / known-pools snapshot refreshes: adopt the active
     // network's AMM program id on the module (empty ⇒ falls back to AMM_PROGRAM_ID)
@@ -512,11 +514,35 @@ QString AmmUiBackend::customTokenStorePath() const
     const QByteArray env = qgetenv("CUSTOM_TOKEN_CONFIG");
     if (!env.isEmpty())
         return QString::fromLocal8Bit(env);
-    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    const QString dir = !appData.isEmpty()
-        ? appData
+    const QString data = QString::fromStdString(instancePersistencePath());
+    const QString dir = !data.isEmpty()
+        ? data
         : QDir(QDir::homePath()).filePath(QStringLiteral(".logos-amm"));
     return QDir(dir).filePath(QStringLiteral("amm-custom-tokens.json"));
+}
+
+void AmmUiBackend::migrateLegacyCustomTokens()
+{
+    if (!qEnvironmentVariableIsEmpty("CUSTOM_TOKEN_CONFIG"))
+        return;
+    // Where the ui-host backend kept them: that process's AppDataLocation,
+    // "Logos/ui-host" (the roaming folder on Windows).
+#ifdef Q_OS_WIN
+    const QString base = qEnvironmentVariable("APPDATA");
+#else
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+#endif
+    if (base.isEmpty())
+        return;
+    const QString legacy = QDir(base).filePath(QStringLiteral("Logos/ui-host/amm-custom-tokens.json"));
+    const QString path = customTokenStorePath();
+    // Not through a link: only the file the old backend wrote.
+    if (QFile::exists(path) || !QFileInfo(legacy).isFile() || QFileInfo(legacy).isSymLink())
+        return;
+    // Copied, not moved: an older version still reads the old one.
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    if (!QFile::copy(legacy, path))
+        qWarning() << "amm_ui: could not copy the custom tokens from" << legacy;
 }
 
 QStringList AmmUiBackend::loadCustomTokenIds() const

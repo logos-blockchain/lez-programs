@@ -4,9 +4,12 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Controls
+
 import "../components/liquidity"
+import "../components/shared"
 import "../components/liquidity/AmountMath.js" as AmountMath
-import "../components/shared/TokenVisuals.js" as TokenVisuals
 
 // The wallet's liquidity positions. The program has no "list my positions" read
 // and an LP definition id can't be reversed back to its pool, so positions are
@@ -24,7 +27,7 @@ Item {
     property var backend: null
     property var runtime: null
 
-    readonly property int pageMargin: width < 640 ? 16 : 24
+    readonly property int pageMargin: Theme.pageMargin(width)
     readonly property int contentMaxWidth: 760
 
     // One entry per pool the wallet holds LP tokens for; see buildPosition().
@@ -276,15 +279,13 @@ Item {
         flickableDirection: Flickable.VerticalFlick
         boundsBehavior: Flickable.StopAtBounds
 
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AsNeeded
-        }
+        ScrollBar.vertical: LogosScrollBar {}
 
         Item {
             id: pageContent
 
             x: Math.max(root.pageMargin, (scroll.width - width) / 2)
-            y: root.width < 640 ? 24 : 40
+            y: root.pageMargin
             width: Math.max(0, Math.min(root.contentMaxWidth,
                                         scroll.width - root.pageMargin * 2))
             implicitHeight: contentColumn.implicitHeight
@@ -293,24 +294,24 @@ Item {
                 id: contentColumn
 
                 width: parent.width
-                spacing: 24
+                spacing: Theme.spacing.xlarge
 
                 Column {
                     width: parent.width
-                    spacing: 6
+                    spacing: Theme.spacing.small
 
-                    Text {
+                    LogosText {
                         text: qsTr("Positions")
                         color: theme.colors.textPrimary
-                        font.pixelSize: 30
-                        font.weight: Font.Bold
+                        font.pixelSize: Theme.typography.pageTitleText
+                        font.weight: Theme.typography.weightBold
                     }
 
-                    Text {
+                    LogosText {
                         width: parent.width
                         text: qsTr("Your share of each pool, from the LP tokens in your wallet.")
                         color: theme.colors.textSecondary
-                        font.pixelSize: 13
+                        font.pixelSize: Theme.typography.primaryText
                         wrapMode: Text.Wrap
                     }
                 }
@@ -323,9 +324,9 @@ Item {
                     implicitHeight: !root.showEmptyState && !root.loading
                                     ? listContent.implicitHeight : 144
                     color: theme.colors.cardBg
-                    radius: 16
+                    radius: Theme.spacing.radiusXlarge
                     border.color: theme.colors.border
-                    border.width: 1
+                    border.width: Theme.size.borderWidth
 
                     Column {
                         id: listContent
@@ -335,32 +336,32 @@ Item {
 
                         Item {
                             width: parent.width
-                            height: 48
+                            height: Theme.size.touchTarget
 
-                            Text {
+                            LogosText {
                                 anchors.left: parent.left
-                                anchors.leftMargin: 20
+                                anchors.leftMargin: Theme.spacing.xlarge
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("Position")
                                 color: theme.colors.textSecondary
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
+                                font.pixelSize: Theme.typography.secondaryText
+                                font.weight: Theme.typography.weightBold
                             }
 
-                            Text {
+                            LogosText {
                                 anchors.right: parent.right
-                                anchors.rightMargin: 20
+                                anchors.rightMargin: Theme.spacing.xlarge
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("Pool share")
                                 color: theme.colors.textSecondary
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
+                                font.pixelSize: Theme.typography.secondaryText
+                                font.weight: Theme.typography.weightBold
                             }
                         }
 
                         Rectangle {
                             width: parent.width
-                            height: 1
+                            height: Theme.size.borderWidth
                             color: theme.colors.divider
                         }
 
@@ -376,11 +377,11 @@ Item {
 
                         Item {
                             width: parent.width
-                            height: 8
+                            height: Theme.spacing.small
                         }
                     }
 
-                    Text {
+                    LogosText {
                         id: emptyState
 
                         objectName: "positionsListEmptyState"
@@ -390,7 +391,7 @@ Item {
                         text: root.loading ? qsTr("Loading positions…") : root.emptyStateText()
                         color: root.loadError.length > 0 && !root.loading
                                ? theme.colors.error : theme.colors.textSecondary
-                        font.pixelSize: 14
+                        font.pixelSize: Theme.typography.primaryText
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                     }
@@ -398,12 +399,12 @@ Item {
 
                 // Only pools the app knows about can be matched, so a missing
                 // position is a config gap rather than a missing balance.
-                Text {
+                LogosText {
                     width: parent.width
                     visible: root.walletOpen && !root.loading
                     text: qsTr("Positions are matched against the pools in the app's pool config.")
                     color: theme.colors.textPlaceholder
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.typography.secondaryText
                     wrapMode: Text.Wrap
                 }
             }
@@ -428,7 +429,8 @@ Item {
                                                  .arg(root.amountText(position.amountB))
                                                  .arg(String(position.tokenB || ""))
 
-        height: 76
+        implicitHeight: Math.max(Theme.size.touchTarget, rowContent.implicitHeight + 2 * Theme.spacing.large)
+        height: implicitHeight
         activeFocusOnTab: true
 
         Accessible.role: Accessible.Button
@@ -466,82 +468,59 @@ Item {
         }
 
         RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 20
-            anchors.rightMargin: 20
-            spacing: 12
+            id: rowContent
 
-            Item {
-                Layout.preferredWidth: 46
-                Layout.preferredHeight: 30
-                Accessible.ignored: true
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Theme.spacing.xlarge
+            anchors.rightMargin: Theme.spacing.xlarge
+            spacing: Theme.spacing.medium
 
-                TokenAvatar {
-                    x: 0
-                    y: 1
-                    symbol: String(row.position.tokenA || "")
-                    z: 1
-                }
-
-                TokenAvatar {
-                    x: 18
-                    y: 1
-                    symbol: String(row.position.tokenB || "")
-                }
+            TokenPairAvatars {
+                theme: theme
+                symbolA: String(row.position.tokenA || "")
+                symbolB: String(row.position.tokenB || "")
             }
 
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 2
+                spacing: Theme.spacing.tiny
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: Theme.spacing.small
 
-                    Text {
+                    LogosText {
                         text: row.pairText
                         color: theme.colors.textPrimary
-                        font.pixelSize: 16
-                        font.weight: Font.Medium
+                        font.pixelSize: Theme.typography.subtitleText
+                        font.weight: Theme.typography.weightMedium
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                         Layout.preferredWidth: implicitWidth
                     }
 
-                    Rectangle {
-                        Layout.preferredWidth: feePillText.implicitWidth + 16
-                        Layout.preferredHeight: 22
-                        radius: 6
-                        color: theme.colors.inputBg
-                        border.color: theme.colors.borderStrong
-                        border.width: 1
-
-                        Text {
-                            id: feePillText
-
-                            anchors.centerIn: parent
-                            text: row.feeText
-                            color: theme.colors.textSecondary
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                        }
+                    LogosBadge {
+                        text: row.feeText
+                        color: theme.colors.textSecondary
                     }
                 }
 
-                Text {
+                LogosText {
                     Layout.fillWidth: true
                     text: row.underlyingText
                     color: theme.colors.textSecondary
-                    font.pixelSize: 12
-                    elide: Text.ElideRight
+                    font.pixelSize: Theme.typography.secondaryText
+                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                 }
             }
 
-            Text {
+            LogosText {
                 text: row.shareText
                 color: theme.colors.textPrimary
-                font.pixelSize: 14
-                font.weight: Font.Medium
+                font.pixelSize: Theme.typography.primaryText
+                font.weight: Theme.typography.weightMedium
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight
             }
@@ -552,31 +531,8 @@ Item {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             visible: row.showDivider
-            height: 1
+            height: Theme.size.borderWidth
             color: theme.colors.divider
-        }
-    }
-
-    component TokenAvatar: Rectangle {
-        id: avatar
-
-        required property string symbol
-
-        width: 28
-        height: 28
-        radius: 14
-        color: TokenVisuals.colorFor(symbol)
-        border.color: theme.colors.cardBg
-        border.width: 2
-        Accessible.ignored: true
-
-        Text {
-            anchors.centerIn: parent
-            text: TokenVisuals.letterFor(avatar.symbol)
-            color: "#FFFFFF"
-            font.pixelSize: 10
-            font.weight: Font.Bold
-            Accessible.ignored: true
         }
     }
 }
