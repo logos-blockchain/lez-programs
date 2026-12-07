@@ -198,7 +198,8 @@ pub struct PriceObservations {
     pub window_duration: u64,
     /// Index of the *next* slot to write (wraps at `OBSERVATIONS_CAPACITY`).
     pub write_index: u32,
-    /// Total entries ever appended (never resets; tells a partial buffer from a full one).
+    /// Entries appended since the buffer started; tells a partial buffer from a full one.
+    /// Dropping entries dated after the clock lowers it to the entries kept.
     pub total_entries: u64,
     /// The tick most recently *recorded*: the clamped value, not the source's raw tick.
     ///
