@@ -6,9 +6,10 @@ syntax, and the complete module build.
 ## Commands
 
 `make test-apps` runs the wallet, AMM and token C++ and QML tests without
-building the app (set `LOGOS_DESIGN_SYSTEM_QML` to the design system's `src/qml`
-to skip fetching it). The commands below also cover the Rust client and the full
-module build.
+building the app, the QML tests once against Basecamp 0.4.0's design system and
+once against a newer one (set `LOGOS_DESIGN_SYSTEM_QML` to design systems'
+`src/qml` directories, separated by colons, to skip fetching them). The commands
+below also cover the Rust client and the full module build.
 
 Run from the repository root:
 
