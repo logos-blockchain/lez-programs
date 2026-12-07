@@ -548,6 +548,65 @@ fn a_publish_after_a_clock_step_back_drops_the_future_entry() {
     assert_eq!(price.price, tick_to_oracle_price(0));
 }
 
+#[test]
+fn a_price_published_in_the_future_is_replaced_once_the_clock_is_honest() {
+    let source = Source::new(1);
+    let mut chain = Chain::with_window(&source, ONE);
+    let t = source.current_tick();
+    chain.tick(T0 + 1_000);
+    chain.record(t).expect("the record succeeds");
+    chain.tick(FAR_FUTURE);
+    chain
+        .record(t)
+        .expect("the record at the future block succeeds");
+    chain
+        .publish(t)
+        .expect("the publish at the future block succeeds");
+    assert_eq!(chain.price(price_id(t)).timestamp, FAR_FUTURE);
+    chain.tick(T0 + 2_000);
+
+    let events = chain.publish(t).expect("the publish succeeds");
+
+    let price = chain.price(price_id(t));
+    assert_eq!(price.timestamp, T0 + 2_000, "the future price is replaced");
+    assert_eq!(
+        events_of::<Published>(&events),
+        vec![Published {
+            oracle_price: price_id(t),
+            window_duration: WINDOW,
+            price: price.price,
+            timestamp: T0 + 2_000,
+        }]
+    );
+    assert_eq!(
+        newest(&chain.observations(observations_id(t))),
+        (T0 + 1_000, 0),
+        "the re-anchor is no longer reverted with the publish"
+    );
+}
+
+#[test]
+fn a_window_opened_in_the_future_recovers_once_the_clock_is_honest() {
+    let source = Source::new(1);
+    let mut chain = Chain::new();
+    chain.create(&source, ONE).expect("creation succeeds");
+    let t = source.current_tick();
+    chain.tick(FAR_FUTURE);
+    chain.open_window(&source).expect("the window opens");
+    assert_eq!(chain.price(price_id(t)).timestamp, FAR_FUTURE);
+
+    chain.tick(T0 + 1_000);
+    chain.record(t).expect("the record restarts the buffer");
+    chain.tick(T0 + 2_000);
+    chain.record(t).expect("the record succeeds");
+    chain.publish(t).expect("the publish succeeds");
+
+    let observations = chain.observations(observations_id(t));
+    assert_eq!(observations.total_entries, 2);
+    assert_eq!(newest(&observations), (T0 + 2_000, 0));
+    assert_eq!(chain.price(price_id(t)).timestamp, T0 + 2_000);
+}
+
 // ── Who may send what ────────────────────────────────────────────────────────────
 
 #[test]

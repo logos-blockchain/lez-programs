@@ -156,6 +156,9 @@ pub(crate) fn twap(
 
 /// At the price actor, from its observations actor. `current_tick` and `window_duration` derive
 /// both actors' addresses, so the price actor holds only the price.
+///
+/// The new price replaces the stored one whatever their timestamps: an older `now` means the
+/// clock stepped back, and refusing would keep a price stamped in the future for good.
 pub(crate) fn set_price(
     input: &ReceiveInput,
     from: Actor,
@@ -174,10 +177,6 @@ pub(crate) fn set_price(
     assert!(
         from.account_id == compute_price_observations_pda(oracle, current_tick, window_duration),
         "sender is not this window's observations actor"
-    );
-    assert!(
-        now >= state.timestamp,
-        "a price can't be older than the one it replaces"
     );
     state.price = price;
     state.timestamp = now;
@@ -497,9 +496,24 @@ mod tests {
         }
 
         #[test]
-        #[should_panic(expected = "a price can't be older than the one it replaces")]
-        fn an_older_price_panics() {
-            let _ = set_price(&price(ONE, 3_000), ONE << 1, 2_999);
+        fn an_older_price_replaces_the_stored_one() {
+            let response = set_price(&price(ONE, 3_000), ONE << 1, 2_999);
+            let expected = write(&price(ONE << 1, 2_999)).event(
+                Published {
+                    oracle_price: price_id(),
+                    window_duration: WINDOW,
+                    price: ONE << 1,
+                    timestamp: 2_999,
+                }
+                .to_program_event(),
+            );
+            assert_eq!(response, expected);
+        }
+
+        #[test]
+        fn a_price_stamped_in_the_future_is_replaced() {
+            let response = set_price(&price(ONE, u64::MAX), ONE << 1, 3_000);
+            assert_eq!(written(&response), price(ONE << 1, 3_000));
         }
 
         #[test]
