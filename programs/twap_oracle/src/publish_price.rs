@@ -16,12 +16,13 @@ use twap_oracle_core::{
     compute_oracle_price_account_pda, compute_price_observations_pda,
     event::{OracleEvent as _, Published},
     tick_to_oracle_price, CurrentTickState, Internal, OracleState, Pending, PriceObservations,
-    MAX_TAIL_INTERVALS, MAX_TICK_DELTA, OBSERVATIONS_CAPACITY,
+    MAX_TAIL_INTERVALS, MAX_TICK_DELTA,
 };
 
 use crate::{
-    assert_root, clock::read_clock, current_tick_state, min_interval, newest_index,
-    observations_actor, observations_state, oracle_actor, price_state, write,
+    assert_root, clock::read_clock, current_tick_state, drop_future_entries, min_interval,
+    newest_index, observations_actor, observations_state, oldest_index, oracle_actor, price_state,
+    write,
 };
 
 /// At the current-tick actor, as the root message.
@@ -49,8 +50,9 @@ pub(crate) fn finish(
         .send_sync(observations_actor(input, window_duration), &message)
 }
 
-/// At the observations actor, from its current-tick actor. With fewer than two entries there is
-/// no average yet, and nothing is sent.
+/// At the observations actor, from its current-tick actor. Entries dated after `now` are dropped
+/// first and the buffer written back. With fewer than two entries there is no average yet, and
+/// nothing is sent.
 pub(crate) fn compute_price(
     input: &ReceiveInput,
     from: Actor,
@@ -58,34 +60,43 @@ pub(crate) fn compute_price(
     last_updated: u64,
     now: u64,
 ) -> Response {
-    let observations = observations_state(input);
+    let mut observations = observations_state(input);
     assert!(
         from.account_id == observations.current_tick,
         "sender is not this window's current-tick actor"
     );
-    let Some(twap_tick) = twap(&observations, tick, last_updated, now) else {
-        return Response::keep_state();
+    let reanchored = drop_future_entries(&mut observations, now);
+    let twap_tick = twap(&observations, tick, last_updated, now);
+    let (current_tick, window_duration) = (observations.current_tick, observations.window_duration);
+    let response = if reanchored {
+        write(OracleState::PriceObservations(observations))
+    } else {
+        Response::keep_state()
+    };
+    let Some(twap_tick) = twap_tick else {
+        return response;
     };
     let price_actor = oracle_actor(
         input,
         compute_oracle_price_account_pda(
             input.receiver.program_account_id,
-            observations.current_tick,
-            observations.window_duration,
+            current_tick,
+            window_duration,
         ),
     );
-    Response::keep_state().send_sync(
+    response.send_sync(
         price_actor,
         &Internal::SetPrice {
-            current_tick: observations.current_tick,
-            window_duration: observations.window_duration,
+            current_tick,
+            window_duration,
             price: tick_to_oracle_price(twap_tick),
             now,
         },
     )
 }
 
-/// The TWAP tick over `[oldest entry, now]`, or `None` with fewer than two entries.
+/// The TWAP tick over `[oldest entry, now]`, or `None` with fewer than two entries. Expects no
+/// entry dated after `now`: [`compute_price`] drops them first.
 pub(crate) fn twap(
     observations: &PriceObservations,
     tick: i32,
@@ -97,14 +108,9 @@ pub(crate) fn twap(
     }
     // Each buffer is calibrated to its window by the sampling interval, so the oldest entry is
     // the window's start: slot 0 until the buffer fills, then the slot about to be overwritten.
-    let oldest_index = if observations.total_entries >= u64::from(OBSERVATIONS_CAPACITY) {
-        usize::try_from(observations.write_index).expect("write_index fits in usize")
-    } else {
-        0
-    };
     let t1 = observations
         .entries
-        .get(oldest_index)
+        .get(oldest_index(observations))
         .expect("oldest index is within bounds");
     let t2 = observations
         .entries
@@ -113,7 +119,7 @@ pub(crate) fn twap(
 
     assert!(
         now >= t2.timestamp,
-        "clock is behind the newest observation"
+        "clock is behind the newest observation; drop the future entries first"
     );
     let max_tail_ms = min_interval(observations.window_duration).saturating_mul(MAX_TAIL_INTERVALS);
     assert!(
@@ -285,6 +291,36 @@ mod tests {
         }
 
         #[test]
+        fn a_future_entry_is_dropped_written_back_and_the_twap_sent() {
+            let pre = observations_at(&[(1_000, 0), (3_000, 200_000), (u64::MAX, 7)], 100);
+            let response = compute_price(&pre, 100, 0, 3_000);
+            assert_eq!(
+                response,
+                write(&observations_at(&[(1_000, 0), (3_000, 200_000)], 100)).send_sync(
+                    oracle(price_id()),
+                    &set_price_message(tick_to_oracle_price(100), 3_000)
+                )
+            );
+        }
+
+        #[test]
+        fn a_buffer_entirely_after_now_restarts_and_sends_nothing() {
+            let pre = observations_at(&[(10_000, 0), (20_000, 7)], 42);
+            assert_eq!(
+                compute_price(&pre, 0, 0, 3_000),
+                write(&observations_at(&[(3_000, 0)], 42))
+            );
+        }
+
+        #[test]
+        #[should_panic(expected = "observations are stale; call RecordTick before publishing")]
+        fn a_re_anchor_onto_a_stale_entry_is_still_refused() {
+            let pre = observations_at(&[(1_000, 0), (2_000, 0), (u64::MAX, 7)], 0);
+            let now = 2_000 + MIN_INTERVAL * MAX_TAIL_INTERVALS + 1;
+            let _ = compute_price(&pre, 0, 0, now);
+        }
+
+        #[test]
         #[should_panic(expected = "sender is not this window's current-tick actor")]
         fn another_current_tick_actor_cannot_publish() {
             let _ = run(
@@ -412,7 +448,9 @@ mod tests {
         }
 
         #[test]
-        #[should_panic(expected = "clock is behind the newest observation")]
+        #[should_panic(
+            expected = "clock is behind the newest observation; drop the future entries first"
+        )]
         fn a_clock_behind_the_newest_entry_panics() {
             let observations = buffer(&[(1_000, 0), (2_000, 0)], 0);
             let _ = twap(&observations, 0, 0, 1_999);

@@ -18,8 +18,8 @@ use lee_core::{
 };
 pub use twap_oracle_core as core;
 use twap_oracle_core::{
-    compute_price_observations_pda, CurrentTickState, Internal, Message, OraclePrice, OracleState,
-    PriceObservations, PriceSource, ReadPrice, OBSERVATIONS_CAPACITY,
+    compute_price_observations_pda, CurrentTickState, Internal, Message, ObservationEntry,
+    OraclePrice, OracleState, PriceObservations, PriceSource, ReadPrice, OBSERVATIONS_CAPACITY,
 };
 
 mod clock;
@@ -206,4 +206,63 @@ fn newest_index(observations: &PriceObservations) -> usize {
     write_index
         .checked_sub(1)
         .unwrap_or_else(|| capacity().checked_sub(1).expect("capacity is non-zero"))
+}
+
+/// The index of the oldest entry: slot 0 until the buffer fills, then the slot about to be
+/// overwritten.
+fn oldest_index(observations: &PriceObservations) -> usize {
+    if observations.total_entries >= u64::from(OBSERVATIONS_CAPACITY) {
+        usize::try_from(observations.write_index).expect("write_index fits in usize")
+    } else {
+        0
+    }
+}
+
+/// Drops the entries dated after `now` and returns whether any were dropped.
+///
+/// A clock behind the newest entry means one of the two is wrong, and the oracle can't tell
+/// which. Refusing would freeze the feed for as long as the clock stays behind, forever after a
+/// far-future block, so the buffer re-anchors at the clock. The kept entries are compacted
+/// oldest-first from slot 0, so the buffer reads as partial; `last_recorded_tick` is kept. If
+/// every entry is dated after `now`, the buffer restarts with one entry at `now`.
+fn drop_future_entries(observations: &mut PriceObservations, now: u64) -> bool {
+    let newest = observations
+        .entries
+        .get(newest_index(observations))
+        .expect("newest index is within bounds");
+    if newest.timestamp <= now {
+        return false;
+    }
+
+    let stored = usize::try_from(observations.total_entries)
+        .unwrap_or(usize::MAX)
+        .min(capacity());
+    let oldest = oldest_index(observations);
+    observations.entries.rotate_left(oldest);
+    // Stored timestamps strictly increase, so the entries dated after `now` are a suffix.
+    let kept = observations
+        .entries
+        .iter()
+        .take(stored)
+        .take_while(|entry| entry.timestamp <= now)
+        .count();
+    for entry in observations.entries.iter_mut().skip(kept) {
+        *entry = ObservationEntry::default();
+    }
+    let kept = if kept == 0 {
+        *observations
+            .entries
+            .first_mut()
+            .expect("capacity is non-zero") = ObservationEntry {
+            timestamp: now,
+            tick_cumulative: 0,
+        };
+        1
+    } else {
+        kept
+    };
+    // At least one entry was dropped, so `kept < capacity` and the write index doesn't wrap.
+    observations.write_index = u32::try_from(kept).expect("kept fits in u32");
+    observations.total_entries = u64::try_from(kept).expect("kept fits in u64");
+    true
 }
