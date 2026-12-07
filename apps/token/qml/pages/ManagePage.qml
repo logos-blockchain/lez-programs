@@ -383,7 +383,6 @@ Item {
                                 Layout.fillWidth: true
                                 title: definitionRow.modelData.name
                                 subtitle: root.store ? root.store.shortAddress(definitionRow.modelData.definitionId) : definitionRow.modelData.definitionId
-                                subtitleElide: Text.ElideMiddle
                                 value: root.sourceLabel(definitionRow.modelData)
                                 selected: root.isSelected(definitionRow.modelData)
                                 showChevron: !workbench.twoPane
@@ -400,6 +399,13 @@ Item {
                                 }
 
                                 onClicked: definitionRow.inspectDefinition()
+                                // The address keeps both ends. subtitleElide is new in design system f202b70:
+                                // on Basecamp 0.4.0's (b632215) the row elides at the right instead of failing to load.
+                                Component.onCompleted: {
+                                    const elide = "subtitleElide";
+                                    if (elide in definitionRow)
+                                        definitionRow[elide] = Text.ElideMiddle;
+                                }
                             }
                         }
                     }
