@@ -960,6 +960,64 @@ fn donations_are_synchronized_and_oracle_feeds_use_pool_prices() {
 }
 
 #[test]
+fn a_clock_stepping_back_does_not_lock_the_pool() {
+    let mut chain = Chain::new();
+
+    // One block stamped far in the future; an unsigned sync stamps the current tick with it.
+    tick(&mut chain.state, u64::MAX);
+    chain
+        .call(chain.pool, &[], &Message::SyncReserves)
+        .expect("sync at the future timestamp");
+    assert_eq!(chain.current_tick().last_updated, u64::MAX);
+
+    // The clock is honest again. Every pool operation still settles.
+    let honest = T0 + 2_000;
+    tick(&mut chain.state, honest);
+    chain
+        .call(chain.pool, &[&key(4)], &chain.swap_in(true, 10_000))
+        .expect("swap after the clock stepped back");
+    assert_eq!(chain.current_tick().last_updated, honest);
+    chain.assert_reserves();
+    chain
+        .call(
+            chain.pool,
+            &[&key(4), &key(5)],
+            &Message::AddLiquidity {
+                user_holding_a: chain.user_a,
+                user_holding_b: chain.user_b,
+                user_holding_lp: chain.user_lp,
+                min_amount_liquidity: 1,
+                max_amount_to_add_token_a: 10_000,
+                max_amount_to_add_token_b: 20_000,
+                deadline: u64::MAX,
+            },
+        )
+        .expect("add after the clock stepped back");
+    chain.assert_reserves();
+    chain
+        .call(
+            chain.pool,
+            &[&key(6)],
+            &Message::RemoveLiquidity {
+                user_holding_a: chain.user_a,
+                user_holding_b: chain.user_b,
+                user_holding_lp: chain.user_lp,
+                remove_liquidity_amount: chain.balance(chain.user_lp),
+                min_amount_to_remove_token_a: 1,
+                min_amount_to_remove_token_b: 1,
+                deadline: u64::MAX,
+            },
+        )
+        .expect("LP funds can be withdrawn after the clock stepped back");
+    assert_eq!(chain.balance(chain.user_lp), 0);
+    chain.assert_reserves();
+    chain
+        .call(chain.pool, &[], &Message::SyncReserves)
+        .expect("sync after the clock stepped back");
+    assert_eq!(chain.current_tick().last_updated, honest);
+}
+
+#[test]
 fn protocol_fee_withdrawal_follows_rotated_authority() {
     let mut chain = Chain::new();
     chain
