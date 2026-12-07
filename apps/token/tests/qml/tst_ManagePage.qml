@@ -219,6 +219,18 @@ Item {
             compare(fixture.store.liveDefinitions.length, 1)
         }
 
+        // The page loads on every design system scripts/test-apps.sh runs, and a row keeps both
+        // ends of its address where the design system's LogosListRow can elide in the middle.
+        function test_definitionRowElidesItsAddressInTheMiddle() {
+            const fixture = createFixture()
+            fixture.store.setLiveDefinitions([record(tokenB, "Token B", "network")])
+            const row = findChild(fixture.page, "tokenDefinitionRow")
+            verify(row)
+            compare(row.title, "Token B")
+            if ("subtitleElide" in row)
+                compare(row["subtitleElide"], Text.ElideMiddle)
+        }
+
         function test_refreshesOnceWhenBackgroundPollSyncsNewBlocks() {
             const fixture = createFixture()
             const initialWatchCalls = fixture.runtime.watchCalls
