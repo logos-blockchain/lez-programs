@@ -110,7 +110,8 @@ void WalletController::openOnStartup()
 }
 
 bool WalletController::beginOpen(const QString& config, const QString& storage,
-                                 const QString& password, bool onStartup)
+                                 const QString& password, bool onStartup,
+                                 bool requirePasswordCheck)
 {
     if (m_state.isWalletOpen
         || m_state.syncStatus == QStringLiteral("opening")
@@ -140,7 +141,7 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
 
     const QString statistics = QFileInfo(config).absolutePath()
         + QStringLiteral("/statistics.json");
-    m_wallet.connectAsync({ config, storage, statistics, password },
+    m_wallet.connectAsync({ config, storage, statistics, password, requirePasswordCheck },
         [this, generation, config, storage, onStartup](WalletSession session) {
             if (generation != m_operationGeneration)
                 return;
@@ -249,14 +250,14 @@ QString WalletController::createWallet(const QString& configPath,
     return creation.mnemonic;
 }
 
-bool WalletController::open(const QString& password)
+bool WalletController::open(const QString& password, bool requirePasswordCheck)
 {
     const QString config = m_state.configPath.isEmpty()
         ? defaultConfigPath() : m_state.configPath;
     const QString storage = m_state.storagePath.isEmpty()
         ? defaultStoragePath() : m_state.storagePath;
     QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, false);
-    return beginOpen(config, storage, password);
+    return beginOpen(config, storage, password, false, requirePasswordCheck);
 }
 
 void WalletController::cancelSync()

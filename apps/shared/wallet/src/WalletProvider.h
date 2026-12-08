@@ -31,6 +31,7 @@ struct WalletPaths {
     // recalibrates; it just lives alongside config/storage in the wallet home.
     QString statistics;
     QString password;
+    bool requirePasswordCheck = false;
 };
 
 struct WalletAccountRead {

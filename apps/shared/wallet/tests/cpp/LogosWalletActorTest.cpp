@@ -17,6 +17,7 @@ class LogosWalletActorTest : public QObject {
     Q_OBJECT
 private slots:
     void opensAndCreatesWithPassword();
+    void explicitUnlockDoesNotAdoptSharedSession();
     void readsNativeBalance_data();
     void readsNativeBalance();
     void readsDecimalNonces_data();
@@ -48,6 +49,31 @@ void LogosWalletActorTest::opensAndCreatesWithPassword()
     QVERIFY(provider.createWallet(paths, "new-secret").ok());
     QCOMPARE(modules.lez_core.createdPassword, QStringLiteral("new-secret"));
     QVERIFY(modules.lez_core.createdForceRpc);
+}
+
+void LogosWalletActorTest::explicitUnlockDoesNotAdoptSharedSession()
+{
+    QTemporaryDir dir;
+    const WalletPaths paths { dir.filePath("config"), dir.filePath("storage"), {}, {}, true };
+    QFile storage(paths.storage);
+    QVERIFY(storage.open(QIODevice::WriteOnly));
+    storage.close();
+
+    LogosModules modules;
+    modules.lez_core.sequencerAddress = QStringLiteral("sequencer");
+    modules.lez_core.openResult = 25;
+    LogosWalletProvider provider(&modules);
+    QVERIFY(provider.connect({}).adopted);
+    QCOMPARE(modules.lez_core.openCalls, 0);
+    provider.disconnect();
+
+    QCOMPARE(provider.connect(paths).failure, WalletFailure::WrongPassword);
+    QCOMPARE(modules.lez_core.openCalls, 1);
+    WalletSession session;
+    provider.connectAsync(paths, [&](WalletSession result) { session = std::move(result); });
+    QTRY_COMPARE(session.failure, WalletFailure::WrongPassword);
+    QVERIFY(!session.adopted);
+    QCOMPARE(modules.lez_core.openCalls, 2);
 }
 
 void LogosWalletActorTest::readsNativeBalance_data()
