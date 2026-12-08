@@ -60,8 +60,8 @@ inline constexpr char MIN_FEE_RESERVE[] = "16000008";
 // Compares u128 decimal strings without narrowing them.
 bool balanceLess(QString left, QString right);
 
-// A public account whose balance covers MIN_FEE_RESERVE.
-bool canPayFees(const WalletAccount& account);
+// A public account whose balance covers the fee-payer selection floor.
+bool canPayFees(const WalletAccount& account, const QString& minimumBalance);
 
 struct WalletSyncProgress {
     bool known = false;

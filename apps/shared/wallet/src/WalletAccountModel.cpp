@@ -43,7 +43,8 @@ QHash<int, QByteArray> WalletAccountModel::roleNames() const
     };
 }
 
-void WalletAccountModel::replaceAccounts(const QVector<WalletAccount>& accounts)
+void WalletAccountModel::replaceAccounts(const QVector<WalletAccount>& accounts,
+                                         const QString& minimumFeeBalance)
 {
     beginResetModel();
     const qsizetype oldCount = m_accounts.size();
@@ -56,7 +57,7 @@ void WalletAccountModel::replaceAccounts(const QVector<WalletAccount>& accounts)
             account.address,
             account.balance,
             account.isPublic,
-            canPayFees(account),
+            canPayFees(account, minimumFeeBalance),
         });
     }
     endResetModel();
