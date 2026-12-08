@@ -43,10 +43,12 @@ QString toLocalPath(const QString& path)
 
 WalletController::WalletController(WalletProvider& wallet,
                                    QString settingsApplication,
+                                   QString minimumFeeBalance,
                                    QObject* parent)
     : QObject(parent),
       m_wallet(wallet),
       m_settingsApplication(std::move(settingsApplication)),
+      m_minimumFeeBalance(std::move(minimumFeeBalance)),
       m_accountModel(new WalletAccountModel(this)),
       m_network(new QNetworkAccessManager(this)),
       m_reachabilityTimer(new QTimer(this)),
@@ -280,7 +282,7 @@ void WalletController::cancelSync()
     m_state.initialSync = false;
     m_state.syncStatus = QStringLiteral("error");
     m_state.syncError = QStringLiteral("sync_cancelled");
-    m_accountModel->replaceAccounts({});
+    m_accountModel->replaceAccounts({}, m_minimumFeeBalance);
     QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, true);
     emit stateChanged();
 }
@@ -304,7 +306,7 @@ void WalletController::disconnect()
     m_state.initialSync = false;
     m_state.syncStatus = QStringLiteral("closed");
     m_state.syncError.clear();
-    m_accountModel->replaceAccounts({});
+    m_accountModel->replaceAccounts({}, m_minimumFeeBalance);
     QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, true);
     emit stateChanged();
 }
@@ -388,7 +390,7 @@ bool WalletController::setFeePayer(const QString& accountId)
 {
     const QString id = accountId.trimmed().toLower();
     for (const WalletAccount& account : m_accounts) {
-        if (account.address.toLower() != id || !canPayFees(account))
+        if (account.address.toLower() != id || !canPayFees(account, m_minimumFeeBalance))
             continue;
         QSettings(SETTINGS_ORG, m_settingsApplication).setValue(FEE_PAYER_KEY, id);
         if (m_state.feePayerId != id) {
@@ -400,7 +402,7 @@ bool WalletController::setFeePayer(const QString& accountId)
     return false;
 }
 
-// Keeps the persisted choice while it covers the minimum fee reserve; otherwise
+// Keeps the persisted choice while it meets the fee-payer selection floor; otherwise
 // defaults to the best-funded public account, without persisting that default.
 void WalletController::selectFeePayer(const QVector<WalletAccount>& accounts)
 {
@@ -408,7 +410,7 @@ void WalletController::selectFeePayer(const QVector<WalletAccount>& accounts)
         .value(FEE_PAYER_KEY).toString();
     const WalletAccount* best = nullptr;
     for (const WalletAccount& account : accounts) {
-        if (!canPayFees(account))
+        if (!canPayFees(account, m_minimumFeeBalance))
             continue;
         if (account.address.toLower() == saved) {
             m_state.feePayerId = saved;
@@ -436,7 +438,7 @@ void WalletController::applySnapshot(const WalletSnapshot& snapshot, bool newSes
 
     m_accounts = snapshot.accounts;
     selectFeePayer(m_accounts);
-    m_accountModel->replaceAccounts(snapshot.accounts);
+    m_accountModel->replaceAccounts(snapshot.accounts, m_minimumFeeBalance);
     m_state.lastSyncedBlock = blockValue(snapshot.lastSyncedBlock);
     m_state.currentBlockHeight = blockValue(snapshot.currentBlockHeight);
     m_state.syncProgressKnown = false;

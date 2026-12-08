@@ -47,6 +47,7 @@ public:
     // The provider must outlive the controller.
     explicit WalletController(WalletProvider& wallet,
                               QString settingsApplication,
+                              QString minimumFeeBalance = QLatin1String(MIN_FEE_RESERVE),
                               QObject* parent = nullptr);
     ~WalletController() override;
 
@@ -89,6 +90,7 @@ private:
 
     WalletProvider& m_wallet;
     QString m_settingsApplication;
+    const QString m_minimumFeeBalance;
     WalletUiState m_state;
     WalletAccountModel* m_accountModel;
     QNetworkAccessManager* m_network;

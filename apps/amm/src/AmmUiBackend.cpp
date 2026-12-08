@@ -41,8 +41,9 @@ AmmUiBackend::AmmUiBackend(LogosAPI* logosAPI, QObject* parent)
       m_logosAPI(logosAPI ? logosAPI : new LogosAPI("amm_ui", this)),
       m_logos(std::make_unique<LogosModules>(m_logosAPI)),
       m_wallet(std::make_unique<LogosWalletProvider>(m_logosAPI)),
+      // The actor wallet estimates the actual reserve when it submits.
       m_walletController(std::make_unique<WalletController>(
-          *m_wallet, QStringLiteral("AmmUI"))),
+          *m_wallet, QStringLiteral("AmmUI"), QStringLiteral("1"))),
       m_registry(std::make_unique<RegistryLoader>())
 {
     setWalletStateReady(false);
