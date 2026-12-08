@@ -40,16 +40,19 @@ const { test, run } = await import(resolve(fwRoot, "test-framework/framework.mjs
 
 const SELL_AMOUNT = "100"; // same token A sell size swap.mjs uses against this pool
 
-// Repo root is three levels up from apps/amm/tests/. The manifest stores bin/IDL
-// paths repo-relative, so spel is invoked with cwd = repoRoot.
-const REPO_ROOT = new URL("../../..", import.meta.url).pathname;
-const MANIFEST_PATH = new URL("./testnet/faucet.json", import.meta.url).pathname;
+// What setup-amm-testnet.sh writes; screenshots go in its parent. `nix run
+// .#amm-ui-tests` runs a store copy of this file, and passes the checkout's directory.
+const TESTNET_DIR =
+  process.env.AMM_TESTNET_DIR || new URL("./testnet", import.meta.url).pathname;
+
+// Repo root is four levels up from apps/amm/tests/testnet/. The manifest stores
+// bin/IDL paths repo-relative, so spel is invoked with cwd = repoRoot.
+const REPO_ROOT = resolve(TESTNET_DIR, "../../../..");
+const MANIFEST_PATH = resolve(TESTNET_DIR, "faucet.json");
 
 // The isolated test wallet (matches setup-amm-testnet.sh's TEST_WALLET_HOME). spel
 // must sign the FaucetMint with the same keys the app uses.
-const WALLET_HOME =
-  process.env.LEE_WALLET_HOME_DIR ||
-  new URL("./testnet/.wallet", import.meta.url).pathname;
+const WALLET_HOME = process.env.LEE_WALLET_HOME_DIR || resolve(TESTNET_DIR, ".wallet");
 // The isolated wallet stores its keys in the clear (see setup), so spel signs
 // non-interactively; feed the test password on stdin anyway in case a build of
 // spel prompts, so the test never hangs.
@@ -248,7 +251,7 @@ async function poolReserves(app) {
 async function saveShot(app, name) {
   const shot = await ignore(() => app.screenshot());
   if (shot && shot.image) {
-    const path = new URL(`./${name}.png`, import.meta.url).pathname;
+    const path = resolve(TESTNET_DIR, "..", `${name}.png`);
     await writeFile(path, Buffer.from(shot.image, "base64"));
     console.log(`    screenshot -> ${path}`);
   }

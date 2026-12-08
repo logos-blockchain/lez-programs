@@ -415,7 +415,10 @@ nix run .#amm-ui-tests
 ```
 
 It runs every `*.mjs` under `apps/amm/tests/` in Basecamp, offscreen, with a
-fresh user directory per file.
+fresh user directory per file. Most of them need the isolated testnet: run it
+from the repo root after `apps/amm/tests/testnet/setup-amm-testnet.sh`, with the
+environment [`tests/README.md`](tests/README.md) gives. It stops when the setup's
+manifests can't be opened.
 
 ## Updating Dependencies
 

@@ -450,12 +450,35 @@
           ''}";
         };
 
+      # The runner passes each test as its own store copy, away from the files
+      # setup-amm-testnet.sh writes, so give the tests the checkout's testnet/
+      # (AMM_TESTNET_DIR; from the repo root by default) and stop before any test
+      # when its manifests can't be opened.
+      wrapAmmUiTests = system: app:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        app // {
+          program = "${pkgs.writeShellScript "run-amm-ui-tests" ''
+            export AMM_TESTNET_DIR="''${AMM_TESTNET_DIR:-$PWD/apps/amm/tests/testnet}"
+            for manifest in custom-token-manifest.json faucet.json; do
+              if [ ! -f "$AMM_TESTNET_DIR/$manifest" ] || ! { : < "$AMM_TESTNET_DIR/$manifest"; } 2>/dev/null; then
+                echo "amm-ui-tests: can't open $AMM_TESTNET_DIR/$manifest." >&2
+                echo "  Run apps/amm/tests/testnet/setup-amm-testnet.sh, then this from the repo root" >&2
+                echo "  (or set AMM_TESTNET_DIR to the checkout's apps/amm/tests/testnet)." >&2
+                exit 1
+              fi
+            done
+            exec ${app.program} "$@"
+          ''}";
+        };
+
       # Each UI's tests/*.mjs run against Basecamp: `nix run .#amm-ui-tests`.
       renamedApps = builtins.mapAttrs (
         system: attrs:
         (builtins.removeAttrs attrs [ "default" "ui-tests" ])
         // (if attrs ? default then { amm-ui = wrapWithDyld system attrs.default; } else { })
-        // (if attrs ? ui-tests then { amm-ui-tests = attrs.ui-tests; } else { })
+        // (if attrs ? ui-tests then { amm-ui-tests = wrapAmmUiTests system attrs.ui-tests; } else { })
       ) appApps;
 
       # Prepend the token UI module's `lib` dir to QML_IMPORT_PATH before the
@@ -550,6 +573,8 @@
               cmake
               ninja
             ];
+            # Qt looks only in qtbase's plugins, which can't read the SVG icons.
+            QT_PLUGIN_PATH = "${pkgs.qt6.qtsvg}/${pkgs.qt6.qtbase.qtPluginPrefix}";
           };
         }
       ) (appOutputs.devShells or { });

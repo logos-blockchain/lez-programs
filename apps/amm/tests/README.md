@@ -83,10 +83,19 @@ LEE_WALLET_HOME_DIR=$(pwd)/apps/amm/tests/testnet/.wallet \
   node apps/amm/tests/faucet-swap.mjs # faucet-mint TKA to holder2, refresh, then swap
 ```
 
-Headless variant (no window, launches the app in Basecamp itself, pass/fail only):
+Headless variant (no window, launches the app in Basecamp itself, pass/fail only).
+Run it from the repo root after step 1, with step 2's environment: Basecamp starts
+the app with it. The tests read the setup's files from `apps/amm/tests/testnet/`
+in the checkout (`AMM_TESTNET_DIR` names it when you run from elsewhere), and it
+stops if `custom-token-manifest.json` or `faucet.json` there can't be opened.
 
 ```bash
-nix run .#amm-ui-tests
+LEE_WALLET_HOME_DIR=$(pwd)/apps/amm/tests/testnet/.wallet \
+  AMM_PROGRAM_ID=<deployed-amm-program-id> \
+  AMM_CONFIG_ID=<amm-config-id> \
+  TOKENS_CONFIG=$(pwd)/apps/amm/tests/testnet/amm-tokens.json \
+  CUSTOM_TOKEN_CONFIG=$(pwd)/apps/amm/tests/testnet/custom-tokens.json \
+  nix run .#amm-ui-tests
 ```
 
 ## Notes
