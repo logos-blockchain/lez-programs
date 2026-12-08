@@ -186,7 +186,7 @@ LOGOS_TEST(all_transaction_methods_forward_plans_and_wallet_results) {
     }
 }
 
-LOGOS_TEST(all_transaction_methods_propagate_failures_and_reject_non_signing_payers) {
+LOGOS_TEST(all_transaction_methods_propagate_failures_and_reject_malformed_payers) {
     for (const auto& op : operations()) {
         MockFixture f;
         if (std::string(op.planner) == "amm_create_pool_plan")
@@ -196,7 +196,7 @@ LOGOS_TEST(all_transaction_methods_propagate_failures_and_reject_non_signing_pay
         LOGOS_ASSERT_TRUE(f.modules.lez_core.submissions.empty());
         ffi::success(op.planner, op.planned);
         auto bad_payer = request();
-        bad_payer["feePayerId"] = CONFIG;
+        bad_payer["feePayerId"] = "invalid!";
         assertFailure(op, op.invoke(f.module, bad_payer), "invalid_fee_payer");
         LOGOS_ASSERT_TRUE(f.modules.lez_core.submissions.empty());
         for (const auto& reply :
@@ -276,7 +276,7 @@ LOGOS_TEST(signer_can_pay_and_invalid_amounts_do_not_submit) {
     LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 1U);
 }
 
-LOGOS_TEST(base58_fee_payers_are_normalized_before_signer_checks) {
+LOGOS_TEST(base58_fee_payers_preserve_actor_signing_flags) {
     MockFixture f;
     std::vector<std::uint8_t> instruction(33, 0x99);
     instruction[0] = 1;
@@ -290,8 +290,9 @@ LOGOS_TEST(base58_fee_payers_are_normalized_before_signer_checks) {
     assertOk(f.module.transferOwnership(r));
     assertSubmission(f.modules.lez_core.submissions.back(), tx, SIGNER);
     r["feePayerId"] = "config-base58";
-    assertError(f.module.transferOwnership(r), "invalid_fee_payer");
-    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 2U);
+    assertOk(f.module.transferOwnership(r));
+    assertSubmission(f.modules.lez_core.submissions.back(), tx, CONFIG);
+    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 3U);
 }
 
 LOGOS_TEST(invalid_account_ids_do_not_reach_transaction_planning) {

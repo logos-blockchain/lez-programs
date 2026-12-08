@@ -573,19 +573,6 @@ WalletSubmission LogosWalletProvider::submitPublicTransaction(
         submission.failure = WalletFailure::InvalidRequest;
         return submission;
     }
-    bool payerMentioned = false;
-    bool payerSigns = false;
-    for (qsizetype i = 0; i < transaction.accountIds.size(); ++i) {
-        if (transaction.accountIds.at(i) == transaction.feePayerId) {
-            payerMentioned = true;
-            payerSigns = payerSigns || transaction.signingRequirements.at(i);
-        }
-    }
-    if (payerMentioned && !payerSigns) {
-        submission.failure = WalletFailure::InvalidRequest;
-        return submission;
-    }
-
 #ifdef LOGOS_WALLET_ACTOR_API
     if (transaction.actorProgramIds.size() != transaction.accountIds.size()
         || transaction.rootMention >= static_cast<quint64>(transaction.accountIds.size())
@@ -603,6 +590,19 @@ WalletSubmission LogosWalletProvider::submitPublicTransaction(
         transaction.accountIds, transaction.rootMention, transaction.signingRequirements,
         transaction.message, transaction.feePayerId, transaction.actorProgramIds, QString{}, false);
 #else
+    bool payerMentioned = false;
+    bool payerSigns = false;
+    for (qsizetype i = 0; i < transaction.accountIds.size(); ++i) {
+        if (transaction.accountIds.at(i) == transaction.feePayerId) {
+            payerMentioned = true;
+            payerSigns = payerSigns || transaction.signingRequirements.at(i);
+        }
+    }
+    if (payerMentioned && !payerSigns) {
+        submission.failure = WalletFailure::InvalidRequest;
+        return submission;
+    }
+
     // `send_generic_public_transaction`'s `instruction` param is a byte string
     // (bstr). Passing a QVariantList<u32> makes the module's QtRO glue mangle it,
     // so the guest reads a garbage Instruction variant. Send the little-endian

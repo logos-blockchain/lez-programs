@@ -140,6 +140,10 @@ void LogosWalletActorTest::submitsActorTransaction()
     QCOMPARE(modules.lez_core.submittedRootMention, quint64(1));
     QCOMPARE(modules.lez_core.submittedActorPrograms, tx.actorProgramIds);
     QCOMPARE(modules.lez_core.submittedInstruction, tx.message);
+    tx.signingRequirements = { false, false };
+    QVERIFY(provider.submitPublicTransaction(tx).accepted());
+    QCOMPARE(modules.lez_core.submittedSigningRequirements, tx.signingRequirements);
+    QCOMPARE(modules.lez_core.submittedPayerAccountId, account);
     tx.rootMention = 2;
     QCOMPARE(provider.submitPublicTransaction(tx).failure, WalletFailure::InvalidRequest);
 }
