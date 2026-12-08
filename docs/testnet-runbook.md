@@ -651,6 +651,8 @@ STABLECOIN_ADMIN=<ADMIN> STABLECOIN_ORACLE_SOURCE=<ORACLE_SOURCE> \
 - Both debt limits are required operator choices: exact unsigned `u128` decimals
   in raw stablecoin atomic units, with `0 < minimum <= ceiling`. They have no defaults.
 - Each step skips what is already on-chain, so a re-run with the same program ids resumes.
+  An existing engine keeps its parameters: the manifest records the engine's admin, freeze
+  authority and debt limits, and the script warns when one differs from the environment.
 - Writes every id, both debt limits and the oracle's accounts (schema version 3) to
   `target/stablecoin-deployment.json`.
 

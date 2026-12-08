@@ -85,7 +85,9 @@
 #
 # Other economic inputs have defaults; see CONFIG below. Each step skips what is
 # already on-chain (collateral, oracle accounts, engine), so a re-run with the same
-# program ids resumes where a failed run stopped.
+# program ids resumes where a failed run stopped. An existing engine keeps its parameters:
+# the manifest records its admin, freeze authority and debt limits, with a warning for each
+# that differs from the environment.
 #
 set -euo pipefail
 
@@ -179,6 +181,7 @@ log() { printf '%s\n' "$*" >&2; }
 sec() { hr; printf '%s\n' "${BOLD}${CYN}==> $*${RST}" >&2; hr; }
 kv()  { printf '  %-28s %s\n' "$1" "$2" >&2; }
 die() { printf '%s\n' "${RED}✗ $*${RST}" >&2; exit 1; }
+warn() { printf '%s\n' "${YEL}! $*${RST}" >&2; }
 
 require_cmd()  { command -v "$1" >/dev/null 2>&1 || die "required command not found on PATH: $1"; }
 require_file() { [ -f "$1" ] || die "required file not found: $1 (cwd=$(pwd))"; }
@@ -506,6 +509,22 @@ ENGINE_VIEW="$(state "$STABLECOIN_IDL" "$STABLECOIN_PID" "$ENGINE" \
                    2>/dev/null || true)"
 [ "$ENGINE_VIEW" = "$STABLECOIN_DEFINITION $COLLATERAL_DEF $MARKET_PRICE_ORACLE $TOKEN_PID" ] \
   || die "the engine's parameters ($ENGINE_VIEW) don't match this deployment"
+# The manifest records what the engine enforces. With an existing engine, `Initialize` was
+# skipped and these inputs were never applied; the admin may also have changed them since.
+read -r ENGINE_ADMIN ENGINE_FREEZE_AUTHORITY ENGINE_MINIMUM_DEBT_AMOUNT ENGINE_DEBT_CEILING \
+  <<< "$(state "$STABLECOIN_IDL" "$STABLECOIN_PID" "$ENGINE" \
+           | jq -r '.Engine.parameters
+                    | [.admin_account_id, .freeze_authority_account_id, .minimum_debt_amount, .debt_ceiling]
+                    | if all(. != null) then join(" ") else empty end' \
+             2>/dev/null || true)"
+[ -n "${ENGINE_DEBT_CEILING:-}" ] || die "cannot read the engine's parameters at $ENGINE@$STABLECOIN_PID"
+for pair in "admin:ADMIN:ENGINE_ADMIN" "freeze authority:FREEZE_AUTHORITY:ENGINE_FREEZE_AUTHORITY" \
+            "minimum debt:STABLECOIN_MINIMUM_DEBT_AMOUNT:ENGINE_MINIMUM_DEBT_AMOUNT" \
+            "debt ceiling:STABLECOIN_DEBT_CEILING:ENGINE_DEBT_CEILING"; do
+  IFS=: read -r label requested enforced <<< "$pair"
+  [ "${!requested}" = "${!enforced}" ] \
+    || warn "the engine's $label is ${!enforced}, not $requested=${!requested}; the manifest records the engine's"
+done
 [ "$(variant "$TOKEN_IDL" "$TOKEN_PID" "$STABLECOIN_DEFINITION")" = Definition ] \
   || die "no stablecoin definition at $STABLECOIN_DEFINITION"
 [ "$(variant "$TOKEN_IDL" "$TOKEN_PID" "$SURPLUS_HOLDING")" = Holding ] \
@@ -517,8 +536,8 @@ ENGINE_VIEW="$(state "$STABLECOIN_IDL" "$STABLECOIN_PID" "$ENGINE" \
 sec "Write deployment manifest -> $STABLECOIN_MANIFEST_OUT"
 mkdir -p "$(dirname "$STABLECOIN_MANIFEST_OUT")"
 jq -n \
-  --arg minimumDebtAmount "$STABLECOIN_MINIMUM_DEBT_AMOUNT" \
-  --arg debtCeiling "$STABLECOIN_DEBT_CEILING" \
+  --arg minimumDebtAmount "$ENGINE_MINIMUM_DEBT_AMOUNT" \
+  --arg debtCeiling "$ENGINE_DEBT_CEILING" \
   --arg stablecoinBin "$STABLECOIN_BIN" \
   --arg stablecoinIdl "$STABLECOIN_IDL" \
   --arg stablecoinProgramId "$STABLECOIN_PID" \
@@ -527,8 +546,8 @@ jq -n \
   --arg twapOracleProgramId "$TWAP_PID" \
   --arg tokenIdl "$TOKEN_IDL" \
   --arg tokenProgramId "$TOKEN_PID" \
-  --arg admin "$ADMIN" \
-  --arg freezeAuthority "$FREEZE_AUTHORITY" \
+  --arg admin "$ENGINE_ADMIN" \
+  --arg freezeAuthority "$ENGINE_FREEZE_AUTHORITY" \
   --arg engine "$ENGINE" \
   --arg stablecoinDefinition "$STABLECOIN_DEFINITION" \
   --arg surplusHolding "$SURPLUS_HOLDING" \
@@ -558,8 +577,8 @@ kv "stablecoin definition"      "$STABLECOIN_DEFINITION"
 kv "surplus holding"            "$SURPLUS_HOLDING"
 log ""
 log "${BOLD}Roles${RST}"
-kv "admin"                      "$ADMIN"
-kv "freeze authority"           "$FREEZE_AUTHORITY"
+kv "admin"                      "$ENGINE_ADMIN"
+kv "freeze authority"           "$ENGINE_FREEZE_AUTHORITY"
 log ""
 log "${BOLD}Collateral token${RST}"
 kv "definition"                 "$COLLATERAL_DEF"
