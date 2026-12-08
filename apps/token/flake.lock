@@ -398,6 +398,7 @@
         "flake-utils": "flake-utils",
         "lez_core": "lez_core_2",
         "logos-module-builder": "logos-module-builder_4",
+        "logos-qt-mcp": "logos-qt-mcp",
         "nixpkgs": "nixpkgs_91",
         "rust-overlay": "rust-overlay_5"
       },
@@ -419,6 +420,7 @@
         "flake-utils": "flake-utils_2",
         "lez_core": "lez_core_3",
         "logos-module-builder": "logos-module-builder_9",
+        "logos-qt-mcp": "logos-qt-mcp_3",
         "nixpkgs": "nixpkgs_219",
         "rust-overlay": "rust-overlay_11"
       },
@@ -6674,6 +6676,7 @@
       },
       "original": {
         "owner": "logos-co",
+        "ref": "0.4.0",
         "repo": "logos-module-builder",
         "type": "github"
       }
@@ -6752,6 +6755,7 @@
       },
       "original": {
         "owner": "logos-co",
+        "ref": "0.4.0",
         "repo": "logos-module-builder",
         "type": "github"
       }
@@ -6968,6 +6972,7 @@
       },
       "original": {
         "owner": "logos-co",
+        "ref": "0.4.0",
         "repo": "logos-module-builder",
         "type": "github"
       }
@@ -19373,6 +19378,36 @@
     },
     "logos-qt-mcp": {
       "inputs": {
+        "logos-nix": [
+          "nft_module",
+          "lez_programs",
+          "logos-module-builder",
+          "logos-nix"
+        ],
+        "nixpkgs": [
+          "nft_module",
+          "lez_programs",
+          "logos-qt-mcp",
+          "logos-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1791683907,
+        "narHash": "sha256-jMACIby1M0mswSppCnmX2jSNQnoQjdTq4UXoJIsL1Xk=",
+        "owner": "logos-co",
+        "repo": "logos-qt-mcp",
+        "rev": "89d1d498d37700ccdc864fe93cd98ec840f95ffb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "logos-co",
+        "repo": "logos-qt-mcp",
+        "type": "github"
+      }
+    },
+    "logos-qt-mcp_2": {
+      "inputs": {
         "logos-nix": "logos-nix_153",
         "nixpkgs": [
           "nft_module",
@@ -19397,7 +19432,37 @@
         "type": "github"
       }
     },
-    "logos-qt-mcp_2": {
+    "logos-qt-mcp_3": {
+      "inputs": {
+        "logos-nix": [
+          "token_module",
+          "lez_programs",
+          "logos-module-builder",
+          "logos-nix"
+        ],
+        "nixpkgs": [
+          "token_module",
+          "lez_programs",
+          "logos-qt-mcp",
+          "logos-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1791683907,
+        "narHash": "sha256-jMACIby1M0mswSppCnmX2jSNQnoQjdTq4UXoJIsL1Xk=",
+        "owner": "logos-co",
+        "repo": "logos-qt-mcp",
+        "rev": "89d1d498d37700ccdc864fe93cd98ec840f95ffb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "logos-co",
+        "repo": "logos-qt-mcp",
+        "type": "github"
+      }
+    },
+    "logos-qt-mcp_4": {
       "inputs": {
         "logos-nix": "logos-nix_277",
         "nixpkgs": [
@@ -21354,7 +21419,7 @@
         "logos-nix": "logos-nix_149",
         "logos-plugin-qt": "logos-plugin-qt_20",
         "logos-protocol": "logos-protocol_27",
-        "logos-qt-mcp": "logos-qt-mcp",
+        "logos-qt-mcp": "logos-qt-mcp_2",
         "logos-view-module-runtime": [
           "nft_module",
           "logos-module-builder",
@@ -21394,7 +21459,7 @@
         "logos-nix": "logos-nix_273",
         "logos-plugin-qt": "logos-plugin-qt_36",
         "logos-protocol": "logos-protocol_48",
-        "logos-qt-mcp": "logos-qt-mcp_2",
+        "logos-qt-mcp": "logos-qt-mcp_4",
         "logos-view-module-runtime": [
           "token_module",
           "logos-module-builder",

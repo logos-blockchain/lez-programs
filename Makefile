@@ -35,6 +35,7 @@ e2e:
 
 # Wallet, AMM and token app tests (C++ and QML), with Qt from the flake's nixpkgs.
 test-apps:
+	./scripts/check-app-outputs.sh
 	./scripts/test-apps.sh
 
 # Every flake pins one lez_core rev, and each metadata.json declares that rev's version.

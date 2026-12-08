@@ -85,6 +85,11 @@ public:
     // Takes effect on the next refresh().
     void setConfiguredUrl(const QString& url) { m_configuredUrl = url; }
 
+    // The folder the last fetched registry is cached in, read when a fetch fails.
+    // Default: this process's AppDataLocation.
+    void setCacheDir(const QString& dir) { m_cacheDir = dir; }
+    QString cachePath() const;
+
 public slots:
     void refresh();
     // Pick a network by id (from networks()). Re-filters the last-loaded registry
@@ -112,7 +117,6 @@ private:
 
     void loadDiskCache(const QString& url);
     void saveDiskCache(const QString& url, const QByteArray& body) const;
-    static QString cachePath();
 
     QNetworkAccessManager* nam();
 
@@ -124,6 +128,7 @@ private:
     QString m_activeAmmProgramId;
     QString m_activeAmmConfigId;
     QString m_configuredUrl;  // UI-configured registry URL (env overrides)
+    QString m_cacheDir;
     QString m_effectiveUrl;
     QString m_snapshotUrl;
     QString m_override;

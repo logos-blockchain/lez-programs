@@ -74,6 +74,25 @@ ColumnLayout {
         Layout.fillWidth: true
         Accessible.name: qsTr("Primary navigation")
 
+        // A click checks its tab before it clicks: the tab it switched to, so the
+        // click doesn't switch again.
+        property int switchedTo: -1
+
+        // The arrow keys check a tab without clicking it: show its page, or open
+        // its menu.
+        onCurrentIndexChanged: {
+            const index = tabBar.currentIndex
+            if (index < 0 || index === root.currentIndex)
+                return
+            if ((root.tabs[index].items || []).length === 0) {
+                root.select(index, 0)
+                tabBar.switchedTo = index
+                Qt.callLater(() => { tabBar.switchedTo = -1 })
+            } else {
+                Qt.callLater(() => tabBar.itemAt(index).openMenu())
+            }
+        }
+
         Repeater {
             model: root.tabs
 
@@ -84,19 +103,26 @@ ColumnLayout {
                 required property var modelData
 
                 readonly property var items: modelData.items || []
+                readonly property alias menu: tabMenu
 
                 objectName: "navTab%1".arg(index)
                 text: modelData.label
 
-                // The bar has already moved to this tab; a tab with a menu moves
-                // only once an entry is chosen.
-                onClicked: {
-                    if (tabButton.items.length === 0) {
-                        root.select(tabButton.index, 0)
-                        return
-                    }
+                Keys.onReturnPressed: tabButton.clicked()
+                Keys.onEnterPressed: tabButton.clicked()
+
+                // A tab with a menu moves only once an entry is chosen.
+                function openMenu() {
                     tabBar.currentIndex = root.currentIndex
                     tabMenu.popupUnder(tabButton)
+                }
+
+                // The bar has already moved to this tab.
+                onClicked: {
+                    if (tabButton.items.length > 0)
+                        tabButton.openMenu()
+                    else if (tabBar.switchedTo !== tabButton.index)
+                        root.select(tabButton.index, 0)
                 }
 
                 LogosMenu {

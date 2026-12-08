@@ -40,7 +40,8 @@ async function evalOn(app, objectName, expression) {
   return res.result;
 }
 
-// The outermost visible items under `from` whose right edge passes `edge`'s.
+// The outermost visible items under `from` whose right edge passes `edge`'s,
+// and the texts squeezed to no width at all, which would draw over their neighbours.
 const pastTheEdge = (from, edge) => `(function () {
   var out = [];
   var edge = ${edge};
@@ -48,7 +49,12 @@ const pastTheEdge = (from, edge) => `(function () {
     return String(it).replace(/\\(0x.*$/, "").replace(/_QMLTYPE_\\d+/, "") + (it.objectName ? " " + it.objectName : "");
   }
   function walk(it, parentRight) {
-    if (!it || !it.visible || it.width <= 0) return;
+    if (!it || !it.visible) return;
+    if (it.width <= 0) {
+      if (typeof it.text === "string" && it.text.length > 0 && it.implicitWidth > 0 && it.height > 0)
+        out.push(label(it) + " squeezed to no width");
+      return;
+    }
     var right = it.mapToItem(edge, 0, 0).x + it.width;
     // A Flickable's content (a page, a tab bar's list) may be wider than the
     // Flickable: what is in it is judged against the Flickable's edge.
@@ -76,6 +82,10 @@ async function screenFits(app, what) {
   }, { timeout: 5000, interval: 250, description: `${what} inside the view` });
 }
 
+// The window's top item, as wide as the window. Not `Overlay.overlay`: an
+// attached property doesn't resolve in the inspector's evaluate.
+const WINDOW_OF = (item) => `(function (it) { while (it.parent) it = it.parent; return it; })(${item})`;
+
 // A dialog opened, laid out, then nothing past its window's edge; closed again.
 async function dialogFits(app, objectName, openExpression) {
   await evalOn(app, objectName, openExpression);
@@ -86,7 +96,7 @@ async function dialogFits(app, objectName, openExpression) {
   try {
     await app.waitFor(async () => {
       past = JSON.parse(await evalOn(app, objectName,
-        pastTheEdge("contentItem.parent", "contentItem.Overlay.overlay")));
+        pastTheEdge("contentItem.parent", WINDOW_OF("contentItem"))));
       if (past.length) throw new Error(past.join(", "));
     }, { timeout: 5000, interval: 250, description: `${objectName} inside the window` });
   } finally {
