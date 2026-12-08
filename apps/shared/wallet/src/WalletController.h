@@ -65,7 +65,7 @@ public:
     QString createWallet(const QString& configPath,
                          const QString& storagePath,
                          const QString& password);
-    bool open(const QString& password = {});
+    bool open(const QString& password = {}, bool requirePasswordCheck = false);
     void cancelSync();
     void disconnect();
 
@@ -79,7 +79,7 @@ private:
 
     void openOnStartup();
     bool beginOpen(const QString& config, const QString& storage,
-                   const QString& password, bool onStartup = false);
+                   const QString& password, bool onStartup, bool requirePasswordCheck = false);
     void applySnapshot(const WalletSnapshot& snapshot, bool newSession = false);
     void selectFeePayer(const QVector<WalletAccount>& accounts);
     void applySyncProgress(const WalletSyncProgress& progress);

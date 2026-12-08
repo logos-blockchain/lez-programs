@@ -15,6 +15,7 @@ Item {
     property int selectedIndex: 0
     property bool busy: false
     property bool waitingForWallet: false
+    property bool submittingWalletPassword: false
     property bool cancellationRequested: false
 
     readonly property bool connected: root.wallet !== null && root.wallet.isWalletOpen
@@ -140,19 +141,20 @@ Item {
     function openWallet() {
         if (!root.wallet || root.busy)
             return
-        if (root.wallet.openExistingWithPassword) {
+        if (root.wallet.openExistingWithPassword && root.wallet.syncError === "wrong_password") {
             unlockWalletDialog.open()
             return
         }
-        root.submitOpenWallet("")
+        root.submitOpenWallet()
     }
 
     function submitOpenWallet(password) {
         root.busy = true
         root.waitingForWallet = true
         root.cancellationRequested = false
+        root.submittingWalletPassword = password !== undefined
         try {
-            const call = root.wallet.openExistingWithPassword
+            const call = root.submittingWalletPassword
                 ? root.wallet.openExistingWithPassword(password) : root.wallet.openExisting()
             root.watchResult(call, function(ok) {
                 if (!ok) {
@@ -230,9 +232,12 @@ Item {
                     root.cancellationRequested = false
                     if (!(createWalletDialog.opened
                           && createWalletDialog.mnemonic.length > 0)) {
-                        if (root.wallet.syncError === "wrong_password")
-                            root.showError(qsTr("Incorrect wallet password. Try again."))
-                        else
+                        if (root.wallet.syncError === "wrong_password") {
+                            if (root.submittingWalletPassword)
+                                root.showError(qsTr("Incorrect wallet password. Try again."))
+                            else if (root.wallet.openExistingWithPassword)
+                                unlockWalletDialog.open()
+                        } else
                             root.showError(root.wallet.syncError
                                 ? qsTr("Wallet synchronization failed: %1").arg(root.wallet.syncError)
                                 : qsTr("Wallet could not be opened."))
@@ -839,7 +844,7 @@ Item {
                 id: unlockPassword
                 objectName: "unlockWalletPasswordField"
                 Layout.fillWidth: true
-                placeholderText: qsTr("Leave blank for an unencrypted wallet")
+                placeholderText: qsTr("Wallet password")
                 echoMode: TextInput.Password
                 onAccepted: unlockButton.clicked()
             }

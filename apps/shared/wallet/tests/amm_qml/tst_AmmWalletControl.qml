@@ -25,12 +25,21 @@ Item {
         name: "AmmWalletControl"
         when: windowShown
 
-        function createControl(walletPassword = "test-password", key = 0) {
+        function connectWallet() {
             const backend = createTemporaryObject(backendComponent, root)
             verify(backend)
             const control = createTemporaryObject(controlComponent, root, { wallet: backend })
             verify(control)
             mouseClick(findChild(control, "walletConnectButton"))
+            tryCompare(control, "synchronizing", true)
+            return { backend, control }
+        }
+
+        function createControl(walletPassword = "test-password", key = 0) {
+            const fixture = connectWallet()
+            const backend = fixture.backend
+            const control = fixture.control
+            backend.completeOpen("closed", "wrong_password")
             const dialog = findChild(control, "unlockWalletDialog")
             tryCompare(dialog, "opened", true)
             const password = findChild(control, "unlockWalletPasswordField")
@@ -49,7 +58,7 @@ Item {
 
         function test_acceptedOpenRemainsBusyUntilCompletion_data() {
             return [{ tag: "button", password: "test-password", key: 0 },
-                    { tag: "unencrypted", password: "", key: 0 },
+                    { tag: "empty-password attempt", password: "", key: 0 },
                     { tag: "return", password: "test-password", key: Qt.Key_Return },
                     { tag: "keypad enter", password: "test-password", key: Qt.Key_Enter }]
         }
@@ -64,6 +73,13 @@ Item {
             tryCompare(fixture.control, "connected", true)
             compare(fixture.control.busy, false)
             compare(fixture.control.waitingForWallet, false)
+        }
+
+        function test_sharedWalletConnectsWithoutPasswordPrompt() {
+            const fixture = connectWallet()
+            fixture.backend.completeOpen("ready")
+            tryCompare(fixture.control, "connected", true)
+            compare(findChild(fixture.control, "unlockWalletDialog").opened, false)
         }
 
         function test_asyncOpenFailureShowsProviderError() {

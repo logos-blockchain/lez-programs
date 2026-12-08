@@ -248,7 +248,7 @@ WalletSession LogosWalletProvider::connect(const WalletPaths& paths)
         return failedSession(WalletFailure::CapabilityUnavailable);
 
     WalletSession session;
-    if (sharedWalletIsOpen()) {
+    if (!paths.requirePasswordCheck && paths.password.isEmpty() && sharedWalletIsOpen()) {
         session.adopted = true;
     } else {
         if (!QFileInfo::exists(paths.storage))
@@ -373,6 +373,13 @@ void LogosWalletProvider::openAfterCapabilityAsync(
                 (*finishOpen)(false, walletOpenFailure(result));
             });
     };
+
+    // An explicit unlock must be checked by the wallet, even if a shared session appeared
+    // while the password dialog was open.
+    if (paths.requirePasswordCheck || !paths.password.isEmpty()) {
+        openStored();
+        return;
+    }
 
     m_impl->logos->lez_core.get_sequencer_addrAsync(
         [this, alive, generation, finishOpen, openStored](QString address) {

@@ -127,7 +127,7 @@ bool AmmUiBackend::openExisting()
 
 bool AmmUiBackend::openExistingWithPassword(QString password)
 {
-    const bool opened = m_walletController->open(password);
+    const bool opened = m_walletController->open(password, true);
     syncWalletState();
     return opened;
 }
