@@ -1,5 +1,4 @@
 #include "amm_module_impl.h"
-#include "amm_fee_payer.h"
 
 #include <algorithm>
 #include <cctype>
@@ -300,13 +299,6 @@ std::string AmmModuleImpl::normalizeAccountId(const std::string& id) {
     return hex;
 }
 
-// See the class comment: the payer is explicit, and the rule lives in amm_fee_payer.
-std::string AmmModuleImpl::feePayerFor(const std::string& fee_payer_id,
-                                       const std::vector<std::string>& accounts,
-                                       const std::vector<bool>& signers) {
-    return amm_module::detail::resolveFeePayer(normalizeAccountId(fee_payer_id), accounts, signers);
-}
-
 nlohmann::json AmmModuleImpl::readPublicAccount(const std::string& account_id,
                                                const std::string& actor_program) {
     // lez_core returns a decimal nonce and hex-encoded actor states.
@@ -541,7 +533,7 @@ LogosMap AmmModuleImpl::transferOwnership(const LogosMap& request) {
     AMM_TRACE("transferOwnership: SUBMIT programId=" << program_id
               << " accounts=" << accounts.size());
 
-    const std::string fee_payer = feePayerFor(jStr(request, "feePayerId"), accounts, signers);
+    const std::string fee_payer = normalizeAccountId(jStr(request, "feePayerId"));
     if (fee_payer.empty())
         return error("invalid_fee_payer");
     const std::string reply = modules().lez_core.send_generic_public_transaction(
@@ -600,7 +592,7 @@ LogosMap AmmModuleImpl::withdrawProtocolFees(const LogosMap& request) {
     AMM_TRACE("withdrawProtocolFees: SUBMIT programId=" << program_id
               << " accounts=" << accounts.size());
 
-    const std::string fee_payer = feePayerFor(jStr(request, "feePayerId"), accounts, signers);
+    const std::string fee_payer = normalizeAccountId(jStr(request, "feePayerId"));
     if (fee_payer.empty())
         return error("invalid_fee_payer");
     const std::string reply = modules().lez_core.send_generic_public_transaction(
@@ -696,7 +688,7 @@ LogosMap AmmModuleImpl::oracleSetupSubmit(const LogosMap& request, bool observat
 
     AMM_TRACE("oracleSetup(" << (observations ? "observations" : "priceAccount")
               << "): SUBMIT programId=" << program_id << " accounts=" << accounts.size());
-    const std::string fee_payer = feePayerFor(jStr(request, "feePayerId"), accounts, signers);
+    const std::string fee_payer = normalizeAccountId(jStr(request, "feePayerId"));
     if (fee_payer.empty())
         return error("invalid_fee_payer");
     const std::string reply = modules().lez_core.send_generic_public_transaction(
@@ -938,7 +930,7 @@ std::string AmmModuleImpl::swapExactInput(const std::string& def_a_hex,
     AMM_TRACE("swapExactInput: SUBMIT programId=" << program_id
               << " instrBytes=" << instruction.size() << " accounts=" << accounts.size());
 
-    const std::string fee_payer = feePayerFor(fee_payer_hex, accounts, signers);
+    const std::string fee_payer = normalizeAccountId(fee_payer_hex);
     if (fee_payer.empty()) {
         AMM_TRACE("swapExactInput: FAIL invalid fee payer");
         return {};
@@ -1040,7 +1032,7 @@ std::string AmmModuleImpl::swapExactOutput(const std::string& def_a_hex,
     AMM_TRACE("swapExactOutput: SUBMIT programId=" << program_id
               << " instrBytes=" << instruction.size() << " accounts=" << accounts.size());
 
-    const std::string fee_payer = feePayerFor(fee_payer_hex, accounts, signers);
+    const std::string fee_payer = normalizeAccountId(fee_payer_hex);
     if (fee_payer.empty()) {
         AMM_TRACE("swapExactOutput: FAIL invalid fee payer");
         return {};
@@ -1180,7 +1172,7 @@ LogosMap AmmModuleImpl::createPool(const LogosMap& request) {
     AMM_TRACE("createPool: SUBMIT programId=" << program_id
               << " instrBytes=" << instruction.size() << " accounts=" << accounts.size());
 
-    const std::string fee_payer = feePayerFor(jStr(request, "feePayerId"), accounts, signers);
+    const std::string fee_payer = normalizeAccountId(jStr(request, "feePayerId"));
     if (fee_payer.empty())
         return error("invalid_fee_payer");
     const std::string reply = modules().lez_core.send_generic_public_transaction(
@@ -1353,7 +1345,7 @@ LogosMap AmmModuleImpl::addLiquidity(const LogosMap& request) {
     AMM_TRACE("addLiquidity: SUBMIT programId=" << program_id
               << " instrBytes=" << instruction.size() << " accounts=" << accounts.size());
 
-    const std::string fee_payer = feePayerFor(jStr(request, "feePayerId"), accounts, signers);
+    const std::string fee_payer = normalizeAccountId(jStr(request, "feePayerId"));
     if (fee_payer.empty())
         return error("invalid_fee_payer");
     const std::string reply = modules().lez_core.send_generic_public_transaction(
@@ -1521,7 +1513,7 @@ LogosMap AmmModuleImpl::removeLiquidity(const LogosMap& request) {
     AMM_TRACE("removeLiquidity: SUBMIT programId=" << program_id
               << " instrBytes=" << instruction.size() << " accounts=" << accounts.size());
 
-    const std::string fee_payer = feePayerFor(jStr(request, "feePayerId"), accounts, signers);
+    const std::string fee_payer = normalizeAccountId(jStr(request, "feePayerId"));
     if (fee_payer.empty())
         return error("invalid_fee_payer");
     const std::string reply = modules().lez_core.send_generic_public_transaction(
@@ -1591,7 +1583,7 @@ LogosMap AmmModuleImpl::syncReserves(const LogosMap& request) {
     AMM_TRACE("syncReserves: SUBMIT programId=" << program_id
               << " instrBytes=" << instruction.size() << " accounts=" << accounts.size());
 
-    const std::string fee_payer = feePayerFor(jStr(request, "feePayerId"), accounts, signers);
+    const std::string fee_payer = normalizeAccountId(jStr(request, "feePayerId"));
     if (fee_payer.empty())
         return error("invalid_fee_payer");
     const std::string reply = modules().lez_core.send_generic_public_transaction(

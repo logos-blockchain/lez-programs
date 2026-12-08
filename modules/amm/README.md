@@ -59,10 +59,9 @@ except the two swaps which return a bare tx hash)
 
 Every submit names its **fee payer** (LEZ charges public transactions): a funded
 public account in the connected wallet, passed as `feePayerId` in the request
-map, or as the trailing argument of the two swaps. It may be one of the signers
-or a separate account that co-signs the fee; it is never inferred, because the
-signers can all be unfunded. A missing payer, or one that takes part without
-signing, fails with `invalid_fee_payer` (an empty hash for the swaps).
+map, or as the trailing argument of the two swaps. A payer can sign solely for
+the fee even when one of its actors is mentioned without signing authority.
+A missing or malformed payer fails with `invalid_fee_payer` (an empty hash for swaps).
 
 The module header lists all public methods and their request and response fields.
 [AMM module API](src/amm_module_impl.h)
