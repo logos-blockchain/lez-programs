@@ -49,6 +49,7 @@ void release(char* value) {
 
 #define AMM_MOCK(name) \
     extern "C" char* name(const char* request) { return amm_test::ffi::invoke(#name, request); }
+AMM_MOCK(amm_read_public_account)
 AMM_MOCK(amm_config_id)
 AMM_MOCK(amm_config_account)
 AMM_MOCK(amm_pair_ids)
