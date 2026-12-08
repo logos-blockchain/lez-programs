@@ -67,6 +67,29 @@ def app(name, *paths):
     return {"kind": "app", "name": name, "paths": [*paths, "scripts/test-apps.sh"]}
 
 
+def e2e(name):
+    """A suite in e2e/suites, named after the program it tests, with -private for its private
+    calls. Its `# Programs:` header line names the programs it deploys, whose guests the job
+    builds."""
+    suite = REPO / "e2e" / "suites" / f"{name}.sh"
+    programs = [
+        p
+        for line in suite.read_text().splitlines()
+        if line.startswith("# Programs: ")
+        for p in line.removeprefix("# Programs: ").split()
+    ]
+    if not programs:
+        sys.exit(f"{suite.relative_to(REPO)}: no '# Programs:' line")
+    return {
+        "kind": "e2e",
+        "name": name,
+        "label": name.removesuffix("-private") + (" (private)" if name.endswith("-private") else ""),
+        "programs": " ".join(programs),
+        "paths": ["e2e/run.sh", "e2e/lib/", f"e2e/suites/{name}.sh", *PROGRAM_SHARED]
+        + [path for p in programs for path in (f"programs/{p}/", f"artifacts/{p}-idl.json")],
+    }
+
+
 COMPONENTS = [
     program("token"),
     program("nft"),
@@ -84,6 +107,12 @@ COMPONENTS = [
     app("wallet", "apps/shared/wallet/"),
     app("amm", "apps/amm/", "apps/shared/wallet/"),
     app("token", "apps/token/"),
+    e2e("token"),
+    e2e("token-private"),
+    e2e("nft"),
+    e2e("nft-private"),
+    e2e("token_mint_authority"),
+    e2e("token_mint_authority-private"),
     {
         "kind": "single",
         "name": "integration",
@@ -129,12 +158,13 @@ def read_known_broken():
 
 
 def check_coverage():
-    """Fails if a program or module directory has no component, so it can't go untested."""
+    """Fails if a program, module or e2e suite has no component, so it can't go untested."""
     registered = {(c["kind"], c["name"]) for c in COMPONENTS}
     found = {("program", p.parent.parent.parent.name) for p in REPO.glob("programs/*/methods/guest/Cargo.toml")}
     # The integration component covers its test guests.
     found.discard(("program", "integration_tests"))
     found |={("module", p.parent.parent.name) for p in REPO.glob("modules/*/ffi/Cargo.toml")}
+    found |= {("e2e", p.stem) for p in REPO.glob("e2e/suites/*.sh")}
     missing = sorted(f"{kind}:{name}" for kind, name in found - registered)
     if missing:
         sys.exit(f"No CI component for {missing}; add it to COMPONENTS in scripts/ci-plan.py")
@@ -184,6 +214,7 @@ def main():
         "programs": json.dumps(matrix("program")),
         "modules": json.dumps(matrix("module")),
         "apps": json.dumps(matrix("app")),
+        "e2e": json.dumps(matrix("e2e")),
     }
     singles = {c["name"] for c in selected if c["kind"] == "single"}
     for c in COMPONENTS:

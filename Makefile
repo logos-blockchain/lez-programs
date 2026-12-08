@@ -1,4 +1,4 @@
-.PHONY: build-programs clippy clippy-guest clippy-all check-benchmark test integration-test test-apps check-lez-core-version fmt idl changelog release
+.PHONY: build-programs clippy clippy-guest clippy-all check-benchmark test integration-test e2e test-apps check-lez-core-version fmt idl changelog release
 
 # Builds every guest, or a subset: make build-programs PROGRAMS="amm token"
 build-programs:
@@ -27,6 +27,11 @@ test:
 
 integration-test:
 	RISC0_DEV_MODE=1 cargo test -p integration_tests
+
+# The spel e2e suites against a fresh local sequencer, after make build-programs.
+# LEZ_DIR=<logos-execution-zone checkout> make e2e [SUITES="token nft-private"]
+e2e:
+	./e2e/run.sh $(SUITES)
 
 # Wallet, AMM and token app tests (C++ and QML), with Qt from the flake's nixpkgs.
 test-apps:
