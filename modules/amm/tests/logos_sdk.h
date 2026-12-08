@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -9,6 +10,8 @@
 
 // Test-only replacement for the generated dependency client. Records the
 // std-typed calls made by the AMM; no wallet or sequencer is contacted.
+struct Timeout { explicit Timeout(int) {} };
+
 struct TestLezCore {
     struct Submission {
         std::vector<std::string> accounts;
@@ -26,6 +29,10 @@ struct TestLezCore {
     std::vector<Submission> submissions;
     int inventory_reads = 0;
     std::string sequencer;
+    std::function<bool(const std::string&)> on_poll_transaction;
+    bool poll_transaction_status(const std::string& hash, std::nullptr_t, Timeout) {
+        return on_poll_transaction && on_poll_transaction(hash);
+    }
     std::string get_sequencer_addr() const { return sequencer; }
 
     std::string submission_reply = R"({"success":true,"tx_hash":"test-transaction"})";

@@ -1357,6 +1357,31 @@ LogosMap AmmModuleImpl::addLiquidity(const LogosMap& request) {
     const std::string fee_payer = normalizeAccountId(jStr(request, "feePayerId"));
     if (fee_payer.empty())
         return error("invalid_fee_payer");
+    if (request.value("initializeLpHolding", false)) {
+        const auto& initialization = plan.at("initializeLpHolding");
+        const std::string token_program = jStr(initialization, "programId");
+        const json holding = readPublicAccount(user_lp, token_program);
+        if (jStr(holding, "status") != "ok")
+            return error("account_read_failed");
+        if (jStr(holding.at("account"), "data").empty()) {
+            const std::string initialization_reply = modules().lez_core.send_generic_public_transaction(
+                jsonStrVec(initialization.at("accountIds")), initialization.at("rootMention").get<uint64_t>(),
+                jsonBoolVec(initialization.at("signingRequirements")),
+                jsonInstructionBytes(initialization.at("message")), fee_payer,
+                jsonStrVec(initialization.at("actorProgramIds")), "", false);
+            const auto submitted = json::parse(initialization_reply, nullptr, /*allow_exceptions=*/false);
+            const std::string hash = submitted.is_object() ? jStr(submitted, "tx_hash") : "";
+            if (hash.empty() || !submitted.value("success", false)
+                || !modules().lez_core.poll_transaction_status(hash, nullptr, Timeout(90000)))
+                return error("lp_initialization_failed");
+
+            // Inclusion can also report a reverted transaction. Require the holding's state.
+            const json initialized = readPublicAccount(user_lp, token_program);
+            if (jStr(initialized, "status") != "ok" || jStr(initialized.at("account"), "data").empty())
+                return error("lp_initialization_failed");
+        }
+    }
+
     const std::string reply = modules().lez_core.send_generic_public_transaction(
         accounts, plan.at("rootMention").get<uint64_t>(), signers, instruction, fee_payer,
         jsonStrVec(plan.at("actorProgramIds")), "", false);

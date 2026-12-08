@@ -38,6 +38,20 @@ impl Plan {
     }
 }
 
+pub(super) fn initialize_lp_holding_plan(
+    pair: &PairIds,
+    holding: AccountId,
+) -> Result<Value, String> {
+    let mut plan = Plan::default();
+    plan.add(holding, pair.token_program, true);
+    plan.add(pair.lp_definition, pair.token_program, false);
+    let message = token_core::Message::InitializeHolding {
+        definition: pair.lp_definition,
+    };
+    let bytes = borsh::to_vec(&message).map_err(|error| error.to_string())?;
+    Ok(plan.response(&account_id_hex(pair.token_program), bytes))
+}
+
 pub(super) fn pool_plan(program: &str, pair: PairIds, message: Message) -> Result<Value, String> {
     let amm = parse_program_id(program)?;
     let bytes = borsh::to_vec(&message).map_err(|e| e.to_string())?;

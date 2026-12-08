@@ -337,7 +337,10 @@ pub(super) fn add_liquidity_plan(request: AddLiquidityPlanRequest) -> Result<Val
     pair.vault_a = pool.vault_a_id;
     pair.vault_b = pool.vault_b_id;
     pair.lp_definition = pool.liquidity_pool_id;
-    super::plan::pool_plan(&request.amm_program_id, pair, message)
+    let initialization = super::plan::initialize_lp_holding_plan(&pair, user_lp)?;
+    let mut response = super::plan::pool_plan(&request.amm_program_id, pair, message)?;
+    response["initializeLpHolding"] = initialization;
+    Ok(response)
 }
 
 /// Prices removing liquidity: burning `lp_amount` of the pool returns the proportional
