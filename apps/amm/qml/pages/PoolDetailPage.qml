@@ -4,10 +4,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
 import "../components/liquidity"
 import "../components/shared"
 import "../components/liquidity/AmountMath.js" as AmountMath
-import "../components/shared/TokenVisuals.js" as TokenVisuals
 
 // Detail view for a single pool, opened from PoolsPage. The pair and token
 // definition ids come from the clicked row in the current registry snapshot;
@@ -32,11 +35,10 @@ Item {
     signal swapRequested(var pool)
     signal addLiquidityRequested(var pool)
 
-    readonly property int pageMargin: width < 640 ? 16 : 24
+    readonly property int pageMargin: Theme.pageMargin(width)
     readonly property int contentMaxWidth: 960
     // Two columns only when the sidebar still gets a usable width next to the
     // balances card; below that everything stacks.
-    readonly property bool wideLayout: root.width >= 900
 
     // ── Pool row (config) ────────────────────────────────────────────────────
     readonly property string symbolA: root.pool ? String(root.pool.tokenA || "") : ""
@@ -414,15 +416,18 @@ Item {
         }
     }
 
-    SuccessToast {
+    LogosToast {
         id: removeToast
 
         objectName: "poolDetailRemoveToast"
-        width: Math.max(0, Math.min(380, parent.width - 32))
+        z: 30
+        severity: LogosNotice.Success
+        duration: 3600
+        width: Math.max(0, Math.min(380, parent.width - 2 * Theme.pageMargin(parent.width)))
 
         anchors {
             bottom: parent.bottom
-            bottomMargin: 24
+            bottomMargin: Theme.spacing.xlarge
             horizontalCenter: parent.horizontalCenter
         }
     }
@@ -438,15 +443,13 @@ Item {
         flickableDirection: Flickable.VerticalFlick
         boundsBehavior: Flickable.StopAtBounds
 
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AsNeeded
-        }
+        ScrollBar.vertical: LogosScrollBar {}
 
         Item {
             id: pageContent
 
             x: Math.max(root.pageMargin, (scroll.width - width) / 2)
-            y: root.width < 640 ? 24 : 40
+            y: root.pageMargin
             width: Math.max(0, Math.min(root.contentMaxWidth,
                                         scroll.width - root.pageMargin * 2))
             implicitHeight: contentColumn.implicitHeight
@@ -455,142 +458,84 @@ Item {
                 id: contentColumn
 
                 width: parent.width
-                spacing: 20
+                spacing: Theme.spacing.xlarge
 
                 // ── Back link ────────────────────────────────────────────────
-                Item {
+                LogosLink {
                     id: backLink
 
                     objectName: "poolDetailBackLink"
-                    Layout.preferredWidth: backText.implicitWidth + 8
-                    Layout.preferredHeight: 24
-                    activeFocusOnTab: true
-
-                    Accessible.role: Accessible.Button
-                    Accessible.name: backText.text
-                    Accessible.onPressAction: backLink.activate()
-
-                    function activate() {
-                        root.backRequested()
-                    }
-
-                    Text {
-                        id: backText
-
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("← Pools")
-                        color: backMouse.containsMouse || backLink.activeFocus
-                               ? theme.colors.textPrimary : theme.colors.textSecondary
-                        font.pixelSize: 13
-                        font.weight: Font.Medium
-                    }
-
-                    MouseArea {
-                        id: backMouse
-
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: backLink.activate()
-                    }
-
-                    Keys.onReturnPressed: backLink.activate()
-                    Keys.onEnterPressed: backLink.activate()
-                    Keys.onSpacePressed: backLink.activate()
+                    text: qsTr("← Pools")
+                    underline: false
+                    linkColor: theme.colors.textSecondary
+                    hoverColor: theme.colors.textPrimary
+                    onActivated: root.backRequested()
                 }
 
                 // ── Header: pair, fee tier, actions ──────────────────────────
-                GridLayout {
+                // The actions sit beside the pair while its whole line fits, under it otherwise.
+                LogosItemLayout {
+                    objectName: "poolDetailHeader"
                     Layout.fillWidth: true
-                    columns: root.wideLayout ? 2 : 1
-                    columnSpacing: 24
-                    rowSpacing: 16
+                    spacing: Theme.spacing.large
+                    minimumContentWidth: pairRow.implicitWidth
 
                     ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
+                        spacing: Theme.spacing.small
 
                         RowLayout {
+                            id: pairRow
+
                             Layout.fillWidth: true
-                            spacing: 12
+                            spacing: Theme.spacing.medium
 
-                            Item {
-                                Layout.preferredWidth: 58
-                                Layout.preferredHeight: 36
-                                Accessible.ignored: true
-
-                                TokenAvatar {
-                                    x: 0
-                                    y: 0
-                                    symbol: root.symbolA
-                                    z: 1
-                                }
-
-                                TokenAvatar {
-                                    x: 22
-                                    y: 0
-                                    symbol: root.symbolB
-                                }
+                            TokenPairAvatars {
+                                theme: theme
+                                symbolA: root.symbolA
+                                symbolB: root.symbolB
+                                size: Theme.size.controlMedium
                             }
 
-                            Text {
+                            LogosText {
                                 objectName: "poolDetailPairText"
                                 text: root.pairText
                                 color: theme.colors.textPrimary
-                                font.pixelSize: 30
-                                font.weight: Font.Bold
-                                elide: Text.ElideRight
+                                font.pixelSize: Theme.typography.pageTitleText
+                                font.weight: Theme.typography.weightBold
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                 Layout.fillWidth: true
                             }
 
-                            Rectangle {
-                                Layout.preferredWidth: headerFeeText.implicitWidth + 20
-                                Layout.preferredHeight: 30
-                                radius: 6
-                                color: theme.colors.inputBg
-                                border.color: theme.colors.borderStrong
-                                border.width: 1
+                            LogosBadge {
+                                id: headerFeeBadge
 
-                                Text {
-                                    id: headerFeeText
-
-                                    objectName: "poolDetailFeeText"
-                                    anchors.centerIn: parent
-                                    text: root.feeLabel(root.feeBps)
-                                    color: theme.colors.textPrimary
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
-                                }
+                                objectName: "poolDetailFeeText"
+                                text: root.feeLabel(root.feeBps)
+                                color: theme.colors.textPrimary
                             }
                         }
 
-                        Text {
+                        LogosText {
                             Layout.fillWidth: true
                             text: root.poolId.length > 0
                                   ? qsTr("Pool %1").arg(root.poolId)
                                   : qsTr("Pool address unavailable")
                             color: theme.colors.textSecondary
-                            font.pixelSize: 12
+                            font.pixelSize: Theme.typography.secondaryText
                             elide: Text.ElideMiddle
                         }
                     }
 
-                    RowLayout {
-                        Layout.fillWidth: !root.wideLayout
-                        Layout.alignment: root.wideLayout ? Qt.AlignRight | Qt.AlignVCenter
-                                                          : Qt.AlignLeft
-                        spacing: 12
-
+                    meta: [
                         AmmPrimaryButton {
                             objectName: "poolDetailSwapButton"
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: implicitWidth
                             theme: theme
                             text: qsTr("Swap")
                             enabled: root.canSwap
-                            implicitHeight: 44
-                            Layout.fillWidth: !root.wideLayout
-                            Layout.preferredWidth: root.wideLayout ? 120 : -1
                             onClicked: root.swapRequested(root.pool)
-                        }
+                        },
 
                         // Plain "Add liquidity" until the wallet actually holds LP
                         // here; then it becomes a manage menu offering both directions.
@@ -598,35 +543,14 @@ Item {
                             id: manageAction
 
                             objectName: "poolDetailManageButton"
-                            Layout.fillWidth: !root.wideLayout
-                            Layout.preferredWidth: root.wideLayout
-                                                   ? (root.hasPosition ? 170 : 150) : -1
-                            Layout.preferredHeight: 44
-
-                            // Same hover bookkeeping as the nav bar's tab menu: the
-                            // pointer is over neither while it crosses the gap.
-                            property bool pointerOnButton: false
-                            property bool pointerInMenu: false
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: manageButton.implicitWidth
+                            implicitWidth: manageButton.implicitWidth
+                            implicitHeight: manageButton.implicitHeight
 
                             function openMenu() {
-                                if (!root.hasPosition)
-                                    return
-                                manageMenuCloseTimer.stop()
-                                manageMenu.open()
-                            }
-
-                            function scheduleMenuClose() {
-                                manageMenuCloseTimer.restart()
-                            }
-
-                            Timer {
-                                id: manageMenuCloseTimer
-
-                                interval: 180
-                                onTriggered: {
-                                    if (!manageAction.pointerOnButton && !manageAction.pointerInMenu)
-                                        manageMenu.close()
-                                }
+                                if (root.hasPosition)
+                                    manageMenu.popupUnder(manageButton)
                             }
 
                             AmmSecondaryButton {
@@ -638,15 +562,6 @@ Item {
                                 text: root.hasPosition ? qsTr("Manage position")
                                                        : qsTr("Add liquidity")
                                 enabled: root.canAddLiquidity
-
-                                onHoveredChanged: {
-                                    manageAction.pointerOnButton = hovered
-                                    if (hovered)
-                                        manageAction.openMenu()
-                                    else
-                                        manageAction.scheduleMenuClose()
-                                }
-
                                 onClicked: {
                                     if (root.hasPosition)
                                         manageAction.openMenu()
@@ -655,67 +570,39 @@ Item {
                                 }
                             }
 
-                            Popup {
+                            LogosMenu {
                                 id: manageMenu
 
                                 objectName: "poolDetailManageMenu"
-                                y: manageAction.height + 6
-                                width: 190
-                                padding: 6
-                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-                                background: Rectangle {
-                                    radius: 12
-                                    color: theme.colors.cardBg
-                                    border.color: theme.colors.borderStrong
-                                    border.width: 1
+                                LogosMenuItem {
+                                    objectName: "poolDetailManageAdd"
+                                    text: qsTr("Add liquidity")
+                                    onTriggered: root.addLiquidityRequested(root.pool)
                                 }
 
-                                contentItem: Column {
-                                    spacing: 2
-
-                                    HoverHandler {
-                                        onHoveredChanged: {
-                                            manageAction.pointerInMenu = hovered
-                                            if (hovered)
-                                                manageMenuCloseTimer.stop()
-                                            else
-                                                manageAction.scheduleMenuClose()
-                                        }
-                                    }
-
-                                    ManageEntry {
-                                        objectName: "poolDetailManageAdd"
-                                        width: manageMenu.availableWidth
-                                        text: qsTr("Add liquidity")
-                                        onActivated: {
-                                            manageMenu.close()
-                                            root.addLiquidityRequested(root.pool)
-                                        }
-                                    }
-
-                                    ManageEntry {
-                                        objectName: "poolDetailManageRemove"
-                                        width: manageMenu.availableWidth
-                                        text: qsTr("Remove liquidity")
-                                        enabled: root.canRemoveLiquidity
-                                        onActivated: {
-                                            manageMenu.close()
-                                            root.openRemoveDialog()
-                                        }
-                                    }
+                                LogosMenuItem {
+                                    objectName: "poolDetailManageRemove"
+                                    text: qsTr("Remove liquidity")
+                                    enabled: root.canRemoveLiquidity
+                                    onTriggered: root.openRemoveDialog()
                                 }
                             }
                         }
-                    }
+                    ]
                 }
 
                 // ── Status banner ────────────────────────────────────────────
-                Rectangle {
+                LogosNotice {
                     id: statusBanner
 
                     objectName: "poolDetailStatusBanner"
-                    readonly property string message: {
+                    readonly property bool isError: root.poolError.length > 0
+
+                    Layout.fillWidth: true
+                    severity: isError ? LogosNotice.Error : LogosNotice.Info
+                    shown: message.length > 0
+                    message: {
                         if (root.poolError.length > 0)
                             return root.poolError
                         if (root.chainLoading || !root.chainResolved)
@@ -726,49 +613,25 @@ Item {
                             return qsTr("This pool holds no liquidity.")
                         return ""
                     }
-                    readonly property bool isError: root.poolError.length > 0
-
-                    Layout.fillWidth: true
-                    visible: message.length > 0
-                    implicitHeight: visible ? statusText.implicitHeight + 28 : 0
-                    radius: 12
-                    color: theme.colors.cardBg
-                    border.color: isError ? theme.colors.error : theme.colors.border
-                    border.width: 1
-
-                    Text {
-                        id: statusText
-
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: 16
-                        anchors.rightMargin: 16
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: statusBanner.message
-                        color: statusBanner.isError ? theme.colors.error : theme.colors.textSecondary
-                        font.pixelSize: 13
-                        wrapMode: Text.Wrap
-                    }
                 }
 
                 // ── Body: balances + price | stats + fees + addresses ────────
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: root.wideLayout ? 2 : 1
-                    columnSpacing: 20
-                    rowSpacing: 20
+                // Side by side while both keep their room; stacked otherwise.
+                LogosCardPair {
+                    id: bodyPair
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignTop
-                        spacing: 20
+                    objectName: "poolDetailBody"
+                    Layout.fillWidth: true
+
+                    main: ColumnLayout {
+                        spacing: Theme.spacing.xlarge
 
                         // ── Pool balances ────────────────────────────────────
                         AmmDetailCard {
                             objectName: "poolBalancesCard"
                             theme: theme
                             title: qsTr("Pool balances")
-                            contentSpacing: 14
+                            contentSpacing: Theme.spacing.large
                             Layout.fillWidth: true
 
                             // Stacked bar: each side's share of the pool's raw units.
@@ -777,8 +640,8 @@ Item {
 
                                 objectName: "poolBalanceBar"
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 10
-                                radius: 5
+                                Layout.preferredHeight: Theme.spacing.small
+                                radius: height / 2
                                 color: theme.colors.inputBg
                                 clip: true
                                 Accessible.ignored: true
@@ -791,7 +654,7 @@ Item {
                                     anchors.bottom: parent.bottom
                                     width: parent.width * balanceBar.shareA
                                     color: root.hasLiquidity
-                                           ? TokenVisuals.colorFor(root.symbolA)
+                                           ? theme.tokenColor(root.symbolA)
                                            : theme.colors.noTokenCircle
 
                                     Behavior on width {
@@ -805,7 +668,7 @@ Item {
                                     anchors.bottom: parent.bottom
                                     width: parent.width * (1 - balanceBar.shareA)
                                     color: root.hasLiquidity
-                                           ? TokenVisuals.colorFor(root.symbolB)
+                                           ? theme.tokenColor(root.symbolB)
                                            : theme.colors.noTokenCircle
 
                                     Behavior on width {
@@ -828,11 +691,11 @@ Item {
                                 share: root.hasLiquidity ? root.percentText(root.balanceShareB) : ""
                             }
 
-                            Text {
+                            LogosText {
                                 Layout.fillWidth: true
                                 text: qsTr("Split by token units held, which reflects the pool's own price for the pair.")
                                 color: theme.colors.textPlaceholder
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.typography.secondaryText
                                 wrapMode: Text.Wrap
                             }
                         }
@@ -860,22 +723,26 @@ Item {
                                        : qsTr("—")
                             }
 
-                            Text {
+                            LogosText {
                                 Layout.fillWidth: true
                                 text: qsTr("Spot price from the current reserves, before fees and price impact.")
                                 color: theme.colors.textPlaceholder
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.typography.secondaryText
                                 wrapMode: Text.Wrap
                             }
                         }
+
+                        // The pair stretches its cards to one height: the room left goes below.
+                        // Stacked, there is none, and it would add a gap between the cards.
+                        Item {
+                            objectName: "poolDetailFiller"
+                            Layout.fillHeight: true
+                            visible: bodyPair.sideBySide
+                        }
                     }
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: root.wideLayout ? 320 : -1
-                        Layout.maximumWidth: root.wideLayout ? 320 : Number.POSITIVE_INFINITY
-                        Layout.alignment: Qt.AlignTop
-                        spacing: 20
+                    side: ColumnLayout {
+                        spacing: Theme.spacing.xlarge
 
                         // ── Stats ────────────────────────────────────────────
                         AmmDetailCard {
@@ -935,13 +802,13 @@ Item {
                                        ? root.growthText(root.feeGrowth) : qsTr("—")
                             }
 
-                            Text {
+                            LogosText {
                                 Layout.fillWidth: true
                                 text: root.hasAccruedFees
                                       ? qsTr("Estimated. Swap fees stay in the reserves instead of a counter, so this is derived from how far the reserves have grown ahead of the LP supply.")
                                       : qsTr("Swap fees stay in the reserves instead of a counter. Nothing has accrued beyond the deposits yet.")
                                 color: theme.colors.textPlaceholder
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.typography.secondaryText
                                 wrapMode: Text.Wrap
                             }
                         }
@@ -977,6 +844,14 @@ Item {
                                 value: root.shortId(root.lpDefinitionId)
                             }
                         }
+
+                        // The pair stretches its cards to one height: the room left goes below.
+                        // Stacked, there is none, and it would add a gap between the cards.
+                        Item {
+                            objectName: "poolDetailFiller"
+                            Layout.fillHeight: true
+                            visible: bodyPair.sideBySide
+                        }
                     }
                 }
             }
@@ -988,79 +863,29 @@ Item {
     // Anchors rather than a RowLayout: the value is capped against the row's own
     // width, and a layout child whose maximumWidth depends on the row width can
     // feed back into the row's implicit size.
-    component ManageEntry: Rectangle {
-        id: entry
-
-        property string text: ""
-        signal activated()
-
-        height: 36
-        radius: 8
-        color: entryMouse.containsMouse && entry.enabled
-               ? theme.colors.panelHoverBg : "transparent"
-
-        Accessible.role: Accessible.MenuItem
-        Accessible.name: entry.text
-
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 10
-            anchors.right: parent.right
-            anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            text: entry.text
-            color: entry.enabled ? theme.colors.textPrimary : theme.colors.textPlaceholder
-            font.pixelSize: 14
-            elide: Text.ElideRight
-        }
-
-        MouseArea {
-            id: entryMouse
-
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: entry.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: {
-                if (entry.enabled)
-                    entry.activated()
-            }
-        }
-    }
-
-    component StatRow: Item {
+    component StatRow: LogosItemLayout {
         id: statRow
 
         property string label: ""
         property string value: ""
 
         Layout.fillWidth: true
-        implicitHeight: Math.max(statLabel.implicitHeight, statValue.implicitHeight)
+        spacing: Theme.spacing.medium
 
-        Text {
-            id: statLabel
-
-            anchors.left: parent.left
-            anchors.right: statValue.left
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
+        LogosText {
             text: statRow.label
             color: theme.colors.textSecondary
-            font.pixelSize: 13
             elide: Text.ElideRight
         }
 
-        Text {
-            id: statValue
-
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, statRow.width * 0.7)
+        meta: LogosText {
+            Layout.fillWidth: true
+            Layout.preferredWidth: implicitWidth
             text: statRow.value
             color: theme.colors.textPrimary
-            font.pixelSize: 13
-            font.weight: Font.Medium
+            font.weight: Theme.typography.weightMedium
             horizontalAlignment: Text.AlignRight
-            elide: Text.ElideRight
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
         }
     }
 
@@ -1071,27 +896,27 @@ Item {
         property string value: ""
 
         Layout.fillWidth: true
-        spacing: 2
+        spacing: Theme.spacing.tiny
 
-        Text {
+        LogosText {
             text: addressRow.label
             color: theme.colors.textSecondary
-            font.pixelSize: 12
+            font.pixelSize: Theme.typography.secondaryText
             elide: Text.ElideRight
             Layout.fillWidth: true
         }
 
-        Text {
+        LogosText {
             text: addressRow.value
             color: theme.colors.textPrimary
-            font.pixelSize: 12
-            font.family: "monospace"
+            font.pixelSize: Theme.typography.secondaryText
+            font.family: Theme.typography.mono
             elide: Text.ElideMiddle
             Layout.fillWidth: true
         }
     }
 
-    component BalanceRow: RowLayout {
+    component BalanceRow: LogosItemLayout {
         id: balanceRow
 
         property string symbol: ""
@@ -1099,68 +924,40 @@ Item {
         property string share: ""
 
         Layout.fillWidth: true
-        spacing: 10
+        spacing: Theme.spacing.medium
 
-        Rectangle {
-            Layout.preferredWidth: 10
-            Layout.preferredHeight: 10
-            radius: 5
-            color: TokenVisuals.colorFor(balanceRow.symbol)
+        leading: Rectangle {
+            Layout.preferredWidth: Theme.spacing.small
+            Layout.preferredHeight: Theme.spacing.small
+            radius: width / 2
+            color: theme.tokenColor(balanceRow.symbol)
             Accessible.ignored: true
         }
 
-        // Both sides absorb the shortfall (and both elide), so a long raw reserve
-        // can't push the percentage out of the card.
-        Text {
+        LogosText {
             text: balanceRow.symbol
             color: theme.colors.textPrimary
-            font.pixelSize: 14
-            font.weight: Font.Medium
+            font.weight: Theme.typography.weightMedium
             elide: Text.ElideRight
-            Layout.fillWidth: true
-            Layout.preferredWidth: implicitWidth
         }
 
-        Text {
-            text: balanceRow.amount
-            color: theme.colors.textPrimary
-            font.pixelSize: 14
-            horizontalAlignment: Text.AlignRight
-            elide: Text.ElideRight
-            Layout.fillWidth: true
-            Layout.preferredWidth: implicitWidth
-        }
-
-        Text {
-            visible: balanceRow.share.length > 0
-            text: balanceRow.share
-            color: theme.colors.textSecondary
-            font.pixelSize: 12
-            horizontalAlignment: Text.AlignRight
-            Layout.preferredWidth: 46
-        }
-    }
-
-    component TokenAvatar: Rectangle {
-        id: avatar
-
-        required property string symbol
-
-        width: 36
-        height: 36
-        radius: 18
-        color: TokenVisuals.colorFor(symbol)
-        border.color: theme.colors.cardBg
-        border.width: 2
-        Accessible.ignored: true
-
-        Text {
-            anchors.centerIn: parent
-            text: TokenVisuals.letterFor(avatar.symbol)
-            color: "#FFFFFF"
-            font.pixelSize: 13
-            font.weight: Font.Bold
-            Accessible.ignored: true
-        }
+        // A long raw reserve wraps rather than push the share out of the card.
+        meta: [
+            LogosText {
+                Layout.fillWidth: true
+                Layout.preferredWidth: implicitWidth
+                text: balanceRow.amount
+                color: theme.colors.textPrimary
+                horizontalAlignment: Text.AlignRight
+                wrapMode: Text.WrapAnywhere
+            },
+            LogosText {
+                visible: balanceRow.share.length > 0
+                text: balanceRow.share
+                color: theme.colors.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
+                horizontalAlignment: Text.AlignRight
+            }
+        ]
     }
 }

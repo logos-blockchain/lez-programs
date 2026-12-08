@@ -6,7 +6,9 @@
   "display_name": "Token",
   "description": "Logos UI module for creating and inspecting Token Program assets",
   "main": "token_ui_plugin",
+  "backend": "module",
   "view": "qml/Main.qml",
+  "codegen": { "rep": "src/TokenUiBackend.rep", "backend_class": "TokenUiBackend", "backend_header": "TokenUiBackend.h" },
   "icon": "icons/token.png",
   "dependencies": [{ "name": "lez_core", "version": "0.4.2" }, "token_module"],
 

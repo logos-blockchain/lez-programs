@@ -180,13 +180,29 @@ Item {
             const password = findChild(dialog, "walletPasswordField")
             const confirmation = findChild(dialog, "walletConfirmPasswordField")
             const createButton = findChild(dialog, "createWalletButton")
+            // A screen reader names the text box that takes focus.
+            compare(password.textInput.Accessible.name, "Password")
+            compare(confirmation.textInput.Accessible.name, "Confirm password")
             verify(password && confirmation && createButton, "Wallet fields exist")
 
             password.text = "secret"
             confirmation.text = "different"
             mouseClick(createButton)
             compare(fixture.backend.createCalls, 0)
-            verify(dialog.errorText.length > 0)
+            compare(dialog.confirmError, "Passwords do not match.")
+            compare(dialog.errorText, "")
+
+            // A failure to create shows apart from the fields, not as theirs.
+            dialog.errorText = "Wallet could not be created: disk full"
+            const createError = findChild(dialog, "walletCreateError")
+            verify(createError)
+            verify(createError.shown)
+            compare(createError.message, dialog.errorText)
+            compare(dialog.passwordError, "")
+            // Trying again puts the old failure away, whatever the fields say.
+            mouseClick(createButton)
+            compare(dialog.confirmError, "Passwords do not match.")
+            verify(!createError.shown)
 
             confirmation.text = "secret"
             mouseClick(createButton)
@@ -217,6 +233,14 @@ Item {
             verify(cancelButton && cancelButton.visible, "Sync cancel button is visible")
             verify(fixture.control.syncProgressText.indexOf("100") >= 0)
             verify(fixture.control.syncProgressText.indexOf("500") >= 0)
+
+            // The control keeps its width as the numbers grow.
+            const width = fixture.control.implicitWidth
+            fixture.backend.syncCurrentBlock = 123456
+            fixture.backend.syncTargetBlock = 9876543
+            fixture.backend.syncRemainingBlocks = 9753087
+            verify(fixture.control.syncProgressText.indexOf("9876543") >= 0)
+            compare(fixture.control.implicitWidth, width)
 
             mouseClick(cancelButton)
             compare(fixture.backend.cancelCalls, 1)
@@ -440,14 +464,17 @@ Item {
             tryCompare(dialog, "opened", false)
         }
 
-        function test_compactLayoutHasStableWidth() {
+        // The host says when its bar is narrow; the control's width alone
+        // doesn't, and every state stays labelled.
+        function test_compactLayoutFollowsTheHost() {
             const fixture = createControl({ isWalletOpen: false }, [])
+            const connectButton = findChild(fixture.control, "walletConnectButton")
             fixture.control.viewportWidth = 480
-            verify(fixture.control.compactLayout)
-            compare(fixture.control.implicitWidth, 40)
-            fixture.control.viewportWidth = 900
             verify(!fixture.control.compactLayout)
-            compare(fixture.control.implicitWidth, 108)
+            fixture.control.compact = true
+            verify(fixture.control.compactLayout)
+            compare(connectButton.text, "Connect")
+            compare(fixture.control.implicitWidth, connectButton.implicitWidth)
         }
 
         function test_walletDialogsUseWindowViewport() {
@@ -465,7 +492,8 @@ Item {
                 verify(dialog, name + " exists")
                 dialog.open()
                 tryCompare(dialog, "opened", true)
-                compare(dialog.width, window.width - 32)
+                // A phone-wide window: a sheet or a page across it.
+                compare(dialog.width, window.width)
                 verify(dialog.x >= 0)
                 verify(dialog.x + dialog.width <= window.width)
                 dialog.close()

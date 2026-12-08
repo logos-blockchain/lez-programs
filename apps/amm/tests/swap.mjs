@@ -26,6 +26,11 @@ const { test, run } = await import(resolve(fwRoot, "test-framework/framework.mjs
 
 const SELL_AMOUNT = "100";
 
+// Screenshots go to apps/amm/tests/ in the checkout. `nix run .#amm-ui-tests`
+// runs a store copy of this file, and passes the checkout's testnet/ beside it.
+const TESTNET_DIR =
+  process.env.AMM_TESTNET_DIR || new URL("./testnet", import.meta.url).pathname;
+
 // --- small helpers over the raw inspector commands -------------------------
 
 const ignore = async (fn) => { try { return await fn(); } catch { /* best effort */ } };
@@ -170,7 +175,7 @@ async function poolReserves(app) {
 async function saveShot(app, name) {
   const shot = await ignore(() => app.screenshot());
   if (shot && shot.image) {
-    const path = new URL(`./${name}.png`, import.meta.url).pathname;
+    const path = resolve(TESTNET_DIR, "..", `${name}.png`);
     await writeFile(path, Buffer.from(shot.image, "base64"));
     console.log(`    screenshot -> ${path}`);
   }

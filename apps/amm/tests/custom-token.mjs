@@ -28,10 +28,15 @@ const fwRoot =
   new URL("../result-mcp", import.meta.url).pathname;
 const { test, run } = await import(resolve(fwRoot, "test-framework/framework.mjs"));
 
+// What setup-amm-testnet.sh writes; screenshots go in its parent. `nix run
+// .#amm-ui-tests` runs a store copy of this file, and passes the checkout's directory.
+const TESTNET_DIR =
+  process.env.AMM_TESTNET_DIR || new URL("./testnet", import.meta.url).pathname;
+
 // Token D's definition id, written by the setup script. Read from here rather than
 // from a wallet label: labels move to other accounts if the wallet is re-restored
 // against a chain that already holds the setup's state.
-const MANIFEST_PATH = new URL("./testnet/custom-token-manifest.json", import.meta.url).pathname;
+const MANIFEST_PATH = resolve(TESTNET_DIR, "custom-token-manifest.json");
 
 // Where the app persists custom tokens. Defaults to the isolated test store; set
 // CUSTOM_TOKEN_CONFIG to override. IMPORTANT: launch the app with the SAME path
@@ -39,8 +44,7 @@ const MANIFEST_PATH = new URL("./testnet/custom-token-manifest.json", import.met
 // uses — otherwise the app writes to its default per-user store and the test starts
 // from a stale slate. Only used to pre-clear; persistence is verified through the app.
 const CUSTOM_TOKEN_CONFIG =
-  process.env.CUSTOM_TOKEN_CONFIG ||
-  new URL("./testnet/custom-tokens.json", import.meta.url).pathname;
+  process.env.CUSTOM_TOKEN_CONFIG || resolve(TESTNET_DIR, "custom-tokens.json");
 
 // --- small helpers (mirror create-pool.mjs) --------------------------------
 
@@ -66,7 +70,7 @@ async function evaluate(app, id, expression) {
 async function saveShot(app, name) {
   const shot = await ignore(() => app.screenshot());
   if (shot && shot.image) {
-    const path = new URL(`./${name}.png`, import.meta.url).pathname;
+    const path = resolve(TESTNET_DIR, "..", `${name}.png`);
     await import("node:fs/promises").then(({ writeFile }) =>
       writeFile(path, Buffer.from(shot.image, "base64")));
     console.log(`    screenshot -> ${path}`);

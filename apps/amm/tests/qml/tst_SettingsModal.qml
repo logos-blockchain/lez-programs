@@ -63,7 +63,7 @@ TestCase {
         verify(viewport)
         verify(settings)
         settings.open()
-        tryCompare(settings, "visible", true)
+        tryCompare(settings, "opened", true)
         waitForPolish(settings.contentItem)
         return { backend: backend, viewport: viewport, settings: settings }
     }
@@ -96,6 +96,9 @@ TestCase {
         }) })
         const field = item(fixture, "settingsRegistryUrlField")
         compare(field.text, "https://saved.example/registry.json")
+        // A screen reader names the text box that takes focus.
+        compare(field.textInput.Accessible.name, "Configured registry URL")
+        verify(field.textInput.Accessible.description.indexOf("Saved URL") === 0)
         verify(item(fixture, "settingsRegistryOverride").text.indexOf("AMM_REGISTRY_URL") >= 0)
         verify(item(fixture, "settingsRegistryEffectiveUrl").text.indexOf("https://environment.example/") >= 0)
         field.text = "https://new.example/registry.json"
@@ -177,6 +180,15 @@ TestCase {
         compare(fixture.backend.selectedNetwork, "mainnet")
     }
 
+    // Short enough for a sheet: on a phone it slides up over the page with a
+    // handle, as the other pop-ups do, rather than taking the page over.
+    function test_isASheetOnAPhone() {
+        const fixture = openSettings({}, { width: 390, height: 760 })
+        verify(fixture.settings.sheet)
+        verify(fixture.settings.handleItem.visible)
+        verify(fixture.settings.height < fixture.viewport.height)
+    }
+
     function test_longUrlsRemainPlainTextAndScrollableInShortViewport() {
         const url = "https://example.org/<b>registry</b>?path=" + "a".repeat(512)
         const fixture = openSettings({ registryStatus: status({
@@ -187,7 +199,8 @@ TestCase {
         verify(fixture.settings.y >= 0)
         verify(fixture.settings.x + fixture.settings.width <= fixture.viewport.width)
         verify(fixture.settings.y + fixture.settings.height <= fixture.viewport.height)
-        const scroll = item(fixture, "settingsScroll")
+        // The dialog's own body scrolls.
+        const scroll = fixture.settings.scrollViewItem
         verify(scroll.height > 0)
         verify(scroll.contentHeight > scroll.height)
         for (const name of ["settingsRegistrySnapshotUrl", "settingsRegistryEffectiveUrl"]) {
@@ -197,7 +210,9 @@ TestCase {
             verify(label.width <= scroll.availableWidth)
             verify(label.contentWidth <= label.width + 1)
         }
-        const close = item(fixture, "settingsCloseButton")
+        // In the dialog's footer, not its body.
+        const close = findChild(fixture.settings, "settingsCloseButton")
+        verify(close, "settingsCloseButton")
         close.clicked()
         tryCompare(fixture.settings, "visible", false)
     }

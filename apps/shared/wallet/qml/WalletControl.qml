@@ -4,6 +4,11 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Icons
+import Logos.Controls
+import Logos.Layouts
+
 Item {
     id: root
 
@@ -36,7 +41,8 @@ Item {
         }
         return qsTr("Synchronizing wallet…")
     }
-    readonly property bool compactLayout: root.compact || root.viewportWidth < 680
+    // Shorter labels, set by the host where its bar is narrow.
+    readonly property bool compactLayout: root.compact
     readonly property string selectedAddress: root.accountAt(root.selectedIndex, "address")
     readonly property string selectedName: root.accountAt(root.selectedIndex, "name")
     readonly property string selectedBalance: root.accountAt(root.selectedIndex, "balance")
@@ -52,7 +58,7 @@ Item {
         ? cancelSyncButton.implicitWidth
         : root.syncFailed ? syncErrorButton.implicitWidth
         : root.connected ? connectedButton.implicitWidth : connectButton.implicitWidth
-    implicitHeight: 40
+    implicitHeight: Theme.touch ? Theme.size.touchTarget : Theme.size.controlLarge
 
     Instantiator {
         id: accounts
@@ -244,82 +250,54 @@ Item {
             Qt.callLater(walletMenu.updateAnchor)
     }
 
-    Button {
+    LogosButton {
         id: syncErrorButton
         objectName: "walletSyncErrorButton"
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         visible: root.syncFailed
-        implicitHeight: 40
-        implicitWidth: root.compactLayout ? 40 : 180
-        text: root.compactLayout ? "!" : qsTr("Retry wallet sync")
+        compact: true
+        text: root.compactLayout ? qsTr("Retry") : qsTr("Retry wallet sync")
+        leadingIcon.source: LogosIcons.warning
+        leadingIcon.color: Theme.palette.error
+        leadingIcon.size: Theme.size.iconSmall
         Accessible.name: qsTr("Retry wallet synchronization")
         ToolTip.text: root.wallet && root.wallet.syncError
             ? qsTr("Wallet synchronization failed: %1").arg(root.wallet.syncError)
             : Accessible.name
-        ToolTip.visible: hovered && root.compactLayout
-
-        background: Rectangle {
-            color: syncErrorButton.pressed ? "#8f3f3f" : "#6b3030"
-            border.color: "#fca5a5"
-            border.width: 1
-            radius: 6
-        }
-
-        contentItem: Label {
-            text: syncErrorButton.text
-            color: "#ffffff"
-            font.bold: true
-            font.pixelSize: 11
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
+        ToolTip.visible: hovered
 
         onClicked: root.retryWalletSync()
     }
 
-    Button {
+    LogosButton {
         id: cancelSyncButton
         objectName: "walletCancelSyncButton"
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         visible: root.synchronizing
-        implicitHeight: 40
-        implicitWidth: root.compactLayout ? 40 : 220
-        text: root.compactLayout ? "" : root.syncProgressText
+        compact: true
+        variant: LogosButton.Variant.Primary
+        implicitWidth: root.compactLayout ? implicitContentWidth + leftPadding + rightPadding : 220
+        // Narrow, the strip along the bottom shows the progress.
+        text: root.compactLayout ? qsTr("Cancel sync") : root.syncProgressText
         Accessible.name: qsTr("Cancel wallet synchronization")
-        ToolTip.text: root.syncProgressText
-        ToolTip.visible: hovered && root.compactLayout
+        Accessible.description: root.syncProgressText
 
-        background: Rectangle {
-            color: cancelSyncButton.pressed ? "#d95c1e" : "#f26a21"
-            radius: 6
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 1
-                width: root.syncProgressKnown && root.wallet.syncTargetBlock > 0
-                    ? parent.width * Math.min(1,
-                                              root.wallet.syncCurrentBlock
-                                              / root.wallet.syncTargetBlock)
-                    : 0
-                height: 3
-                radius: 1.5
-                color: "#ffd0a8"
-                visible: root.syncProgressKnown
-            }
-        }
-
-        contentItem: Label {
-            text: cancelSyncButton.text
-            color: "#ffffff"
-            font.bold: true
-            font.pixelSize: 11
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
+        Rectangle {
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: Theme.spacing.small
+            anchors.bottomMargin: Theme.spacing.tiny
+            z: 1
+            width: root.syncProgressKnown && root.wallet.syncTargetBlock > 0
+                ? (parent.width - 2 * Theme.spacing.small)
+                  * Math.min(1, root.wallet.syncCurrentBlock / root.wallet.syncTargetBlock)
+                : 0
+            height: Theme.size.focusWidth
+            radius: height / 2
+            color: Theme.palette.primarySoft
+            visible: root.syncProgressKnown
         }
 
         onClicked: {
@@ -331,47 +309,17 @@ Item {
         }
     }
 
-    Button {
+    LogosButton {
         id: connectButton
         objectName: "walletConnectButton"
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         visible: !root.connected && !root.synchronizing && !root.syncFailed
         enabled: root.wallet !== null && !root.busy
-        implicitHeight: 40
-        implicitWidth: root.compactLayout ? 40 : 108
-        text: root.compactLayout ? "" : root.busy ? qsTr("Connecting...") : qsTr("Connect")
-        display: root.compactLayout ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-        icon.source: Qt.resolvedUrl("icons/account.svg")
-        icon.color: "#ffffff"
-        icon.width: 18
-        icon.height: 18
+        compact: true
+        variant: LogosButton.Variant.Primary
+        text: root.busy ? qsTr("Connecting...") : qsTr("Connect")
         Accessible.name: qsTr("Connect wallet")
-        ToolTip.text: Accessible.name
-        ToolTip.visible: hovered && root.compactLayout
-
-        background: Rectangle {
-            color: connectButton.pressed ? "#d95c1e" : "#f26a21"
-            radius: 6
-        }
-
-        contentItem: RowLayout {
-            spacing: 6
-            Image {
-                visible: root.compactLayout
-                source: connectButton.icon.source
-                sourceSize.width: 18
-                sourceSize.height: 18
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: !root.compactLayout
-                text: connectButton.text
-                color: "#ffffff"
-                font.bold: true
-                horizontalAlignment: Text.AlignHCenter
-            }
-        }
 
         onClicked: {
             if (root.wallet && root.wallet.walletExists)
@@ -388,40 +336,43 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: root.connected && !root.synchronizing && !root.syncFailed
         enabled: !root.busy && !root.synchronizing
-        implicitHeight: 40
-        implicitWidth: root.compactLayout ? 44 : Math.max(140, accountButtonLabel.implicitWidth + 58)
+        implicitHeight: Theme.touch ? Theme.size.touchTarget : Theme.size.controlLarge
+        implicitWidth: implicitContentWidth + leftPadding + rightPadding
+        leftPadding: Theme.spacing.medium
+        rightPadding: Theme.spacing.medium
         Accessible.name: qsTr("Wallet account %1").arg(root.selectedAddress)
 
         background: Rectangle {
-            color: connectedButton.pressed ? "#3f3f46" : "#27272a"
-            border.width: walletMenu.opened || connectedButton.activeFocus ? 1 : 0
-            border.color: "#f26a21"
-            radius: 6
+            color: connectedButton.pressed ? Theme.palette.border : Theme.palette.backgroundTertiary
+            border.width: walletMenu.opened || connectedButton.activeFocus ? Theme.size.borderWidth : 0
+            border.color: Theme.palette.primary
+            radius: Theme.spacing.radiusMedium
         }
 
         contentItem: RowLayout {
-            spacing: 8
+            spacing: Theme.spacing.small
 
             Rectangle {
-                Layout.preferredWidth: 8
-                Layout.preferredHeight: 8
-                radius: 4
-                color: "#22c55e"
+                Layout.preferredWidth: Theme.spacing.small
+                Layout.preferredHeight: Theme.spacing.small
+                radius: width / 2
+                color: Theme.palette.success
             }
 
-            Label {
+            LogosText {
                 id: accountButtonLabel
                 Layout.fillWidth: true
-                visible: !root.compactLayout
                 text: root.shortAddress(root.selectedAddress) || qsTr("Connected")
-                color: "#f4f4f5"
+                color: Theme.palette.text
                 horizontalAlignment: Text.AlignHCenter
             }
 
-            Label {
+            LogosIcon {
                 visible: !root.compactLayout
-                text: walletMenu.opened ? "\u25b4" : "\u25be"
-                color: "#a1a1aa"
+                Layout.preferredWidth: Theme.size.iconXSmall
+                Layout.preferredHeight: Theme.size.iconXSmall
+                source: walletMenu.opened ? LogosIcons.triangleUp : LogosIcons.triangleDown
+                color: Theme.palette.textSecondary
             }
         }
 
@@ -457,8 +408,8 @@ Item {
         width: Math.min(360, Math.max(0, Math.min(root.viewportWidth,
                                                   viewport ? viewport.width : root.viewportWidth) - 24))
         height: Math.min(implicitHeight, availableMenuHeight)
-        margins: 12
-        padding: 12
+        margins: Theme.spacing.medium
+        padding: Theme.spacing.medium
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         function updateAnchor() {
@@ -482,10 +433,10 @@ Item {
         }
 
         background: Rectangle {
-            color: "#18181b"
-            border.color: "#3f3f46"
-            border.width: 1
-            radius: 8
+            color: Theme.palette.backgroundSecondary
+            border.color: Theme.palette.border
+            border.width: Theme.size.borderWidth
+            radius: Theme.spacing.radiusLarge
         }
 
         contentItem: StackView {
@@ -510,12 +461,12 @@ Item {
                 contentHeight: overviewColumn.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollIndicator.vertical: ScrollIndicator { }
+                ScrollBar.vertical: LogosScrollBar { }
 
                 ColumnLayout {
                     id: overviewColumn
                     width: overview.width
-                    spacing: 12
+                    spacing: Theme.spacing.medium
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -544,55 +495,64 @@ Item {
                     Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: accountCard.implicitHeight + 24
-                        color: "#27272a"
-                        radius: 6
+                        color: Theme.palette.backgroundTertiary
+                        radius: Theme.spacing.radiusMedium
 
                         ColumnLayout {
                             id: accountCard
                             anchors.fill: parent
-                            anchors.margins: 12
-                            spacing: 8
+                            anchors.margins: Theme.spacing.medium
+                            spacing: Theme.spacing.small
 
-                            RowLayout {
+                            LogosItemLayout {
                                 Layout.fillWidth: true
+                                spacing: Theme.spacing.small
 
-                                Label {
-                                    text: root.selectedName || qsTr("Account")
-                                    color: "#f4f4f5"
-                                    font.bold: true
+                                RowLayout {
+                                    spacing: Theme.spacing.small
+
+                                    LogosText {
+                                        Layout.fillWidth: true
+                                        Layout.maximumWidth: implicitWidth
+                                        text: root.selectedName || qsTr("Account")
+                                        color: Theme.palette.text
+                                        font.weight: Theme.typography.weightBold
+                                        elide: Text.ElideRight
+                                    }
+
+                                    LogosBadge {
+                                        text: root.selectedIsPublic ? qsTr("Public") : qsTr("Private")
+                                        color: Theme.palette.textSecondary
+                                    }
+
+                                    Item { Layout.fillWidth: true }
                                 }
 
-                                Label {
-                                    text: root.selectedIsPublic ? qsTr("Public") : qsTr("Private")
-                                    color: "#a1a1aa"
-                                    font.pixelSize: 11
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                Label {
+                                meta: LogosText {
+                                    Layout.preferredWidth: implicitWidth
                                     text: root.selectedBalance || "-"
-                                    color: "#f4f4f5"
-                                    font.bold: true
+                                    color: Theme.palette.text
+                                    font.weight: Theme.typography.weightBold
                                 }
                             }
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 4
+                                spacing: Theme.spacing.tiny
 
-                                Label {
+                                LogosText {
                                     Layout.fillWidth: true
                                     text: root.selectedAddress
-                                    color: "#a1a1aa"
-                                    font.family: "monospace"
-                                    font.pixelSize: 11
+                                    color: Theme.palette.textSecondary
+                                    font.family: Theme.typography.mono
+                                    font.pixelSize: Theme.typography.secondaryText
                                     elide: Text.ElideMiddle
                                 }
 
-                                CopyButton {
+                                LogosCopyButton {
                                     visible: root.selectedAddress.length > 0
-                                    onCopyRequested: root.copyToClipboard(root.selectedAddress)
+                                    value: root.selectedAddress
+                                    Accessible.name: qsTr("Copy address")
                                 }
                             }
                         }
@@ -602,26 +562,26 @@ Item {
                         objectName: "walletFeePayerCard"
                         Layout.fillWidth: true
                         implicitHeight: feePayerRow.implicitHeight + 24
-                        color: "#27272a"
-                        radius: 6
+                        color: Theme.palette.backgroundTertiary
+                        radius: Theme.spacing.radiusMedium
 
                         RowLayout {
                             id: feePayerRow
                             anchors.fill: parent
-                            anchors.margins: 12
-                            spacing: 8
+                            anchors.margins: Theme.spacing.medium
+                            spacing: Theme.spacing.small
 
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 2
+                                spacing: Theme.spacing.tiny
 
-                                Label {
+                                LogosText {
                                     text: qsTr("Fee payer")
-                                    color: "#a1a1aa"
-                                    font.pixelSize: 11
+                                    color: Theme.palette.textSecondary
+                                    font.pixelSize: Theme.typography.secondaryText
                                 }
 
-                                Label {
+                                LogosText {
                                     objectName: "walletFeePayerLabel"
                                     Layout.fillWidth: true
                                     text: {
@@ -633,13 +593,14 @@ Item {
                                             ? qsTr("%1 · %2").arg(root.shortAddress(root.feePayerId)).arg(balance)
                                             : root.shortAddress(root.feePayerId)
                                     }
-                                    color: root.feePayerId ? "#f4f4f5" : "#f59e0b"
+                                    color: root.feePayerId ? Theme.palette.text : Theme.palette.warning
                                     elide: Text.ElideRight
                                 }
                             }
 
-                            Button {
+                            LogosButton {
                                 objectName: "walletChangeFeePayerButton"
+                                compact: true
                                 text: qsTr("Change")
                                 enabled: !root.busy
                                 onClicked: walletStack.push(feePayerList)
@@ -654,7 +615,7 @@ Item {
             id: feePayerList
 
             ColumnLayout {
-                spacing: 12
+                spacing: Theme.spacing.medium
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -665,11 +626,11 @@ Item {
                         onClicked: walletStack.pop()
                     }
 
-                    Label {
+                    LogosText {
                         Layout.fillWidth: true
                         text: qsTr("Fee payer")
-                        color: "#f4f4f5"
-                        font.bold: true
+                        color: Theme.palette.text
+                        font.weight: Theme.typography.weightBold
                     }
                 }
 
@@ -682,28 +643,28 @@ Item {
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     model: root.accountModel
-                    ScrollIndicator.vertical: ScrollIndicator { }
+                    ScrollBar.vertical: LogosScrollBar { }
 
                     // Scrolls with the payers, so short windows keep room for the list.
                     header: ColumnLayout {
                         width: ListView.view.width
-                        spacing: 12
+                        spacing: Theme.spacing.medium
 
-                        Label {
+                        LogosText {
                             Layout.fillWidth: true
                             text: qsTr("Pays the network fee for every transaction this app submits.")
-                            color: "#a1a1aa"
-                            font.pixelSize: 11
+                            color: Theme.palette.textSecondary
+                            font.pixelSize: Theme.typography.secondaryText
                             wrapMode: Text.WordWrap
                         }
 
-                        Label {
+                        LogosText {
                             objectName: "walletNoFeePayerLabel"
                             Layout.fillWidth: true
-                            Layout.bottomMargin: 6
+                            Layout.bottomMargin: Theme.spacing.small
                             visible: { root.accountsRevision; return root.fundedAccountCount() === 0 }
                             text: qsTr("No public account holds enough to pay transaction fees. Fund one to submit transactions.")
-                            color: "#f59e0b"
+                            color: Theme.palette.warning
                             wrapMode: Text.WordWrap
                         }
                     }
@@ -733,7 +694,6 @@ Item {
                             isPublic: payerRow.isPublic
                             highlighted: payerRow.address.toLowerCase() === root.feePayerId
                             onClicked: root.chooseFeePayer(payerRow.address)
-                            onCopyRequested: function(text) { root.copyToClipboard(text) }
                         }
                     }
                 }
@@ -744,7 +704,7 @@ Item {
             id: accountList
 
             ColumnLayout {
-                spacing: 12
+                spacing: Theme.spacing.medium
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -755,11 +715,11 @@ Item {
                         onClicked: walletStack.pop()
                     }
 
-                    Label {
+                    LogosText {
                         Layout.fillWidth: true
                         text: qsTr("Accounts")
-                        color: "#f4f4f5"
-                        font.bold: true
+                        color: Theme.palette.text
+                        font.weight: Theme.typography.weightBold
                     }
                 }
 
@@ -771,9 +731,9 @@ Item {
                     Layout.minimumHeight: 0
                     Layout.preferredHeight: Math.min(contentHeight, 260)
                     clip: true
-                    spacing: 6
+                    spacing: Theme.spacing.small
                     model: root.accountModel
-                    ScrollIndicator.vertical: ScrollIndicator { }
+                    ScrollBar.vertical: LogosScrollBar { }
 
                     delegate: AccountDelegate {
                         width: ListView.view.width
@@ -782,11 +742,10 @@ Item {
                             root.selectedIndex = index
                             walletStack.pop()
                         }
-                        onCopyRequested: function(text) { root.copyToClipboard(text) }
                     }
                 }
 
-                Button {
+                LogosButton {
                     objectName: "walletAddAccountButton"
                     Layout.fillWidth: true
                     text: qsTr("Add account")

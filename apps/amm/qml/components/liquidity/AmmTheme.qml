@@ -1,50 +1,44 @@
 import QtQml
 
+import Logos.Theme
+
+import "../shared/TokenVisuals.js" as TokenVisuals
+
+// The AMM's colour roles, each a design-system token. Basecamp chooses the
+// theme; the app only reads it.
 QtObject {
-    property bool isDark: true
-    readonly property var colors: isDark ? dark : light
-
-    readonly property var light: ({
-        "background": "#F4EDE3",
-        "cardBg": "#FFFFFF",
-        "inputBg": "#EFE7DB",
-        "panelBg": "#E7E1D8",
-        "panelHoverBg": "#D9D0C2",
-        "textPrimary": "#151515",
-        "textSecondary": "#7D756E",
-        "textPlaceholder": "#A9A098",
-        "border": Qt.rgba(0, 0, 0, 0.08),
-        "borderStrong": Qt.rgba(0, 0, 0, 0.10),
-        "divider": Qt.rgba(0, 0, 0, 0.06),
-        "ctaBg": "#F26A21",
-        "ctaHoverBg": "#D95C1E",
-        "ctaPressedBg": "#C85018",
-        "selection": "#F2D8C7",
-        "noTokenCircle": "#A9A098",
-        "success": "#4F9B64",
-        "warning": "#B8732A",
-        "error": "#D85F4B"
+    readonly property var colors: ({
+        "background": Theme.palette.background,
+        "cardBg": Theme.palette.backgroundTertiary,
+        "inputBg": Theme.palette.backgroundInset,
+        "panelBg": Theme.palette.backgroundSecondary,
+        "panelHoverBg": Theme.palette.surfaceRaised,
+        "textPrimary": Theme.palette.text,
+        "textSecondary": Theme.palette.textSecondary,
+        "textPlaceholder": Theme.palette.textTertiary,
+        "border": Theme.palette.borderSubtle,
+        "borderStrong": Theme.palette.border,
+        "divider": Theme.palette.borderHairline,
+        "ctaBg": Theme.palette.primary,
+        "ctaHoverBg": Theme.palette.primaryHover,
+        "ctaPressedBg": Theme.palette.primaryPressed,
+        "ctaText": Theme.palette.primaryForeground,
+        "selection": Theme.colors.getColor(Theme.palette.primary, 0.15),
+        "selectionText": Theme.palette.primarySoft,
+        "focus": Theme.palette.focus,
+        "noTokenCircle": Theme.palette.surface,
+        "success": Theme.palette.success,
+        "warning": Theme.palette.warning,
+        "error": Theme.palette.error
     })
 
-    readonly property var dark: ({
-        "background": "#151515",
-        "cardBg": "#1B1B1B",
-        "inputBg": "#101010",
-        "panelBg": "#181818",
-        "panelHoverBg": "#202020",
-        "textPrimary": "#E7E1D8",
-        "textSecondary": "#A9A098",
-        "textPlaceholder": "#8E8780",
-        "border": Qt.rgba(1, 1, 1, 0.08),
-        "borderStrong": Qt.rgba(1, 1, 1, 0.10),
-        "divider": Qt.rgba(1, 1, 1, 0.06),
-        "ctaBg": "#F26A21",
-        "ctaHoverBg": "#FF8A3D",
-        "ctaPressedBg": "#D95C1E",
-        "selection": "#211914",
-        "noTokenCircle": "#343434",
-        "success": "#78C88D",
-        "warning": "#F2B366",
-        "error": "#F08A76"
-    })
+    // Token avatars' colours, one per symbol (TokenVisuals.indexFor).
+    readonly property var tokenPalette: [
+        Theme.colors.blue400, Theme.colors.blue600, Theme.colors.green700, Theme.colors.orange600,
+        Theme.colors.cyan500, Theme.colors.red400, Theme.colors.green400, Theme.colors.yellow500
+    ]
+
+    function tokenColor(symbol) {
+        return tokenPalette[TokenVisuals.indexFor(symbol, tokenPalette.length)]
+    }
 }

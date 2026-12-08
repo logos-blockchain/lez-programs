@@ -1,6 +1,11 @@
 import QtQuick 2.15
 import QtQuick.Layouts 1.15
+
+import Logos.Theme
+import Logos.Controls
 import Logos.Wallet
+
+import "../shared"
 import "../shared/TokenVisuals.js" as TokenVisuals
 
 Rectangle {
@@ -47,49 +52,49 @@ Rectangle {
         value: root.amount
     }
 
-    radius: 16
+    radius: Theme.spacing.radiusXlarge
     color: root.active ? theme.colors.inputBg : theme.colors.panelBg
     // Height grows with the content: the amount/token row plus the full-width
-    // account selector below it (34/20/0px depending on how many holdings match).
-    implicitHeight: tiContent.implicitHeight + 28
-
-    Behavior on color { ColorAnimation { duration: 300 } }
+    // account selector below it.
+    implicitHeight: tiContent.implicitHeight + 2 * tiContent.anchors.topMargin
 
     ColumnLayout {
         id: tiContent
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        anchors.topMargin: 14
-        spacing: 10
+        anchors.leftMargin: Theme.spacing.large
+        anchors.rightMargin: Theme.spacing.large
+        anchors.topMargin: Theme.spacing.medium
+        spacing: Theme.spacing.small
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 8
+            spacing: Theme.spacing.small
 
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 4
+                Layout.minimumWidth: 0
+                spacing: Theme.spacing.tiny
 
-                Text {
+                LogosText {
                     text: root.label
                     color: theme.colors.textSecondary
-                    font.pixelSize: 14
                 }
 
                 Item {
                     Layout.fillWidth: true
-                    height: 44
+                    Layout.preferredHeight: tiInput.implicitHeight
 
                     TextInput {
                         id: tiInput
                         anchors.fill: parent
                         color: root.active ? theme.colors.textPrimary : theme.colors.textSecondary
-                        font.pixelSize: 36
-                        font.weight: Font.Bold
+                        font.family: Theme.typography.publicSans
+                        font.pixelSize: Theme.typography.displayText
+                        font.weight: Theme.typography.weightBold
                         selectionColor: theme.colors.selection
+                        verticalAlignment: TextInput.AlignVCenter
                         clip: true
                         onTextEdited: {
                             if (root.digitsOnly) {
@@ -109,7 +114,7 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    LogosText {
                         anchors.fill: parent
                         text: "0"
                         color: theme.colors.textPlaceholder
@@ -119,62 +124,24 @@ Rectangle {
                     }
                 }
 
-                Text {
+                LogosText {
                     text: root.usdValue
                     color: theme.colors.textSecondary
-                    font.pixelSize: 13
                     visible: root.usdValue !== ""
                 }
             }
 
-            Rectangle {
+            AmmTokenSelectButton {
                 id: tokenButton
                 Layout.alignment: Qt.AlignVCenter
-                height: 40
-                radius: 20
-                color: tokenBtnHover.containsMouse ? theme.colors.panelHoverBg : theme.colors.panelBg
-                implicitWidth: tokenBtnRow.implicitWidth + 24
-                Behavior on color { ColorAnimation { duration: 120 } }
-
-                RowLayout {
-                    id: tokenBtnRow
-                    anchors.centerIn: parent
-                    spacing: 6
-
-                    Rectangle {
-                        width: 24; height: 24; radius: 12
-                        color: root.token ? TokenVisuals.colorFor(root.token.symbol) : theme.colors.noTokenCircle
-                        visible: root.token !== null
-                        Text {
-                            anchors.centerIn: parent
-                            text: root.token ? TokenVisuals.letterFor(root.token.symbol) : ""
-                            color: "#ffffff"
-                            font.pixelSize: 10
-                            font.weight: Font.Bold
-                        }
-                    }
-
-                    Text {
-                        text: root.token ? root.token.symbol : "Select token"
-                        color: theme.colors.textPrimary
-                        font.pixelSize: 15
-                        font.weight: root.token ? Font.Medium : Font.Normal
-                    }
-
-                    Text {
-                        text: "▼"
-                        color: theme.colors.textSecondary
-                        font.pixelSize: 10
-                    }
-                }
-
-                MouseArea {
-                    id: tokenBtnHover
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.tokenClicked()
-                }
+                theme: root.theme
+                hasToken: root.token !== null
+                tokenColor: root.token ? root.theme.tokenColor(root.token.symbol) : root.theme.colors.noTokenCircle
+                tokenLetter: root.token ? TokenVisuals.letterFor(root.token.symbol) : ""
+                text: root.token ? root.token.symbol : qsTr("Select token")
+                Accessible.name: root.token ? qsTr("%1: %2, change token").arg(root.label).arg(root.token.symbol)
+                                            : qsTr("%1: select token").arg(root.label)
+                onClicked: root.tokenClicked()
             }
         }
 
@@ -186,6 +153,7 @@ Rectangle {
             // Half width, pinned to the right edge under the token button.
             Layout.alignment: Qt.AlignRight
             Layout.preferredWidth: Math.round(tiContent.width / 2)
+            Layout.bottomMargin: Theme.spacing.tiny
             sourceModel: root.holdings
             accountType: "TokenHolding"
             // Match the holding encoding to the configured id's encoding (see

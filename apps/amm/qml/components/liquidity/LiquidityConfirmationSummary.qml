@@ -1,12 +1,14 @@
 import QtQuick
 import QtQuick.Layouts
 
+import Logos.Theme
+
 ColumnLayout {
     id: root
 
     property var snapshot: ({})
 
-    spacing: 8
+    spacing: Theme.spacing.small
 
     function actionText() {
         return root.snapshot.poolExists ? qsTr("Add liquidity") : qsTr("Create pool")

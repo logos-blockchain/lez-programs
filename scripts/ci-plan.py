@@ -64,7 +64,7 @@ def module(name, *paths):
 
 
 def app(name, *paths):
-    return {"kind": "app", "name": name, "paths": [*paths, "scripts/test-apps.sh"]}
+    return {"kind": "app", "name": name, "paths": [*paths, "scripts/test-apps.sh", "scripts/check-app-outputs.sh"]}
 
 
 COMPONENTS = [
@@ -82,8 +82,8 @@ COMPONENTS = [
     module("stablecoin", "programs/stablecoin/", "programs/token/", "programs/twap_oracle/core/"),
     module("token", "programs/token/core/"),
     app("wallet", "apps/shared/wallet/"),
-    app("amm", "apps/amm/", "apps/shared/wallet/"),
-    app("token", "apps/token/"),
+    app("amm", "apps/amm/", "apps/shared/wallet/", "modules/amm/"),
+    app("token", "apps/token/", "apps/shared/wallet/", "modules/token/"),
     {
         "kind": "single",
         "name": "integration",

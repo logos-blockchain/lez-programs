@@ -7,7 +7,9 @@
   "description": "Trade tokens and provide liquidity on the Logos DEX.",
   "author": "Logos Core Team",
   "main": "amm_ui_plugin",
+  "backend": "module",
   "view": "qml/Main.qml",
+  "codegen": { "rep": "src/AmmUiBackend.rep", "backend_class": "AmmUiBackend", "backend_header": "AmmUiBackend.h" },
   "icon": "icons/amm.png",
   "dependencies": [{ "name": "lez_core", "version": "0.4.2" }, "amm_module"],
 

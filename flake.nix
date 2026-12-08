@@ -29,7 +29,14 @@
     # path or git-remote reference to this repo is needed (see apps/amm/flake.nix
     # history: a `git+file://` URL pointing at a local checkout is
     # machine-specific and not portable).
-    logos-module-builder.url = "github:logos-co/logos-module-builder/0.3.3";
+    logos-module-builder.url = "github:logos-co/logos-module-builder/0.4.0";
+
+    # The UI test framework (test-framework/framework.mjs) the apps' tests/*.mjs
+    # import: `nix build .#test-framework -o apps/<app>/result-mcp`.
+    logos-qt-mcp = {
+      url = "github:logos-co/logos-qt-mcp";
+      inputs.logos-nix.follows = "logos-module-builder/logos-nix";
+    };
 
     # Core wallet module (the LEZ wallet FFI Qt plugin). The input name must
     # match the metadata.json `dependencies` entry so the builder can resolve it
@@ -173,8 +180,9 @@
         # name so the builder's dependency resolver finds it (reads its .lidl to
         # generate the modules().amm_module wrapper). The wallet module stays a
         # direct dep too, so both the UI and amm_module resolve the one shared
-        # wallet instance.
-        flakeInputs = inputs // { amm_module = ammModuleOutputs; };
+        # wallet instance. The launcher passes each dependency's source to
+        # Basecamp as `--dep <name>=path:<outPath>`, so give it the module's.
+        flakeInputs = inputs // { amm_module = ammModuleOutputs // { outPath = "${self}/modules/amm"; }; };
         # The UI links no external lib of its own — the AMM brain (amm_ffi) is
         # linked by amm_module, which the UI reaches via modules().amm_module.
         externalLibInputs = { };
@@ -219,7 +227,8 @@
       tokenAppOutputs = logos-module-builder.lib.mkLogosQmlModule {
         src = ./apps/token;
         configFile = ./apps/token/metadata.json;
-        flakeInputs = inputs // { token_module = tokenModuleOutputs; };
+        # As for amm_module above: outPath is the module's source, for the launcher.
+        flakeInputs = inputs // { token_module = tokenModuleOutputs // { outPath = "${self}/modules/token"; }; };
         externalLibInputs = { };
         preConfigure = ''
           cmakeFlagsArray+=("-DLOGOS_WALLET_SOURCE_DIR=${./apps/shared/wallet}")
@@ -441,9 +450,35 @@
           ''}";
         };
 
+      # The runner passes each test as its own store copy, away from the files
+      # setup-amm-testnet.sh writes, so give the tests the checkout's testnet/
+      # (AMM_TESTNET_DIR; from the repo root by default) and stop before any test
+      # when its manifests can't be opened.
+      wrapAmmUiTests = system: app:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        app // {
+          program = "${pkgs.writeShellScript "run-amm-ui-tests" ''
+            export AMM_TESTNET_DIR="''${AMM_TESTNET_DIR:-$PWD/apps/amm/tests/testnet}"
+            for manifest in custom-token-manifest.json faucet.json; do
+              if [ ! -f "$AMM_TESTNET_DIR/$manifest" ] || ! { : < "$AMM_TESTNET_DIR/$manifest"; } 2>/dev/null; then
+                echo "amm-ui-tests: can't open $AMM_TESTNET_DIR/$manifest." >&2
+                echo "  Run apps/amm/tests/testnet/setup-amm-testnet.sh, then this from the repo root" >&2
+                echo "  (or set AMM_TESTNET_DIR to the checkout's apps/amm/tests/testnet)." >&2
+                exit 1
+              fi
+            done
+            exec ${app.program} "$@"
+          ''}";
+        };
+
+      # Each UI's tests/*.mjs run against Basecamp: `nix run .#amm-ui-tests`.
       renamedApps = builtins.mapAttrs (
         system: attrs:
-        (builtins.removeAttrs attrs [ "default" ]) // (if attrs ? default then { amm-ui = wrapWithDyld system attrs.default; } else { })
+        (builtins.removeAttrs attrs [ "default" "ui-tests" ])
+        // (if attrs ? default then { amm-ui = wrapWithDyld system attrs.default; } else { })
+        // (if attrs ? ui-tests then { amm-ui-tests = wrapAmmUiTests system attrs.ui-tests; } else { })
       ) appApps;
 
       # Prepend the token UI module's `lib` dir to QML_IMPORT_PATH before the
@@ -470,7 +505,9 @@
 
       renamedTokenApps = builtins.mapAttrs (
         system: attrs:
-        (builtins.removeAttrs attrs [ "default" ]) // (if attrs ? default then { token-ui = wrapTokenQmlImportPath system attrs.default; } else { })
+        (builtins.removeAttrs attrs [ "default" "ui-tests" ])
+        // (if attrs ? default then { token-ui = wrapTokenQmlImportPath system attrs.default; } else { })
+        // (if attrs ? ui-tests then { token-ui-tests = attrs.ui-tests; } else { })
       ) tokenAppApps;
 
       mergedApps = builtins.mapAttrs (
@@ -513,6 +550,9 @@
         // (builtins.removeAttrs oracleModSysPkgs [ "default" ])
         // (if oracleModSysPkgs ? default then { oracle-module = oracleModSysPkgs.default; } else { })
         // oracleModAliasPkgs
+        # Through `inputs`, read only when built: the module and app flakes that
+        # take this flake as `lez_programs` lock it without this input.
+        // { test-framework = inputs.logos-qt-mcp.packages.${system}.default; }
       ) crateOutputs.packages;
       # Toolchain for scripts/test-apps.sh. A mkShell (unlike `nix shell`) runs the
       # setup hooks, so CMake finds every input, including the OpenGL that Qt Gui
@@ -533,6 +573,8 @@
               cmake
               ninja
             ];
+            # Qt looks only in qtbase's plugins, which can't read the SVG icons.
+            QT_PLUGIN_PATH = "${pkgs.qt6.qtsvg}/${pkgs.qt6.qtbase.qtPluginPrefix}";
           };
         }
       ) (appOutputs.devShells or { });

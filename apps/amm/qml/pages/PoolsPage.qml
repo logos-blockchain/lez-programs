@@ -4,8 +4,11 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Controls
+
 import "../components/liquidity"
-import "../components/shared/TokenVisuals.js" as TokenVisuals
+import "../components/shared"
 
 Item {
     id: root
@@ -19,7 +22,7 @@ Item {
     // pool detail view with the row's pool object.
     signal poolActivated(var pool)
 
-    readonly property int pageMargin: width < 640 ? 16 : 24
+    readonly property int pageMargin: Theme.pageMargin(width)
     readonly property int contentMaxWidth: 760
     readonly property int poolCount: root.pools ? root.pools.length : 0
     readonly property bool showEmptyState: root.poolCount === 0
@@ -89,15 +92,13 @@ Item {
         flickableDirection: Flickable.VerticalFlick
         boundsBehavior: Flickable.StopAtBounds
 
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AsNeeded
-        }
+        ScrollBar.vertical: LogosScrollBar {}
 
         Item {
             id: pageContent
 
             x: Math.max(root.pageMargin, (scroll.width - width) / 2)
-            y: root.width < 640 ? 24 : 40
+            y: root.pageMargin
             width: Math.max(0, Math.min(root.contentMaxWidth,
                                         scroll.width - root.pageMargin * 2))
             implicitHeight: contentColumn.implicitHeight
@@ -106,23 +107,23 @@ Item {
                 id: contentColumn
 
                 width: parent.width
-                spacing: 24
+                spacing: Theme.spacing.xlarge
 
                 Column {
                     width: parent.width
-                    spacing: 6
+                    spacing: Theme.spacing.small
 
-                    Text {
+                    LogosText {
                         text: qsTr("Pools")
                         color: theme.colors.textPrimary
-                        font.pixelSize: 30
-                        font.weight: Font.Bold
+                        font.pixelSize: Theme.typography.pageTitleText
+                        font.weight: Theme.typography.weightBold
                     }
 
-                    Text {
+                    LogosText {
                         text: qsTr("Pools")
                         color: theme.colors.textSecondary
-                        font.pixelSize: 13
+                        font.pixelSize: Theme.typography.primaryText
                     }
                 }
 
@@ -134,9 +135,9 @@ Item {
                     implicitHeight: !root.showEmptyState
                                     ? listContent.implicitHeight : 144
                     color: theme.colors.cardBg
-                    radius: 16
+                    radius: Theme.spacing.radiusXlarge
                     border.color: theme.colors.border
-                    border.width: 1
+                    border.width: Theme.size.borderWidth
 
                     Column {
                         id: listContent
@@ -146,32 +147,32 @@ Item {
 
                         Item {
                             width: parent.width
-                            height: 48
+                            height: Theme.size.touchTarget
 
-                            Text {
+                            LogosText {
                                 anchors.left: parent.left
-                                anchors.leftMargin: 20
+                                anchors.leftMargin: Theme.spacing.xlarge
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("Pair")
                                 color: theme.colors.textSecondary
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
+                                font.pixelSize: Theme.typography.secondaryText
+                                font.weight: Theme.typography.weightBold
                             }
 
-                            Text {
+                            LogosText {
                                 anchors.right: parent.right
-                                anchors.rightMargin: 20
+                                anchors.rightMargin: Theme.spacing.xlarge
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: qsTr("Fee")
                                 color: theme.colors.textSecondary
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
+                                font.pixelSize: Theme.typography.secondaryText
+                                font.weight: Theme.typography.weightBold
                             }
                         }
 
                         Rectangle {
                             width: parent.width
-                            height: 1
+                            height: Theme.size.borderWidth
                             color: theme.colors.divider
                         }
 
@@ -189,11 +190,11 @@ Item {
                         // bottom corners, which a square child would paint over.
                         Item {
                             width: parent.width
-                            height: 8
+                            height: Theme.spacing.small
                         }
                     }
 
-                    Text {
+                    LogosText {
                         id: emptyState
 
                         objectName: "poolsListEmptyState"
@@ -202,7 +203,7 @@ Item {
                         visible: root.showEmptyState
                         text: qsTr("No pools configured.")
                         color: theme.colors.textSecondary
-                        font.pixelSize: 14
+                        font.pixelSize: Theme.typography.primaryText
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                     }
@@ -223,7 +224,7 @@ Item {
                                            .arg(String(pool.tokenB || ""))
         readonly property string feeText: root.feeLabel(root.swapFeeBps)
 
-        height: 68
+        height: Math.max(Theme.size.touchTarget, Theme.size.controlXLarge + 2 * Theme.spacing.medium)
         activeFocusOnTab: true
 
         Accessible.role: Accessible.Button
@@ -261,55 +262,28 @@ Item {
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 20
-            anchors.rightMargin: 20
-            spacing: 12
+            anchors.leftMargin: Theme.spacing.xlarge
+            anchors.rightMargin: Theme.spacing.xlarge
+            spacing: Theme.spacing.medium
 
-            Item {
-                Layout.preferredWidth: 46
-                Layout.preferredHeight: 30
-                Accessible.ignored: true
-
-                TokenAvatar {
-                    x: 0
-                    y: 1
-                    symbol: String(row.pool.tokenA || "")
-                    z: 1
-                }
-
-                TokenAvatar {
-                    x: 18
-                    y: 1
-                    symbol: String(row.pool.tokenB || "")
-                }
+            TokenPairAvatars {
+                theme: theme
+                symbolA: String(row.pool.tokenA || "")
+                symbolB: String(row.pool.tokenB || "")
             }
 
-            Text {
+            LogosText {
                 Layout.fillWidth: true
                 text: row.pairText
                 color: theme.colors.textPrimary
-                font.pixelSize: 16
-                font.weight: Font.Medium
+                font.pixelSize: Theme.typography.subtitleText
+                font.weight: Theme.typography.weightMedium
                 elide: Text.ElideRight
             }
 
-            Rectangle {
-                Layout.preferredWidth: feeText.implicitWidth + 20
-                Layout.preferredHeight: 30
-                radius: 6
-                color: theme.colors.inputBg
-                border.color: theme.colors.borderStrong
-                border.width: 1
-
-                Text {
-                    id: feeText
-
-                    anchors.centerIn: parent
-                    text: row.feeText
-                    color: theme.colors.textPrimary
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
-                }
+            LogosBadge {
+                text: row.feeText
+                color: theme.colors.textPrimary
             }
         }
 
@@ -318,31 +292,8 @@ Item {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             visible: row.showDivider
-            height: 1
+            height: Theme.size.borderWidth
             color: theme.colors.divider
-        }
-    }
-
-    component TokenAvatar: Rectangle {
-        id: avatar
-
-        required property string symbol
-
-        width: 28
-        height: 28
-        radius: 14
-        color: TokenVisuals.colorFor(symbol)
-        border.color: theme.colors.cardBg
-        border.width: 2
-        Accessible.ignored: true
-
-        Text {
-            anchors.centerIn: parent
-            text: TokenVisuals.letterFor(avatar.symbol)
-            color: "#FFFFFF"
-            font.pixelSize: 10
-            font.weight: Font.Bold
-            Accessible.ignored: true
         }
     }
 }

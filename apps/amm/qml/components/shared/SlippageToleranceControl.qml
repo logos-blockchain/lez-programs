@@ -1,6 +1,11 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick 2.15
-import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
 
 Item {
     id: root
@@ -17,7 +22,7 @@ Item {
     Component.onCompleted: root.restoreCustomText()
 
     onTolerancePercentChanged: {
-        if (!customField.activeFocus) {
+        if (!customField.textInput.activeFocus) {
             root.restoreCustomText();
         }
     }
@@ -56,202 +61,99 @@ Item {
         id: content
 
         anchors.fill: parent
-        spacing: 6
+        spacing: Theme.spacing.small
 
-        RowLayout {
-            spacing: 8
+        LogosItemLayout {
+            spacing: Theme.spacing.small
 
             Layout.fillWidth: true
 
-            Text {
-                color: "#A9A098"
-                font.pixelSize: 12
+            LogosText {
+                color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
                 text: qsTr("Slippage tolerance")
-
-                Layout.fillWidth: true
+                wrapMode: Text.Wrap
             }
 
-            Text {
-                color: root.tolerancePercent <= 1 ? "#8FD6A4" : root.tolerancePercent <= 5 ? "#F2B366" : "#F08A76"
-                font.bold: true
-                font.pixelSize: 11
+            meta: LogosText {
+                color: root.tolerancePercent <= 1 ? Theme.palette.success
+                     : root.tolerancePercent <= 5 ? Theme.palette.warning : Theme.palette.error
+                font.weight: Theme.typography.weightBold
+                font.pixelSize: Theme.typography.secondaryText
                 horizontalAlignment: Text.AlignRight
                 text: root.thresholdText
+                wrapMode: Text.Wrap
 
-                Layout.maximumWidth: 150
+                Layout.preferredWidth: implicitWidth
+                Layout.fillWidth: true
             }
         }
 
-        RowLayout {
-            spacing: 6
+        // The presets and the custom value, wrapping where the card is narrow.
+        Flow {
+            spacing: Theme.spacing.small
 
             Layout.fillWidth: true
 
-            Button {
-                id: preset01
+            Repeater {
+                model: [
+                    { value: 0.1, text: qsTr("0.1%"), name: qsTr("Set slippage tolerance to 0.1 percent") },
+                    { value: 0.5, text: qsTr("0.5%"), name: qsTr("Set slippage tolerance to 0.5 percent") },
+                    { value: 1.0, text: qsTr("1.0%"), name: qsTr("Set slippage tolerance to 1.0 percent") }
+                ]
 
-                readonly property real presetValue: 0.1
-                readonly property bool selected: Math.abs(root.tolerancePercent - presetValue) < 0.000001
+                delegate: LogosButton {
+                    required property var modelData
+                    readonly property bool selected: Math.abs(root.tolerancePercent - modelData.value) < 0.000001
 
-                activeFocusOnTab: true
-                focusPolicy: Qt.StrongFocus
-                hoverEnabled: true
-                text: qsTr("0.1%")
-
-                Accessible.name: qsTr("Set slippage tolerance to 0.1 percent")
-
-                Layout.fillWidth: true
-                Layout.minimumHeight: 44
-
-                onClicked: root.commitPreset(presetValue)
-
-                contentItem: Text {
-                    color: preset01.selected ? "#F2D8C7" : preset01.hovered || preset01.activeFocus ? "#E7E1D8" : "#A9A098"
-                    font.bold: true
-                    font.pixelSize: 11
-                    horizontalAlignment: Text.AlignHCenter
-                    text: preset01.text
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                background: Rectangle {
-                    border.color: preset01.activeFocus || preset01.selected ? "#F26A21" : "#343434"
-                    border.width: 1
-                    color: preset01.pressed ? "#2A1D16" : preset01.selected ? "#211914" : preset01.hovered || preset01.activeFocus ? "#202020" : "#101010"
-                    radius: 6
+                    compact: true
+                    variant: selected ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                    text: modelData.text
+                    Accessible.name: modelData.name
+                    onClicked: root.commitPreset(modelData.value)
                 }
             }
 
-            Button {
-                id: preset05
+            LogosTextField {
+                id: customField
 
-                readonly property real presetValue: 0.5
-                readonly property bool selected: Math.abs(root.tolerancePercent - presetValue) < 0.000001
+                objectName: "slippageCustomField"
+                // Wide enough for "50.00", with its % after it.
+                implicitWidth: 2 * Theme.size.touchTarget
+                rightPadding: Theme.spacing.medium + percentSign.implicitWidth + Theme.spacing.tiny
+                placeholderText: qsTr("0.5")
+                text: root.customText
+                validator: RegularExpressionValidator {
+                    regularExpression: /[0-9]*([.][0-9]*)?/
+                }
+                textInput.horizontalAlignment: TextInput.AlignRight
+                textInput.inputMethodHints: Qt.ImhFormattedNumbersOnly
 
-                activeFocusOnTab: true
-                focusPolicy: Qt.StrongFocus
-                hoverEnabled: true
-                text: qsTr("0.5%")
+                Accessible.name: qsTr("Custom slippage tolerance percent")
+                // The text box is what takes focus.
+                textInput.Accessible.name: customField.Accessible.name
 
-                Accessible.name: qsTr("Set slippage tolerance to 0.5 percent")
-
-                Layout.fillWidth: true
-                Layout.minimumHeight: 44
-
-                onClicked: root.commitPreset(presetValue)
-
-                contentItem: Text {
-                    color: preset05.selected ? "#F2D8C7" : preset05.hovered || preset05.activeFocus ? "#E7E1D8" : "#A9A098"
-                    font.bold: true
-                    font.pixelSize: 11
-                    horizontalAlignment: Text.AlignHCenter
-                    text: preset05.text
-                    verticalAlignment: Text.AlignVCenter
+                // Focus is on the text box inside the field: it gives it up.
+                Keys.onEscapePressed: {
+                    root.restoreCustomText();
+                    customField.textInput.focus = false;
                 }
 
-                background: Rectangle {
-                    border.color: preset05.activeFocus || preset05.selected ? "#F26A21" : "#343434"
-                    border.width: 1
-                    color: preset05.pressed ? "#2A1D16" : preset05.selected ? "#211914" : preset05.hovered || preset05.activeFocus ? "#202020" : "#101010"
-                    radius: 6
-                }
-            }
-
-            Button {
-                id: preset10
-
-                readonly property real presetValue: 1.0
-                readonly property bool selected: Math.abs(root.tolerancePercent - presetValue) < 0.000001
-
-                activeFocusOnTab: true
-                focusPolicy: Qt.StrongFocus
-                hoverEnabled: true
-                text: qsTr("1.0%")
-
-                Accessible.name: qsTr("Set slippage tolerance to 1.0 percent")
-
-                Layout.fillWidth: true
-                Layout.minimumHeight: 44
-
-                onClicked: root.commitPreset(presetValue)
-
-                contentItem: Text {
-                    color: preset10.selected ? "#F2D8C7" : preset10.hovered || preset10.activeFocus ? "#E7E1D8" : "#A9A098"
-                    font.bold: true
-                    font.pixelSize: 11
-                    horizontalAlignment: Text.AlignHCenter
-                    text: preset10.text
-                    verticalAlignment: Text.AlignVCenter
+                Connections {
+                    target: customField.textInput
+                    function onEditingFinished() { root.commitCustom() }
+                    function onTextEdited() { root.customText = customField.text }
                 }
 
-                background: Rectangle {
-                    border.color: preset10.activeFocus || preset10.selected ? "#F26A21" : "#343434"
-                    border.width: 1
-                    color: preset10.pressed ? "#2A1D16" : preset10.selected ? "#211914" : preset10.hovered || preset10.activeFocus ? "#202020" : "#101010"
-                    radius: 6
-                }
-            }
+                LogosText {
+                    id: percentSign
 
-            Rectangle {
-                color: customField.activeFocus ? "#1F1B18" : "#101010"
-                radius: 6
-                border.color: customField.activeFocus ? "#F26A21" : "#343434"
-                border.width: 1
-
-                Layout.minimumHeight: 44
-                Layout.preferredWidth: 88
-
-                RowLayout {
-                    spacing: 4
-
-                    anchors {
-                        fill: parent
-                        leftMargin: 8
-                        rightMargin: 8
-                    }
-
-                    TextField {
-                        id: customField
-
-                        activeFocusOnTab: true
-                        color: "#E7E1D8"
-                        font.bold: true
-                        font.pixelSize: 12
-                        horizontalAlignment: Text.AlignRight
-                        inputMethodHints: Qt.ImhFormattedNumbersOnly
-                        placeholderText: qsTr("0.5")
-                        selectByMouse: true
-                        selectedTextColor: "#151515"
-                        selectionColor: "#F26A21"
-                        text: root.customText
-                        validator: RegularExpressionValidator {
-                            regularExpression: /[0-9]*([.][0-9]*)?/
-                        }
-
-                        Accessible.name: qsTr("Custom slippage tolerance percent")
-
-                        Layout.fillWidth: true
-                        Layout.minimumHeight: 42
-
-                        onEditingFinished: root.commitCustom()
-                        onTextEdited: root.customText = text
-                        Keys.onEscapePressed: {
-                            root.restoreCustomText();
-                            customField.focus = false;
-                        }
-
-                        background: Item {}
-                    }
-
-                    Text {
-                        color: "#A9A098"
-                        font.bold: true
-                        font.pixelSize: 12
-                        text: qsTr("%")
-                        verticalAlignment: Text.AlignVCenter
-
-                        Layout.preferredWidth: 10
-                    }
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.spacing.medium
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                    text: qsTr("%")
                 }
             }
         }

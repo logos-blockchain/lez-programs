@@ -95,6 +95,28 @@ Item {
             return { backend, runtime, store, page }
         }
 
+        // Open in Inspect: the submitted definition, with its details open, even
+        // when the search or the filter hid it.
+        function test_inspectOpensTheDefinitionsDetails() {
+            const fixture = createFixture()
+            fixture.store.setLiveDefinitions([record(tokenA, "Token A", "network")])
+            const pending = record(tokenBHex, "Token B", "pending")
+            pending.type = "nonFungible"
+            fixture.store.addDraft(pending)
+            findChild(fixture.page, "tokenSearchField").text = "Token A"
+            fixture.page.typeFilter = "fungible"
+            const workbench = findChild(fixture.page, "tokenWorkbench")
+            verify(workbench)
+            workbench.detailOpen = false
+
+            fixture.page.inspect(tokenBHex)
+            compare(fixture.page.selectedId, tokenBHex)
+            compare(fixture.page.selectedDefinition.name, "Token B")
+            compare(fixture.page.query, "")
+            compare(fixture.page.typeFilter, "all")
+            verify(workbench.detailOpen)
+        }
+
         function test_selectedPendingTokenStaysSelectedAfterConfirmation() {
             const fixture = createFixture()
             fixture.store.setLiveDefinitions([record(tokenA, "Token A", "network")])
@@ -217,6 +239,18 @@ Item {
             verify(fixture.store.liveDefinitionsLoaded)
             compare(fixture.page.loadError, "")
             compare(fixture.store.liveDefinitions.length, 1)
+        }
+
+        // The page loads on every design system scripts/test-apps.sh runs, and a row keeps both
+        // ends of its address where the design system's LogosListRow can elide in the middle.
+        function test_definitionRowElidesItsAddressInTheMiddle() {
+            const fixture = createFixture()
+            fixture.store.setLiveDefinitions([record(tokenB, "Token B", "network")])
+            const row = findChild(fixture.page, "tokenDefinitionRow")
+            verify(row)
+            compare(row.title, "Token B")
+            if ("subtitleElide" in row)
+                compare(row["subtitleElide"], Text.ElideMiddle)
         }
 
         function test_refreshesOnceWhenBackgroundPollSyncsNewBlocks() {

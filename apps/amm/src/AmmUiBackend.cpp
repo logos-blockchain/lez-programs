@@ -12,14 +12,13 @@
 #include <QJsonValue>
 #include <QPointer>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QTimer>
 
 #include "LogosWalletProvider.h"
+#include "LegacyData.h"
 #include "RegistryLoader.h"
 #include "SwapConfirmation.h"
 #include "WalletController.h"
-#include "logos_api.h"
 #include "logos_sdk.h"
 
 namespace {
@@ -36,16 +35,22 @@ bool walletReady(const AmmUiBackend& backend)
 }
 }
 
-AmmUiBackend::AmmUiBackend(LogosAPI* logosAPI, QObject* parent)
+AmmUiBackend::AmmUiBackend(QObject* parent)
     : AmmUiBackendSimpleSource(parent),
-      m_logosAPI(logosAPI ? logosAPI : new LogosAPI("amm_ui", this)),
-      m_logos(std::make_unique<LogosModules>(m_logosAPI)),
-      m_wallet(std::make_unique<LogosWalletProvider>(m_logosAPI)),
-      m_walletController(std::make_unique<WalletController>(
-          *m_wallet, QStringLiteral("AmmUI"))),
       m_registry(std::make_unique<RegistryLoader>())
 {
     setWalletStateReady(false);
+}
+
+void AmmUiBackend::onContextReady()
+{
+    m_logos = &modules();
+    m_wallet = std::make_unique<LogosWalletProvider>(m_logos);
+    m_walletController = std::make_unique<WalletController>(*m_wallet, QStringLiteral("AmmUI"));
+    const QString data = QString::fromStdString(instancePersistencePath());
+    if (!data.isEmpty())
+        m_registry->setCacheDir(data);
+    migrateLegacyData();
 
     // Whenever the known-tokens / known-pools snapshot refreshes: adopt the active
     // network's AMM program id on the module (empty ⇒ falls back to AMM_PROGRAM_ID)
@@ -506,17 +511,29 @@ QVariantMap AmmUiBackend::addCustomToken(QString tokenId)
 QString AmmUiBackend::customTokenStorePath() const
 {
     // A dedicated store path via CUSTOM_TOKEN_CONFIG (akin to the module's env-configured
-    // TOKENS_CONFIG). Otherwise per-user app data — but in a QML plugin with no
-    // QCoreApplication application name that can come back empty, so fall back to a fixed
-    // dot-dir under HOME. Persistence must never silently no-op on an empty path.
+    // TOKENS_CONFIG). Otherwise the module's data folder, or a fixed dot-dir under HOME
+    // when it has none. Persistence must never silently no-op on an empty path.
     const QByteArray env = qgetenv("CUSTOM_TOKEN_CONFIG");
     if (!env.isEmpty())
         return QString::fromLocal8Bit(env);
-    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    const QString dir = !appData.isEmpty()
-        ? appData
+    const QString data = QString::fromStdString(instancePersistencePath());
+    const QString dir = !data.isEmpty()
+        ? data
         : QDir(QDir::homePath()).filePath(QStringLiteral(".logos-amm"));
     return QDir(dir).filePath(QStringLiteral("amm-custom-tokens.json"));
+}
+
+void AmmUiBackend::migrateLegacyData()
+{
+    const QString legacy = LegacyData::uiHostDir();
+    if (legacy.isEmpty())
+        return;
+    if (qEnvironmentVariableIsEmpty("CUSTOM_TOKEN_CONFIG"))
+        LegacyData::copyOnce(QDir(legacy).filePath(QStringLiteral("amm-custom-tokens.json")),
+                             customTokenStorePath());
+    // The loader still checks the cached URL against the configured one.
+    LegacyData::copyOnce(QDir(legacy).filePath(QStringLiteral("amm-registry-cache.json")),
+                         m_registry->cachePath());
 }
 
 QStringList AmmUiBackend::loadCustomTokenIds() const

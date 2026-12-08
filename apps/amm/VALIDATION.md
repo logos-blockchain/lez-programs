@@ -6,25 +6,27 @@ syntax, and the complete module build.
 ## Commands
 
 `make test-apps` runs the wallet, AMM and token C++ and QML tests without
-building the app (set `LOGOS_DESIGN_SYSTEM` to a built design system to skip
-building it). The commands below also cover the Rust client and the full
-module build.
+building the app, the QML tests once against Basecamp 0.4.0's design system and
+once against a newer one (set `LOGOS_DESIGN_SYSTEM_QML` to design systems'
+`src/qml` directories, separated by colons, to skip fetching them). The commands
+below also cover the Rust client and the full module build.
 
 Run from the repository root:
 
 ```bash
 cargo +1.94.0 test -p amm_ffi
 cargo +1.94.0 clippy -p amm_ffi --all-targets -- -D warnings
-logos_qml=$(nix build github:logos-co/logos-design-system/6176f0d7a5dfeb64a7f0f98e7ca2bf71a4804772 --no-link --print-out-paths)
+# The design system as QML from its source tree, at the revision Basecamp runs.
+logos_qml=$(nix flake prefetch --json github:logos-co/logos-design-system/f202b707d68932ba82e35c88856ff328971296d8 | sed -n 's/.*"storePath":"\([^"]*\)".*/\1/p')/src/qml
 amm_qml=$(nix build ./apps/amm#packages.x86_64-linux.default --no-link --print-out-paths)
 qt_qml=$(nix-store --query --requisites "$amm_qml" | rg -m1 -- '-qtdeclarative-[0-9]')
 qt_svg=$(nix-store --query --requisites "$amm_qml" | rg -m1 -- '-qtsvg-[0-9]')
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_PLUGIN_PATH="$qt_svg/lib/qt-6/plugins"
 amm_import="$amm_qml/lib/qml"
 test -f "$amm_import/Logos/Wallet/qmldir"
-"$qt_qml/bin/qmltestrunner" -import "$qt_qml/lib/qt-6/qml" -import "$logos_qml/lib" -import "$amm_import" -input apps/shared/wallet/tests/qml
-"$qt_qml/bin/qmltestrunner" -import "$qt_qml/lib/qt-6/qml" -import "$logos_qml/lib" -import "$amm_import" -input apps/amm/tests/qml
-"$qt_qml/bin/qmllint" -I "$qt_qml/lib/qt-6/qml" -I "$logos_qml/lib" -I "$amm_qml/lib" -I "$amm_import" apps/amm/qml/pages/LiquidityPage.qml apps/amm/qml/pages/PoolsPage.qml apps/amm/qml/components/liquidity/NewPositionForm.qml apps/amm/qml/components/liquidity/LiquidityConfirmationSummary.qml
+"$qt_qml/bin/qmltestrunner" -import "$qt_qml/lib/qt-6/qml" -import "$logos_qml" -import "$amm_import" -input apps/shared/wallet/tests/qml
+"$qt_qml/bin/qmltestrunner" -import "$qt_qml/lib/qt-6/qml" -import "$logos_qml" -import "$amm_import" -input apps/amm/tests/qml
+"$qt_qml/bin/qmllint" -I "$qt_qml/lib/qt-6/qml" -I "$logos_qml" -I "$amm_qml/lib" -I "$amm_import" apps/amm/qml/pages/LiquidityPage.qml apps/amm/qml/pages/PoolsPage.qml apps/amm/qml/components/liquidity/NewPositionForm.qml apps/amm/qml/components/liquidity/LiquidityConfirmationSummary.qml
 ```
 
 When shared AMM program types or instruction signatures change, also run the

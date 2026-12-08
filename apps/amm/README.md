@@ -7,7 +7,7 @@ See the [Logos QML UI App Tutorial](https://github.com/logos-co/logos-tutorial/b
 ## Wallet / chain integration
 
 This app is a `ui_qml` module with a hand-written C++ backend
-(`src/AmmUiBackend.*`, plugin in `src/AmmUiPlugin.*`) that depends on the core
+(`src/AmmUiBackend.*`, run as the core module `amm_ui_backend`) that depends on the core
 **`lez_core`** wallet module. The backend calls the core module's
 wallet FFI through `m_logos->lez_core.*` and exposes an async QtRO
 surface (`src/AmmUiBackend.rep`) plus an account list model to the QML view.
@@ -372,7 +372,7 @@ The test framework itself — the `test()` / `run()` / `app.*` API that the test
 import from `test-framework/framework.mjs` — comes from the
 [**`logos-co/logos-qt-mcp`**](https://github.com/logos-co/logos-qt-mcp) repo.
 It isn't vendored here; the `nix build .#test-framework` step below materializes
-it (Nix resolves it via this app's flake inputs, pinned in `flake.lock`).
+it (from the repo-root flake's `logos-qt-mcp` input, pinned in `flake.lock`).
 
 Run everything **from the repository root** (the `apps/amm` flake can't resolve
 `amm_client_ffi` on its own).
@@ -408,13 +408,17 @@ node apps/amm/tests/swap.mjs
 On failure the test prints the relevant `SwapCard` state and saves screenshot
 PNGs next to the test (`apps/amm/tests/swap-*.png`, git-ignored) for inspection.
 
-**Headless CI variant** (no window, launches the app itself, pass/fail only):
+**Headless variant** (no window, launches the app in Basecamp itself, pass/fail only):
 
 ```bash
-nix build .#integration-test -L
+nix run .#amm-ui-tests
 ```
 
-It runs every `*.mjs` under `apps/amm/tests/` with `QT_QPA_PLATFORM=offscreen`.
+It runs every `*.mjs` under `apps/amm/tests/` in Basecamp, offscreen, with a
+fresh user directory per file. Most of them need the isolated testnet: run it
+from the repo root after `apps/amm/tests/testnet/setup-amm-testnet.sh`, with the
+environment [`tests/README.md`](tests/README.md) gives. It stops when the setup's
+manifests can't be opened.
 
 ## Updating Dependencies
 
