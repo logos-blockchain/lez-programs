@@ -1322,7 +1322,7 @@ fn module_plans_execute_with_only_their_declared_actors_and_signers() {
             .zip(&programs)
             .map(|(id, p)| Actor::new(parse(id), parse(p)))
             .collect();
-        let keys: Vec<_> = (1..=6).map(key).collect();
+        let keys: Vec<_> = (1..=7).map(key).collect();
         let signers: Vec<_> = keys
             .iter()
             .filter(|k| {
@@ -1351,14 +1351,15 @@ fn module_plans_execute_with_only_their_declared_actors_and_signers() {
             .collect();
         let bytes: Vec<u8> =
             serde_json::from_value(plan["message"].clone()).expect("message bytes");
-        let message: Message = borsh::from_slice(&bytes).expect("actor message");
         let root = usize::try_from(plan["rootMention"].as_u64().expect("root")).expect("index");
-        let tx = TransactionMessage::try_new(
-            *actors.get(root).expect("root actor"),
-            declared,
-            nonces,
-            &message,
-        )
+        let root = *actors.get(root).expect("root actor");
+        let tx = if root.program_account_id == chain.token {
+            let message: TokenMessage = borsh::from_slice(&bytes).expect("token message");
+            TransactionMessage::try_new(root, declared, nonces, &message)
+        } else {
+            let message: Message = borsh::from_slice(&bytes).expect("AMM message");
+            TransactionMessage::try_new(root, declared, nonces, &message)
+        }
         .expect("the wallet plan encodes");
         let witness = witness_for(&tx, &signers);
         chain
@@ -1378,11 +1379,24 @@ fn module_plans_execute_with_only_their_declared_actors_and_signers() {
     request["maxAmountA"] = json!("10000");
     request["maxAmountB"] = json!("20000");
     request["minLp"] = json!("1");
-    execute(
-        &mut chain,
+    // A new LP account must initialize its token actor in a signed transaction
+    // before it can receive LP tokens from an existing pool.
+    let new_lp = account(&key(7));
+    request["userHoldingLpId"] = json!(hex_id(new_lp));
+    let add =
         api::add_liquidity_plan(serde_json::from_value(request.clone()).expect("add request"))
-            .expect("add plan"),
-    );
+            .expect("add plan");
+    assert!(chain
+        .state
+        .get_account_by_id(new_lp)
+        .data
+        .actor_state(chain.token)
+        .is_empty());
+    execute(&mut chain, add["initializeLpHolding"].clone());
+    assert_eq!(chain.balance(new_lp), 0);
+    execute(&mut chain, add);
+    assert!(chain.balance(new_lp) > 0);
+    request["userHoldingLpId"] = json!(hex_id(chain.user_lp));
     request["tokenInId"] = json!(hex_id(chain.a));
     request["tokenOutId"] = json!(hex_id(chain.b));
     request["userInputHoldingId"] = json!(hex_id(chain.user_a));

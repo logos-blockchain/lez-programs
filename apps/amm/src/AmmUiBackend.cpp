@@ -601,7 +601,8 @@ QVariantMap AmmUiBackend::addLiquidity(QVariantMap request)
 
     // The caller supplies the fresh LP holding in the request; the backend forwards to the
     // module (it creates no wallet accounts) and refreshes balances on a successful submit.
-    const QVariantMap result = m_logos->amm_module.addLiquidity(withFeePayer(request));
+    const QVariantMap result = m_logos->amm_module.addLiquidity(
+        withFeePayer(request), nullptr, Timeout(120000));
     if (result.value(QStringLiteral("status")).toString() == QStringLiteral("ok")
         && !result.value(QStringLiteral("transactionId")).toString().isEmpty())
         refreshBalances();

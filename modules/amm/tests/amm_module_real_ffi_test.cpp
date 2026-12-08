@@ -345,3 +345,32 @@ LOGOS_TEST(real_ffi_decodes_live_wallet_holdings_and_resolves_definitions) {
         LOGOS_ASSERT_EQ(row["holdingId"], json(""));
     }
 }
+
+LOGOS_TEST(real_ffi_initializes_fresh_lp_holdings_before_adding_liquidity) {
+    RealFixture f;
+    auto r = request();
+    r["initializeLpHolding"] = true;
+    r["minLp"] = "1";
+
+    f.modules.lez_core.on_poll_transaction = [](const std::string&) { return false; };
+    assertError(f.module.addLiquidity(r), "lp_initialization_failed");
+    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 1U);
+
+    f.modules.lez_core.submissions.clear();
+    f.modules.lez_core.on_poll_transaction = [&](const std::string& hash) {
+        LOGOS_ASSERT_EQ(hash, std::string(TX));
+        LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 1U);
+        f.modules.lez_core.accounts[LP] =
+            snapshot("01" + LP_DEFINITION + littleHex(0, 16), HOLDING_A).dump();
+        return true;
+    };
+    assertOk(f.module.addLiquidity(r));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 2U);
+    const auto& initialize = f.modules.lez_core.submissions.front();
+    LOGOS_ASSERT_EQ(json(initialize.accounts), json::array({LP, LP_DEFINITION}));
+    LOGOS_ASSERT_EQ(json(initialize.signers), json::array({true, false}));
+    LOGOS_ASSERT_EQ(json(initialize.programs), json::array({HOLDING_A, HOLDING_A}));
+    LOGOS_ASSERT_EQ(initialize.payer, PAYER);
+    assertOk(f.module.addLiquidity(r));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 3U);
+}

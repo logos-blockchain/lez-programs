@@ -1068,6 +1068,7 @@ AmmActionCard {
             "invalid_slippage": qsTr("Slippage must be between 0% and 50%."),
             "no_wallet": qsTr("Connect a wallet to submit this position."),
             "wallet_unavailable": qsTr("Wallet is unavailable."),
+            "lp_initialization_failed": qsTr("The LP account could not be initialized. Try again."),
             "wallet_submission_failed": qsTr("Wallet submission failed. Review and retry manually."),
             "fee_payer_required": qsTr("No funded public account to pay the network fee."),
             "invalid_fee_payer": qsTr("The selected fee payer cannot pay for this transaction."),
@@ -1307,6 +1308,7 @@ AmmActionCard {
             // The submit flow (NewPositionFlow) only calls createAccountPublic() when createLpNew.
             "lpHoldingId": String(lpSelector.selectedAccountId || ""),
             "createLpNew": lpSelector.createNewSelected,
+            "lpDefinitionId": root.lpDefinitionId,
             // The add path's slippage floor on the LP minted (orientation-independent),
             // taken from the active-pool quote; ignored by the create path.
             "minLp": String(root.quotePayload.minimumLp || ""),

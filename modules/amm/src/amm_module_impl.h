@@ -208,6 +208,8 @@ public:
     /// `invalid_account_id`, `bad_amount`, `same_token_pair` (from `amm_pool_id` or the plan),
     /// `wallet_submission_failed`, or a plan code (e.g. `no_pool`, `pair_mismatch`,
     /// `config_unavailable`).
+    /// Set `initializeLpHolding` for a fresh, wallet-owned LP account. The module
+    /// initializes its token actor before it submits the deposit.
     LogosMap addLiquidity(const LogosMap& request);
 
     /// Prices a `RemoveLiquidity` from the existing pool for (tokenAId, tokenBId): burning
