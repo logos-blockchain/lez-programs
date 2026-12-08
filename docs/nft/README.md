@@ -43,8 +43,8 @@ runbook repeats what you need and points to the token runbook for the general pa
 
 ## 0. Prerequisites
 
-As for the token program ([token runbook §0](../token/README.md#0-prerequisites)): `spel` from
-spel's `refactor/lez-v0.4.x` and LEZ's `wallet` on `PATH`, `LEE_WALLET_HOME_DIR` exported, a
+As for the token program ([token runbook §0](../token/README.md#0-prerequisites)): `spel`
+v0.8.1, installed from its tag, and LEZ's `wallet` on `PATH`, `LEE_WALLET_HOME_DIR` exported, a
 funded fee payer, and the IDL at `artifacts/nft-idl.json` (`make idl`).
 
 Accounts are wallet labels, base58 or hex; amounts are decimal integers. The one structured

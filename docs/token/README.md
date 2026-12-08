@@ -45,8 +45,15 @@ IDL and runbook ([`docs/nft/README.md`](../nft/README.md)).
 
 ## 0. Prerequisites
 
-- **`spel`** built from spel's `refactor/lez-v0.4.x` branch, and LEZ's **`wallet`**, on `PATH`.
-  Older `spel` releases read v1 IDLs only and fail with ``missing field `instructions` ``.
+- **`spel` v0.8.1** and LEZ's **`wallet`** on `PATH`. Install `spel` from the tag, with spel's
+  Rust toolchain (as in the [root README](../../README.md#interacting-with-actor-programs-via-spel)):
+  ```bash
+  cargo +1.98.1 install --locked --git https://github.com/logos-co/spel.git \
+    --tag v0.8.1 spel
+  ```
+  LEZ v0.4.1 binds every signature to the chain's zone, so a `spel` built against an earlier
+  LEZ signs transactions the chain refuses. Releases before the actor model read v1 IDLs only
+  and fail with ``missing field `instructions` ``.
 - **Wallet home** exported in every shell (`spel` opens LEZ's wallet from it; its config names
   the sequencer):
   ```bash
