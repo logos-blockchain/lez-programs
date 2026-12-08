@@ -1,6 +1,8 @@
 import QtQuick
 import QtTest
 
+import Logos.Icons
+
 import "../../qml" as App
 
 // The app's root loads on each design system scripts/test-apps.sh runs, the
@@ -46,6 +48,34 @@ Item {
             verify(app, "Main.qml failed to load")
             compare(app.objectName, "ammApp")
             verify(!app.ready)
+        }
+
+        function iconButton(item, source) {
+            if (item.iconImage !== undefined && String(item.iconSource) === String(source))
+                return item
+            for (let i = 0; i < item.children.length; ++i) {
+                const found = iconButton(item.children[i], source)
+                if (found)
+                    return found
+            }
+            return null
+        }
+
+        function test_iconsLoad_data() {
+            return test_loads_data()
+        }
+
+        // The icons are SVGs: without Qt's SVG image plugin they fail to
+        // decode, and the buttons show nothing.
+        function test_iconsLoad(data) {
+            const app = createTemporaryObject(appComponent, root, { "width": data.width, "height": 800 })
+            verify(app)
+            const menu = iconButton(app, LogosIcons.more)
+            verify(menu, "no page bar menu button")
+            tryCompare(menu.iconImage, "status", Image.Ready)
+            const swapDirection = findChild(app, "swapDirectionButton")
+            verify(swapDirection)
+            tryCompare(swapDirection.iconImage, "status", Image.Ready)
         }
     }
 }
