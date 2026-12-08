@@ -166,3 +166,27 @@ LOGOS_TEST(creation_rejects_failed_target_reads_before_submission) {
         LOGOS_ASSERT_TRUE(f.modules.lez_core.submissions.empty());
     }
 }
+
+LOGOS_TEST(creation_distinguishes_missing_accounts_from_wallet_read_failures) {
+    MockFixture f;
+    f.modules.lez_core.sequencer = "http://sequencer.invalid";
+    f.modules.lez_core.accounts[POOL] = "";
+    auto create = plan({CONFIG, POOL}, {false, false}, {4});
+    create["poolId"] = POOL;
+    ffi::success("amm_create_pool_plan", create);
+    ffi::failure("amm_read_public_account", "account_read_failed");
+    assertError(f.module.createPool(request()), "pool_read_failed");
+    LOGOS_ASSERT_TRUE(f.modules.lez_core.submissions.empty());
+
+    ffi::success("amm_read_public_account", {{"nonce", "0"}, {"actor_states", json::array()}});
+    assertOk(f.module.createPool(request()));
+    LOGOS_ASSERT_EQ(ffi::lastRequest("amm_read_public_account").at("id"), json(POOL));
+
+    f.modules.lez_core.accounts[POOL] = snapshot(poolData()).dump();
+    f.modules.lez_core.accounts[OTHER] = "";
+    f.modules.lez_core.accounts[LP] = "";
+    const auto p = oraclePlan(plan({POOL, CONFIG, OTHER, LP}, {false, false, false, false}, {2}), OTHER, LP);
+    ffi::success("amm_create_price_observations_plan", p);
+    assertOk(f.module.createPriceObservations(request()));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 2U);
+}

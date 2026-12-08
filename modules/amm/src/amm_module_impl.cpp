@@ -307,7 +307,16 @@ nlohmann::json AmmModuleImpl::readPublicAccount(const std::string& account_id,
 
     const std::string account_json =
         modules().lez_core.get_account_public(account_id);
-    const auto obj = json::parse(account_json, nullptr, /*allow_exceptions=*/false);
+    json obj = json::parse(account_json, nullptr, /*allow_exceptions=*/false);
+    if (account_json.empty()) {
+        // The wallet collapses AccountNotFound and RPC errors into an empty reply.
+        // Ask the same sequencer before treating an account as uninitialized.
+        const std::string sequencer = modules().lez_core.get_sequencer_addr();
+        if (sequencer.empty()) return result;
+        auto read = call(amm_read_public_account, {{"id", account_id}, {"sequencer", sequencer}});
+        if (!read.ok) return result;
+        obj = std::move(read.value);
+    }
     if (!obj.is_object()) return result;
 
     const std::string nonce = jStr(obj, "nonce");

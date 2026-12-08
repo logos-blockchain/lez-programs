@@ -14,6 +14,8 @@
 extern "C" {
 #endif // __cplusplus
 
+char *amm_read_public_account(const char *request_json);
+
 char *amm_config_id(const char *request_json);
 
 char *amm_config_account(const char *request_json);

@@ -25,6 +25,9 @@ struct TestLezCore {
     std::vector<std::string> reads;
     std::vector<Submission> submissions;
     int inventory_reads = 0;
+    std::string sequencer;
+    std::string get_sequencer_addr() const { return sequencer; }
+
     std::string submission_reply = R"({"success":true,"tx_hash":"test-transaction"})";
 
     std::string account_id_from_base58(const std::string& id) {
