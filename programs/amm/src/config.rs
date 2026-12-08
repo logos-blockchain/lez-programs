@@ -81,6 +81,8 @@ pub(crate) fn internal(
         return Response::set_state(AmmState::Config(config).encode()).event(
             Event::ConfigInitialized {
                 config: input.receiver.account_id,
+                owner: from.account_id,
+                nonce,
             }
             .to_program_event(),
         );
@@ -97,6 +99,7 @@ pub(crate) fn internal(
             config.authority = new_authority;
             Response::set_state(AmmState::Config(config).encode()).event(
                 Event::AuthorityChanged {
+                    config: input.receiver.account_id,
                     authority: new_authority,
                 }
                 .to_program_event(),
@@ -122,6 +125,7 @@ pub(crate) fn internal(
                 ))
                 .event(
                     Event::ProtocolFeesWithdrawn {
+                        config: config_id,
                         token,
                         destination,
                         amount,

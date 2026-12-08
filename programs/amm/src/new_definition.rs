@@ -198,6 +198,10 @@ pub(crate) fn execute(
         ))
         .event(
             Event::PoolCreated {
+                pool: pool_id,
+                config: config_id,
+                token_a,
+                token_b,
                 amount_a: token_a_amount,
                 amount_b: token_b_amount,
                 liquidity: supply,

@@ -96,6 +96,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         ))
         .event(
             Event::LiquidityRemoved {
+                pool: input.receiver.account_id,
                 amount_a,
                 amount_b,
                 liquidity,

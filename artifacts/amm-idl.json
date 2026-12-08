@@ -374,12 +374,29 @@
             {
               "name": "config",
               "type": "account_id"
+            },
+            {
+              "name": "owner",
+              "type": "account_id"
+            },
+            {
+              "name": "nonce",
+              "type": {
+                "array": [
+                  "u8",
+                  32
+                ]
+              }
             }
           ]
         },
         {
           "name": "AuthorityChanged",
           "fields": [
+            {
+              "name": "config",
+              "type": "account_id"
+            },
             {
               "name": "authority",
               "type": "account_id"
@@ -389,6 +406,22 @@
         {
           "name": "PoolCreated",
           "fields": [
+            {
+              "name": "pool",
+              "type": "account_id"
+            },
+            {
+              "name": "config",
+              "type": "account_id"
+            },
+            {
+              "name": "token_a",
+              "type": "account_id"
+            },
+            {
+              "name": "token_b",
+              "type": "account_id"
+            },
             {
               "name": "amount_a",
               "type": "u128"
@@ -407,6 +440,10 @@
           "name": "LiquidityAdded",
           "fields": [
             {
+              "name": "pool",
+              "type": "account_id"
+            },
+            {
               "name": "amount_a",
               "type": "u128"
             },
@@ -424,6 +461,10 @@
           "name": "LiquidityRemoved",
           "fields": [
             {
+              "name": "pool",
+              "type": "account_id"
+            },
+            {
               "name": "amount_a",
               "type": "u128"
             },
@@ -440,6 +481,10 @@
         {
           "name": "Swapped",
           "fields": [
+            {
+              "name": "pool",
+              "type": "account_id"
+            },
             {
               "name": "token_in",
               "type": "account_id"
@@ -462,6 +507,10 @@
           "name": "ReservesSynced",
           "fields": [
             {
+              "name": "pool",
+              "type": "account_id"
+            },
+            {
               "name": "reserve_a",
               "type": "u128"
             },
@@ -474,6 +523,10 @@
         {
           "name": "ProtocolFeesWithdrawn",
           "fields": [
+            {
+              "name": "config",
+              "type": "account_id"
+            },
             {
               "name": "token",
               "type": "account_id"

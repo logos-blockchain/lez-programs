@@ -157,6 +157,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
     }
     response = response.event(
         Event::Swapped {
+            pool: input.receiver.account_id,
             token_in,
             amount_in,
             amount_out,

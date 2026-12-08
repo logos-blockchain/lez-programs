@@ -331,6 +331,219 @@ impl Chain {
     }
 }
 
+/// The AMM's events from a transaction, decoded.
+fn amm_events(chain: &Chain, events: &[TransactionEvent]) -> Vec<Event> {
+    events
+        .iter()
+        .filter(|event| event.account_id == chain.amm)
+        .map(|event| borsh::from_slice(&event.event.data).expect("AMM event"))
+        .collect()
+}
+
+/// Opens a second namespace with the same token pair and deposits, so its pool's operations
+/// carry the same amounts as the first pool's.
+fn second_namespace(chain: &mut Chain) -> Vec<Event> {
+    let nonce = [1; 32];
+    chain.config = compute_config_pda(chain.amm, account(&key(1)), nonce);
+    chain.pool = compute_pool_pda(chain.amm, chain.config, chain.a, chain.b);
+    chain.user_lp = account(&key(8));
+    let events = chain
+        .call(
+            account(&key(1)),
+            &[&key(1)],
+            &Message::Initialize {
+                nonce,
+                config: AmmConfig {
+                    token_program_id: chain.token,
+                    twap_oracle_program_id: chain.oracle,
+                    authority: account(&key(1)),
+                    swap_fee_bps: 30,
+                    protocol_fee_bps: 2_000,
+                },
+            },
+        )
+        .expect("second namespace");
+    amm_events(chain, &events)
+}
+
+#[test]
+fn every_event_names_its_pool_or_config() {
+    let mut chain = Chain::empty(2_000);
+    let events = chain.create().expect("create");
+    assert_eq!(
+        amm_events(&chain, &events),
+        [Event::PoolCreated {
+            pool: chain.pool,
+            config: chain.config,
+            token_a: chain.a,
+            token_b: chain.b,
+            amount_a: DEPOSIT_A,
+            amount_b: DEPOSIT_B,
+            liquidity: chain.pool().liquidity_pool_supply,
+        }]
+    );
+
+    let events = chain
+        .call(
+            chain.pool,
+            &[&key(4), &key(5)],
+            &Message::AddLiquidity {
+                user_holding_a: chain.user_a,
+                user_holding_b: chain.user_b,
+                user_holding_lp: chain.user_lp,
+                min_amount_liquidity: 1,
+                max_amount_to_add_token_a: 10_000,
+                max_amount_to_add_token_b: 20_000,
+                deadline: u64::MAX,
+            },
+        )
+        .expect("add");
+    assert!(matches!(
+        amm_events(&chain, &events).as_slice(),
+        [Event::LiquidityAdded { pool, .. }] if *pool == chain.pool
+    ));
+
+    let events = chain
+        .call(chain.pool, &[&key(4)], &chain.swap_in(true, 10_000))
+        .expect("swap");
+    assert!(matches!(
+        amm_events(&chain, &events).as_slice(),
+        [Event::Swapped { pool, token_in, .. }] if *pool == chain.pool && *token_in == chain.a
+    ));
+
+    let events = chain
+        .call(chain.pool, &[], &Message::SyncReserves)
+        .expect("sync");
+    let pool = chain.pool();
+    assert_eq!(
+        amm_events(&chain, &events),
+        [Event::ReservesSynced {
+            pool: chain.pool,
+            reserve_a: pool.reserve_a,
+            reserve_b: pool.reserve_b,
+        }]
+    );
+
+    let events = chain
+        .call(
+            chain.pool,
+            &[&key(6)],
+            &Message::RemoveLiquidity {
+                user_holding_a: chain.user_a,
+                user_holding_b: chain.user_b,
+                user_holding_lp: chain.user_lp,
+                remove_liquidity_amount: 1_000,
+                min_amount_to_remove_token_a: 1,
+                min_amount_to_remove_token_b: 1,
+                deadline: u64::MAX,
+            },
+        )
+        .expect("remove");
+    assert!(matches!(
+        amm_events(&chain, &events).as_slice(),
+        [Event::LiquidityRemoved { pool, liquidity: 1_000, .. }] if *pool == chain.pool
+    ));
+
+    let events = chain
+        .call(
+            account(&key(1)),
+            &[&key(1)],
+            &Message::UpdateConfig {
+                config: chain.config,
+                new_authority: account(&key(7)),
+            },
+        )
+        .expect("rotate");
+    assert_eq!(
+        amm_events(&chain, &events),
+        [Event::AuthorityChanged {
+            config: chain.config,
+            authority: account(&key(7)),
+        }]
+    );
+
+    let fees = compute_protocol_fee_pda(chain.amm, chain.config, chain.a);
+    let amount = chain.balance(fees);
+    let events = chain
+        .call(
+            account(&key(7)),
+            &[&key(7)],
+            &Message::WithdrawProtocolFees {
+                config: chain.config,
+                token: chain.a,
+                destination: chain.user_a,
+                amount,
+            },
+        )
+        .expect("withdraw");
+    assert_eq!(
+        amm_events(&chain, &events),
+        [Event::ProtocolFeesWithdrawn {
+            config: chain.config,
+            token: chain.a,
+            destination: chain.user_a,
+            amount,
+        }]
+    );
+
+    let owner = account(&key(1));
+    let events = second_namespace(&mut chain);
+    assert_eq!(
+        events,
+        [Event::ConfigInitialized {
+            config: chain.config,
+            owner,
+            nonce: [1; 32],
+        }]
+    );
+}
+
+#[test]
+fn identical_operations_on_two_pools_emit_distinct_events() {
+    let mut chain = Chain::new();
+    let (first_pool, first_config) = (chain.pool, chain.config);
+    // The chain declares only its current pool's accounts, so sync the first pool before moving.
+    let first = chain
+        .call(first_pool, &[], &Message::SyncReserves)
+        .expect("sync first pool");
+    let first = amm_events(&chain, &first);
+    second_namespace(&mut chain);
+    let created = chain
+        .call(
+            chain.config,
+            &[&key(4), &key(5), &key(8)],
+            &chain.create_message(),
+        )
+        .expect("second pool");
+    assert!(matches!(
+        amm_events(&chain, &created).as_slice(),
+        [Event::PoolCreated { pool, config, .. }] if *pool == chain.pool && *config == chain.config
+    ));
+
+    let second = chain
+        .call(chain.pool, &[], &Message::SyncReserves)
+        .expect("sync second pool");
+    let second = amm_events(&chain, &second);
+    assert_eq!(
+        first,
+        [Event::ReservesSynced {
+            pool: first_pool,
+            reserve_a: DEPOSIT_A,
+            reserve_b: DEPOSIT_B,
+        }]
+    );
+    assert_eq!(
+        second,
+        [Event::ReservesSynced {
+            pool: chain.pool,
+            reserve_a: DEPOSIT_A,
+            reserve_b: DEPOSIT_B,
+        }]
+    );
+    assert_ne!(first, second);
+    assert_ne!(first_config, chain.config);
+}
+
 #[test]
 fn creation_initializes_vaults_lp_lock_and_authenticated_oracle() {
     let mut chain = Chain::empty(2_000);

@@ -15,6 +15,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             pool.reserve_a = reads::holding(a, pool.definition_token_a_id).balance;
             pool.reserve_b = reads::holding(b, pool.definition_token_b_id).balance;
             let event = Event::ReservesSynced {
+                pool: input.receiver.account_id,
                 reserve_a: pool.reserve_a,
                 reserve_b: pool.reserve_b,
             };
