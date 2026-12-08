@@ -2,9 +2,21 @@
 // reaches past the view's right edge, on each create step, with each template,
 // on the inspector's index and on an opened definition; widened again, the
 // editor and its summary, and the index and the definition, are side by side.
-// Every test file shares one window size, so this narrows the view itself.
+// The app runs in a phone-sized window, 390 x 844, so the popups, which size
+// themselves to the window, are phone sheets; the view is narrowed further to
+// a phone's width less nothing.
 // Run with `nix run .#ui-tests`.
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+// Basecamp's dev launcher reads its arguments from this file: add a phone's window.
+if (process.env.BASECAMP_DEV_ARGS) {
+  const args = readFileSync(process.env.BASECAMP_DEV_ARGS, "utf8").split("\n").filter((l) => l.length > 0);
+  const file = join(mkdtempSync(join(tmpdir(), "token-narrow-")), "args");
+  writeFileSync(file, [...args, "--width", "390", "--height", "844"].join("\n") + "\n");
+  process.env.BASECAMP_DEV_ARGS = file;
+}
 
 const root = process.env.LOGOS_QT_MCP || new URL("../result-mcp", import.meta.url).pathname;
 const { test, run } = await import(resolve(root, "test-framework/framework.mjs"));
@@ -78,29 +90,32 @@ test("narrow width: every create step fits a phone, with each template", async (
   await evalOn(app, "tokenNameField", `root.setPattern("fixed")`);
 });
 
-// A popup is the window's, so it is measured where it shows, from the view.
-const POPUP_INSIDE = (popup) => `(function () {
+// A popup is the window's, so it is measured where it shows, in the window: its
+// top item (an attached property such as Overlay.overlay doesn't resolve in the
+// inspector's evaluate).
+const POPUP_INSIDE = (popup, sheet) => `(function () {
   var it = ${popup}.background || ${popup}.contentItem;
-  var x = it.mapToItem(tokenApp, 0, 0).x;
-  return JSON.stringify({ open: ${popup}.opened, left: Math.round(x), right: Math.round(x + it.width), view: tokenApp.width });
+  var overlay = it;
+  while (overlay.parent) overlay = overlay.parent;
+  var x = it.mapToItem(overlay, 0, 0).x;
+  return JSON.stringify({ open: ${popup}.opened, sheet: ${sheet}, left: Math.round(x),
+                          right: Math.round(x + it.width), window: overlay.width });
 })()`;
 
-test("narrow width: the template menu and the pickers open inside the view", async (app) => {
+test("narrow width: the template menu and the pickers open as sheets in the window", async (app) => {
   await evalOn(app, "tokenNameField", "root.step = 0");
-  // In the page's file `root` is the page; the view is found up its parents.
   const opens = [
-    ["examplesMenu", "examplesButton.clicked()", "examplesMenu.close()"],
-    ["authoritySelector.popup", "authoritySelector.popup.open()", "authoritySelector.popup.close()"],
+    ["examplesMenu", "examplesMenu.sheet", "examplesButton.clicked()", "examplesMenu.close()"],
+    ["authoritySelector.popup", "authoritySelector.sheet", "authoritySelector.popup.open()", "authoritySelector.popup.close()"],
   ];
-  for (const [popup, open, close] of opens) {
+  for (const [popup, sheet, open, close] of opens) {
     await evalOn(app, "tokenNameField", open);
     let last = "";
     await app.waitFor(async () => {
-      const where = JSON.parse(await evalOn(app, "tokenNameField",
-        `(function () { var tokenApp = root; while (tokenApp.parent && tokenApp.objectName !== "tokenApp") tokenApp = tokenApp.parent; return ${POPUP_INSIDE(popup)} })()`));
+      const where = JSON.parse(await evalOn(app, "tokenNameField", POPUP_INSIDE(popup, sheet)));
       last = JSON.stringify(where);
-      if (!where.open || where.left < -1 || where.right > where.view + 1) throw new Error(last);
-    }, { timeout: 5000, interval: 250, description: `${popup} inside the view` });
+      if (!where.open || !where.sheet || where.left < -1 || where.right > where.window + 1) throw new Error(last);
+    }, { timeout: 5000, interval: 250, description: `${popup} a sheet inside the window` });
     await evalOn(app, "tokenNameField", close);
   }
 });
@@ -120,6 +135,23 @@ test("narrow width: the inspector fits a phone, its index and each kind of defin
   }
   if (!opened.has("fungible") || !opened.has("nonFungible"))
     throw new Error(`the index lacks a kind of definition: ${[...opened].join(", ")}`);
+});
+
+// Open in Inspect, as the Create page asks for it: the definition, with its details open.
+test("narrow width: Open in Inspect opens the definition's details", async (app) => {
+  const rows = (await app.findByProperty("objectName", "tokenDefinitionRow")).matches ?? [];
+  if (!rows.length) throw new Error("no definition in the index");
+  const id = (await app.inspector.send("evaluate", { objectId: rows[rows.length - 1].id, expression: "modelData.id" })).result;
+  await evalOn(app, "tokenManageStatus", "workbench.detailOpen = false");
+  await evalOn(app, "tokenApp", "navbar.currentIndex = 0");
+  await waitVisible(app, "tokenCreatePage");
+  await evalOn(app, "tokenNameField", `root.requestInspect(${JSON.stringify(id)})`);
+  await waitVisible(app, "tokenManagePage");
+  await app.waitFor(async () => {
+    const state = JSON.parse(await evalOn(app, "tokenManageStatus",
+      "JSON.stringify({ selected: root.selectedId, open: workbench.detailOpen })"));
+    if (state.selected !== id || state.open !== true) throw new Error(JSON.stringify(state));
+  }, { timeout: 5000, interval: 250, description: "the definition's details" });
 });
 
 test("narrow width: widened again, the cards are side by side", async (app) => {

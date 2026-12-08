@@ -40,6 +40,8 @@ logos_module(
         src/SwapConfirmation.cpp
         src/RegistryLoader.h
         src/RegistryLoader.cpp
+        src/LegacyData.h
+        src/LegacyData.cpp
     INCLUDE_DIRS
         src
     FIND_PACKAGES

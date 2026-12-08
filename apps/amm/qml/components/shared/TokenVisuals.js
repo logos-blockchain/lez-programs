@@ -22,3 +22,19 @@ function indexFor(symbol, count) {
 
     return hash % count;
 }
+
+// The WCAG relative luminance of a QML color (channels 0..1).
+function luminance(color) {
+    function channel(c) {
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+    return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+}
+
+// Of `light` and `dark`, the one that reads better on `background`.
+function readableOn(background, light, dark) {
+    var bg = luminance(background);
+    var onLight = (luminance(light) + 0.05) / (bg + 0.05);
+    var onDark = (bg + 0.05) / (luminance(dark) + 0.05);
+    return onLight >= onDark ? light : dark;
+}

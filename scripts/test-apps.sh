@@ -32,13 +32,6 @@ if [[ "${1:-}" != "--in-shell" ]]; then
       design_system_qml="${design_system_qml:+${design_system_qml}:}${design_system_src}/src/qml"
     done
   fi
-  IFS=: read -ra design_systems <<<"${design_system_qml}"
-  for dir in "${design_systems[@]}"; do
-    if [[ ! -f "${dir}/Logos/Theme/qmldir" ]]; then
-      echo "No Logos design system QML in '${dir}'" >&2
-      exit 1
-    fi
-  done
   exec nix develop "${repo_root}#app-tests" \
     -c env LOGOS_DESIGN_SYSTEM_QML="${design_system_qml}" "$0" --in-shell ${apps}
 fi
@@ -48,7 +41,15 @@ apps=" $* "
 cd "${repo_root}"
 qt_qml="$(dirname "$(dirname "$(command -v qmltestrunner)")")/lib/qt-6/qml"
 wallet_qml="${build_dir}/wallet/qml"
+# Checked here, not before `nix develop`: a /nix/store path the prefetch returns
+# may exist only inside Nix (a private store mount).
 IFS=: read -ra design_systems <<<"${LOGOS_DESIGN_SYSTEM_QML}"
+for dir in "${design_systems[@]}"; do
+  if [[ ! -f "${dir}/Logos/Theme/qmldir" ]]; then
+    echo "No Logos design system QML in '${dir}'" >&2
+    exit 1
+  fi
+done
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic
 use_design_system() {
   export QML_IMPORT_PATH="${wallet_qml}:$1:${qt_qml}"
@@ -56,8 +57,8 @@ use_design_system() {
 }
 use_design_system "${design_systems[0]}"
 
-# The AMM QML tests import the wallet's built QML module.
-if [[ "${apps}" == *" wallet "* || "${apps}" == *" amm "* ]]; then
+# The AMM and token QML tests import the wallet's built QML module.
+if [[ "${apps}" == *" wallet "* || "${apps}" == *" amm "* || "${apps}" == *" token "* ]]; then
   cmake -S apps/shared/wallet -B "${build_dir}/wallet" -G Ninja \
     -DLOGOS_WALLET_BUILD_ACCESS=OFF -DLOGOS_WALLET_BUILD_QML=ON -DBUILD_TESTING=ON
   cmake --build "${build_dir}/wallet"
@@ -98,7 +99,7 @@ for dir in "${design_systems[@]}"; do
   fi
   if [[ "${apps}" == *" token "* ]]; then
     run "token QML (${dir})" qmltestrunner -import "${qt_qml}" -import "${dir}" \
-      -input apps/token/tests/qml
+      -import "${wallet_qml}" -input apps/token/tests/qml
   fi
 done
 

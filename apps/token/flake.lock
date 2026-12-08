@@ -12284,6 +12284,7 @@
       },
       "original": {
         "owner": "logos-co",
+        "ref": "0.4.0",
         "repo": "logos-module-builder",
         "type": "github"
       }

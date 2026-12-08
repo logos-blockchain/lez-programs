@@ -180,13 +180,29 @@ Item {
             const password = findChild(dialog, "walletPasswordField")
             const confirmation = findChild(dialog, "walletConfirmPasswordField")
             const createButton = findChild(dialog, "createWalletButton")
+            // A screen reader names the text box that takes focus.
+            compare(password.textInput.Accessible.name, "Password")
+            compare(confirmation.textInput.Accessible.name, "Confirm password")
             verify(password && confirmation && createButton, "Wallet fields exist")
 
             password.text = "secret"
             confirmation.text = "different"
             mouseClick(createButton)
             compare(fixture.backend.createCalls, 0)
-            verify(dialog.errorText.length > 0)
+            compare(dialog.confirmError, "Passwords do not match.")
+            compare(dialog.errorText, "")
+
+            // A failure to create shows apart from the fields, not as theirs.
+            dialog.errorText = "Wallet could not be created: disk full"
+            const createError = findChild(dialog, "walletCreateError")
+            verify(createError)
+            verify(createError.shown)
+            compare(createError.message, dialog.errorText)
+            compare(dialog.passwordError, "")
+            // Trying again puts the old failure away, whatever the fields say.
+            mouseClick(createButton)
+            compare(dialog.confirmError, "Passwords do not match.")
+            verify(!createError.shown)
 
             confirmation.text = "secret"
             mouseClick(createButton)
@@ -217,6 +233,14 @@ Item {
             verify(cancelButton && cancelButton.visible, "Sync cancel button is visible")
             verify(fixture.control.syncProgressText.indexOf("100") >= 0)
             verify(fixture.control.syncProgressText.indexOf("500") >= 0)
+
+            // The control keeps its width as the numbers grow.
+            const width = fixture.control.implicitWidth
+            fixture.backend.syncCurrentBlock = 123456
+            fixture.backend.syncTargetBlock = 9876543
+            fixture.backend.syncRemainingBlocks = 9753087
+            verify(fixture.control.syncProgressText.indexOf("9876543") >= 0)
+            compare(fixture.control.implicitWidth, width)
 
             mouseClick(cancelButton)
             compare(fixture.backend.cancelCalls, 1)

@@ -11,6 +11,9 @@ LogosTextField {
 
     property bool mono: false
     property int inputMethodHints: Qt.ImhNone
+    // What a screen reader says on the text box, which is what takes focus: by
+    // default the name LogosFormField gives this field (its label).
+    property string accessibleName: root.Accessible.name
 
     signal textEdited()
 
@@ -18,6 +21,8 @@ LogosTextField {
     textInput.font.family: root.mono ? Theme.typography.mono : Theme.typography.publicSans
     textInput.inputMethodHints: root.inputMethodHints
     textInput.selectByMouse: true
+    textInput.Accessible.name: root.accessibleName
+    textInput.Accessible.description: root.Accessible.description
 
     Connections {
         target: root.textInput

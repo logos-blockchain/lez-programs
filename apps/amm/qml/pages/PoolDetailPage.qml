@@ -473,15 +473,19 @@ Item {
                 }
 
                 // ── Header: pair, fee tier, actions ──────────────────────────
-                // The actions sit beside the pair while it keeps its room, under it otherwise.
+                // The actions sit beside the pair while its whole line fits, under it otherwise.
                 LogosItemLayout {
+                    objectName: "poolDetailHeader"
                     Layout.fillWidth: true
                     spacing: Theme.spacing.large
+                    minimumContentWidth: pairRow.implicitWidth
 
                     ColumnLayout {
                         spacing: Theme.spacing.small
 
                         RowLayout {
+                            id: pairRow
+
                             Layout.fillWidth: true
                             spacing: Theme.spacing.medium
 
@@ -729,7 +733,12 @@ Item {
                         }
 
                         // The pair stretches its cards to one height: the room left goes below.
-                        Item { Layout.fillHeight: true }
+                        // Stacked, there is none, and it would add a gap between the cards.
+                        Item {
+                            objectName: "poolDetailFiller"
+                            Layout.fillHeight: true
+                            visible: bodyPair.sideBySide
+                        }
                     }
 
                     side: ColumnLayout {
@@ -837,7 +846,12 @@ Item {
                         }
 
                         // The pair stretches its cards to one height: the room left goes below.
-                        Item { Layout.fillHeight: true }
+                        // Stacked, there is none, and it would add a gap between the cards.
+                        Item {
+                            objectName: "poolDetailFiller"
+                            Layout.fillHeight: true
+                            visible: bodyPair.sideBySide
+                        }
                     }
                 }
             }

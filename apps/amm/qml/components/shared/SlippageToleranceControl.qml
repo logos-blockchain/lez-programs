@@ -117,6 +117,7 @@ Item {
             LogosTextField {
                 id: customField
 
+                objectName: "slippageCustomField"
                 // Wide enough for "50.00", with its % after it.
                 implicitWidth: 2 * Theme.size.touchTarget
                 rightPadding: Theme.spacing.medium + percentSign.implicitWidth + Theme.spacing.tiny
@@ -129,10 +130,13 @@ Item {
                 textInput.inputMethodHints: Qt.ImhFormattedNumbersOnly
 
                 Accessible.name: qsTr("Custom slippage tolerance percent")
+                // The text box is what takes focus.
+                textInput.Accessible.name: customField.Accessible.name
 
+                // Focus is on the text box inside the field: it gives it up.
                 Keys.onEscapePressed: {
                     root.restoreCustomText();
-                    customField.focus = false;
+                    customField.textInput.focus = false;
                 }
 
                 Connections {

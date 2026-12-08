@@ -13,7 +13,10 @@ LogosDialog {
 
     property string walletHome: ""
     property string mnemonic: ""
+    // Why creating the wallet failed; the fields' own errors are apart.
     property string errorText: ""
+    property string passwordError: ""
+    property string confirmError: ""
     property bool busy: false
     property bool syncing: false
     property bool syncProgressKnown: false
@@ -29,14 +32,13 @@ LogosDialog {
     signal cancelSyncRequested()
 
     function tryCreate() {
-        if (passwordField.text.length === 0) {
-            root.errorText = qsTr("Password cannot be empty.")
-        } else if (passwordField.text !== confirmField.text) {
-            root.errorText = qsTr("Passwords do not match.")
-        } else {
-            root.errorText = ""
-            root.createRequested(passwordField.text)
-        }
+        root.errorText = ""
+        root.passwordError = passwordField.text.length === 0 ? qsTr("Password cannot be empty.") : ""
+        root.confirmError = root.passwordError.length === 0 && passwordField.text !== confirmField.text
+            ? qsTr("Passwords do not match.") : ""
+        if (root.passwordError.length > 0 || root.confirmError.length > 0)
+            return
+        root.createRequested(passwordField.text)
     }
 
     parent: Overlay.overlay
@@ -52,6 +54,8 @@ LogosDialog {
         confirmField.text = ""
         acknowledgement.checked = false
         root.errorText = ""
+        root.passwordError = ""
+        root.confirmError = ""
         root.mnemonic = ""
     }
     onOpened: passwordField.forceActiveFocus()
@@ -76,10 +80,13 @@ LogosDialog {
             LogosFormField {
                 Layout.fillWidth: true
                 label: qsTr("Password")
+                error: root.passwordError
 
                 LogosTextField {
                     id: passwordField
                     objectName: "walletPasswordField"
+                    textInput.Accessible.name: passwordField.Accessible.name
+                    textInput.Accessible.description: passwordField.Accessible.description
                     placeholderText: qsTr("Password")
                     echoMode: TextInput.Password
                     enabled: !root.busy
@@ -90,16 +97,26 @@ LogosDialog {
             LogosFormField {
                 Layout.fillWidth: true
                 label: qsTr("Confirm password")
-                error: root.errorText
+                error: root.confirmError
 
                 LogosTextField {
                     id: confirmField
                     objectName: "walletConfirmPasswordField"
+                    textInput.Accessible.name: confirmField.Accessible.name
+                    textInput.Accessible.description: confirmField.Accessible.description
                     placeholderText: qsTr("Confirm password")
                     echoMode: TextInput.Password
                     enabled: !root.busy
                     Keys.onReturnPressed: root.tryCreate()
                 }
+            }
+
+            LogosNotice {
+                objectName: "walletCreateError"
+                Layout.fillWidth: true
+                shown: root.errorText.length > 0
+                severity: LogosNotice.Error
+                message: root.errorText
             }
         }
 

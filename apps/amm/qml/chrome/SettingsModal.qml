@@ -66,6 +66,8 @@ LogosDialog {
             LogosTextField {
                 id: registryUrlField
                 objectName: "settingsRegistryUrlField"
+                textInput.Accessible.name: registryUrlField.Accessible.name
+                textInput.Accessible.description: registryUrlField.Accessible.description
                 text: root.backend ? (root.backend.registryUrl || "") : ""
                 placeholderText: qsTr("https://…/amm-registry.json")
             }

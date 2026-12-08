@@ -4327,6 +4327,7 @@
       },
       "original": {
         "owner": "logos-co",
+        "ref": "0.4.0",
         "repo": "logos-module-builder",
         "type": "github"
       }
@@ -18610,6 +18611,32 @@
         "owner": "logos-co",
         "repo": "logos-qt-mcp",
         "rev": "c87f6bd985a07ec2809081c8d0830108aa895819",
+        "type": "github"
+      },
+      "original": {
+        "owner": "logos-co",
+        "repo": "logos-qt-mcp",
+        "type": "github"
+      }
+    },
+    "logos-qt-mcp_11": {
+      "inputs": {
+        "logos-nix": [
+          "logos-module-builder",
+          "logos-nix"
+        ],
+        "nixpkgs": [
+          "logos-qt-mcp",
+          "logos-nix",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1791683907,
+        "narHash": "sha256-jMACIby1M0mswSppCnmX2jSNQnoQjdTq4UXoJIsL1Xk=",
+        "owner": "logos-co",
+        "repo": "logos-qt-mcp",
+        "rev": "89d1d498d37700ccdc864fe93cd98ec840f95ffb",
         "type": "github"
       },
       "original": {
@@ -33291,6 +33318,7 @@
         "flake-utils": "flake-utils",
         "lez_core": "lez_core",
         "logos-module-builder": "logos-module-builder_11",
+        "logos-qt-mcp": "logos-qt-mcp_11",
         "nixpkgs": "nixpkgs_465",
         "rust-overlay": "rust-overlay_5"
       }

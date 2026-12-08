@@ -103,10 +103,15 @@ Item {
             backend: root.ready ? root.backend : null
             runtime: logos
 
-            onRequestInspect: navbar.currentIndex = 1
+            onRequestInspect: function(definitionId) {
+                navbar.currentIndex = 1
+                managePage.inspect(definitionId)
+            }
         }
 
         ManagePage {
+            id: managePage
+
             anchors.fill: parent
             visible: navbar.currentIndex === 1
             store: tokenStore

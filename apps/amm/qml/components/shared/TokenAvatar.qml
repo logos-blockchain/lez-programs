@@ -26,7 +26,10 @@ Rectangle {
     LogosText {
         anchors.centerIn: parent
         text: TokenVisuals.letterFor(root.symbol)
-        color: Theme.palette.text
+        // A token's colour is the same in every theme, so its letter's is too.
+        color: root.symbol.length > 0
+            ? TokenVisuals.readableOn(root.color, Theme.colors.white, Theme.colors.gray850)
+            : Theme.palette.text
         font.pixelSize: root.size >= Theme.size.controlMedium ? Theme.typography.primaryText
                                                               : Theme.typography.secondaryText
         font.weight: Theme.typography.weightBold

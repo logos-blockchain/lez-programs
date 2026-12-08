@@ -95,6 +95,28 @@ Item {
             return { backend, runtime, store, page }
         }
 
+        // Open in Inspect: the submitted definition, with its details open, even
+        // when the search or the filter hid it.
+        function test_inspectOpensTheDefinitionsDetails() {
+            const fixture = createFixture()
+            fixture.store.setLiveDefinitions([record(tokenA, "Token A", "network")])
+            const pending = record(tokenBHex, "Token B", "pending")
+            pending.type = "nonFungible"
+            fixture.store.addDraft(pending)
+            findChild(fixture.page, "tokenSearchField").text = "Token A"
+            fixture.page.typeFilter = "fungible"
+            const workbench = findChild(fixture.page, "tokenWorkbench")
+            verify(workbench)
+            workbench.detailOpen = false
+
+            fixture.page.inspect(tokenBHex)
+            compare(fixture.page.selectedId, tokenBHex)
+            compare(fixture.page.selectedDefinition.name, "Token B")
+            compare(fixture.page.query, "")
+            compare(fixture.page.typeFilter, "all")
+            verify(workbench.detailOpen)
+        }
+
         function test_selectedPendingTokenStaysSelectedAfterConfirmation() {
             const fixture = createFixture()
             fixture.store.setLiveDefinitions([record(tokenA, "Token A", "network")])

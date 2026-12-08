@@ -134,8 +134,9 @@ private:
     QStringList loadCustomTokenIds() const;
     bool saveCustomTokenIds(const QStringList& ids) const;
     QString customTokenStorePath() const;
-    // Copies the custom tokens the ui-host backend kept, once, if there are none here.
-    void migrateLegacyCustomTokens();
+    // Copies the custom tokens and the registry cache the ui-host backend kept,
+    // once each, where there are none here yet.
+    void migrateLegacyData();
 
     // Handle for the amm_module core module (resolvePool / swapExactInput /
     // resolveTokens). The module wraps the amm_ffi brain and

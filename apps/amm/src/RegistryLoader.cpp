@@ -395,10 +395,12 @@ void RegistryLoader::saveDiskCache(const QString& url, const QByteArray& body) c
     file.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
 }
 
-QString RegistryLoader::cachePath()
+QString RegistryLoader::cachePath() const
 {
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-        + QStringLiteral("/amm-registry-cache.json");
+    const QString dir = !m_cacheDir.isEmpty()
+        ? m_cacheDir
+        : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return dir + QStringLiteral("/amm-registry-cache.json");
 }
 
 QNetworkAccessManager* RegistryLoader::nam()

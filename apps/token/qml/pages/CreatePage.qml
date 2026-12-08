@@ -30,7 +30,10 @@ Item {
     property bool accountBusy: false
     property int submissionSerial: 0
 
-    signal requestInspect()
+    // The definition the last submission created, for Open in Inspect.
+    property string submittedDefinitionId: ""
+
+    signal requestInspect(string definitionId)
 
     onVisibleChanged: {
         if (visible && !root.submitting && !root.prepared) {
@@ -330,6 +333,7 @@ Item {
 
             if (store && store.addDraft)
                 store.addDraft(draft);
+            root.submittedDefinitionId = draft.id;
 
             root.prepared = true;
             root.preparedMessage = transactionId.length > 0
@@ -523,6 +527,7 @@ Item {
                                 Field {
                                     id: nameField
 
+                                    accessibleName: qsTr("Token definition name")
                                     objectName: "tokenNameField"
                                     placeholderText: qsTr("Name stored on the definition")
                                     text: qsTr("New token")
@@ -587,6 +592,8 @@ Item {
                                     Field {
                                         id: externalAuthorityField
 
+                                        objectName: "tokenExternalAuthorityField"
+                                        accessibleName: qsTr("External mint authority account ID")
                                         mono: true
                                         placeholderText: qsTr("External authority account ID")
 
@@ -670,6 +677,8 @@ Item {
                                     Field {
                                         id: metadataUriField
 
+                                        objectName: "tokenMetadataUriField"
+                                        accessibleName: qsTr("Metadata URI")
                                         placeholderText: qsTr("data:application/json;base64,... or external URI")
 
                                         onTextEdited: root.clearDraftState()
@@ -683,6 +692,8 @@ Item {
                                     Field {
                                         id: creatorsField
 
+                                        objectName: "tokenCreatorsField"
+                                        accessibleName: qsTr("Metadata creators string")
                                         placeholderText: qsTr("Creator account or attribution string")
 
                                         onTextEdited: root.clearDraftState()
@@ -750,6 +761,7 @@ Item {
                                 Field {
                                     id: definitionTargetField
 
+                                    accessibleName: qsTr("Definition target account ID")
                                     objectName: "tokenDefinitionTargetField"
                                     mono: true
                                     placeholderText: qsTr("New authorized account ID")
@@ -767,6 +779,7 @@ Item {
                                 Field {
                                     id: holdingTargetField
 
+                                    accessibleName: root.isFungible ? qsTr("Initial fungible holding target account ID") : qsTr("NFT master holding target account ID")
                                     objectName: "tokenHoldingTargetField"
                                     mono: true
                                     placeholderText: qsTr("New authorized account ID")
@@ -785,6 +798,7 @@ Item {
                                 Field {
                                     id: metadataTargetField
 
+                                    accessibleName: qsTr("Metadata target account ID")
                                     objectName: "tokenMetadataTargetField"
                                     mono: true
                                     placeholderText: qsTr("New authorized account ID")
@@ -975,7 +989,7 @@ Item {
                                 visible: root.prepared
                                 Accessible.name: qsTr("Inspect token definition")
                                 text: qsTr("Open in Inspect")
-                                onClicked: root.requestInspect()
+                                onClicked: root.requestInspect(root.submittedDefinitionId)
                             }
 
                             LogosButton {

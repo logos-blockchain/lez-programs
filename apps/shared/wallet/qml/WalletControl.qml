@@ -278,6 +278,7 @@ Item {
         visible: root.synchronizing
         compact: true
         variant: LogosButton.Variant.Primary
+        implicitWidth: root.compactLayout ? implicitContentWidth + leftPadding + rightPadding : 220
         // Narrow, the strip along the bottom shows the progress.
         text: root.compactLayout ? qsTr("Cancel sync") : root.syncProgressText
         Accessible.name: qsTr("Cancel wallet synchronization")

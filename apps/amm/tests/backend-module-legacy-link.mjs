@@ -1,16 +1,19 @@
-// The old custom-token file is a symlink to a file outside the old backend's
-// folder: the backend neither copies nor follows it.
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+// The old custom-token and registry-cache files are symlinks to a file outside
+// the old backend's folder: the backend neither copies nor follows them.
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+// The old folder is AMM_UI_HOST_DATA_DIR, and no CUSTOM_TOKEN_CONFIG may turn the
+// copy off: see backend-module.mjs.
 const MARKER = "outside-the-old-folder";
-const dataHome = mkdtempSync(join(tmpdir(), "amm-link-"));
-process.env.XDG_DATA_HOME = dataHome;
+const uiHostDir = mkdtempSync(join(tmpdir(), "amm-link-"));
+process.env.AMM_UI_HOST_DATA_DIR = uiHostDir;
+delete process.env.CUSTOM_TOKEN_CONFIG;
 const outside = join(mkdtempSync(join(tmpdir(), "amm-outside-")), "tokens.json");
 writeFileSync(outside, JSON.stringify([MARKER]));
-mkdirSync(join(dataHome, "Logos", "ui-host"), { recursive: true });
-symlinkSync(outside, join(dataHome, "Logos", "ui-host", "amm-custom-tokens.json"));
+symlinkSync(outside, join(uiHostDir, "amm-custom-tokens.json"));
+symlinkSync(outside, join(uiHostDir, "amm-registry-cache.json"));
 
 const root = process.env.LOGOS_QT_MCP || new URL("../result-mcp", import.meta.url).pathname;
 const { test, run } = await import(resolve(root, "test-framework/framework.mjs"));

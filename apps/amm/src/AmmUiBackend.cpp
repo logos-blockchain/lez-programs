@@ -12,10 +12,10 @@
 #include <QJsonValue>
 #include <QPointer>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QTimer>
 
 #include "LogosWalletProvider.h"
+#include "LegacyData.h"
 #include "RegistryLoader.h"
 #include "SwapConfirmation.h"
 #include "WalletController.h"
@@ -47,7 +47,10 @@ void AmmUiBackend::onContextReady()
     m_logos = &modules();
     m_wallet = std::make_unique<LogosWalletProvider>(m_logos);
     m_walletController = std::make_unique<WalletController>(*m_wallet, QStringLiteral("AmmUI"));
-    migrateLegacyCustomTokens();
+    const QString data = QString::fromStdString(instancePersistencePath());
+    if (!data.isEmpty())
+        m_registry->setCacheDir(data);
+    migrateLegacyData();
 
     // Whenever the known-tokens / known-pools snapshot refreshes: adopt the active
     // network's AMM program id on the module (empty ⇒ falls back to AMM_PROGRAM_ID)
@@ -508,9 +511,8 @@ QVariantMap AmmUiBackend::addCustomToken(QString tokenId)
 QString AmmUiBackend::customTokenStorePath() const
 {
     // A dedicated store path via CUSTOM_TOKEN_CONFIG (akin to the module's env-configured
-    // TOKENS_CONFIG). Otherwise per-user app data — but in a QML plugin with no
-    // QCoreApplication application name that can come back empty, so fall back to a fixed
-    // dot-dir under HOME. Persistence must never silently no-op on an empty path.
+    // TOKENS_CONFIG). Otherwise the module's data folder, or a fixed dot-dir under HOME
+    // when it has none. Persistence must never silently no-op on an empty path.
     const QByteArray env = qgetenv("CUSTOM_TOKEN_CONFIG");
     if (!env.isEmpty())
         return QString::fromLocal8Bit(env);
@@ -521,28 +523,17 @@ QString AmmUiBackend::customTokenStorePath() const
     return QDir(dir).filePath(QStringLiteral("amm-custom-tokens.json"));
 }
 
-void AmmUiBackend::migrateLegacyCustomTokens()
+void AmmUiBackend::migrateLegacyData()
 {
-    if (!qEnvironmentVariableIsEmpty("CUSTOM_TOKEN_CONFIG"))
+    const QString legacy = LegacyData::uiHostDir();
+    if (legacy.isEmpty())
         return;
-    // Where the ui-host backend kept them: that process's AppDataLocation,
-    // "Logos/ui-host" (the roaming folder on Windows).
-#ifdef Q_OS_WIN
-    const QString base = qEnvironmentVariable("APPDATA");
-#else
-    const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-#endif
-    if (base.isEmpty())
-        return;
-    const QString legacy = QDir(base).filePath(QStringLiteral("Logos/ui-host/amm-custom-tokens.json"));
-    const QString path = customTokenStorePath();
-    // Not through a link: only the file the old backend wrote.
-    if (QFile::exists(path) || !QFileInfo(legacy).isFile() || QFileInfo(legacy).isSymLink())
-        return;
-    // Copied, not moved: an older version still reads the old one.
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    if (!QFile::copy(legacy, path))
-        qWarning() << "amm_ui: could not copy the custom tokens from" << legacy;
+    if (qEnvironmentVariableIsEmpty("CUSTOM_TOKEN_CONFIG"))
+        LegacyData::copyOnce(QDir(legacy).filePath(QStringLiteral("amm-custom-tokens.json")),
+                             customTokenStorePath());
+    // The loader still checks the cached URL against the configured one.
+    LegacyData::copyOnce(QDir(legacy).filePath(QStringLiteral("amm-registry-cache.json")),
+                         m_registry->cachePath());
 }
 
 QStringList AmmUiBackend::loadCustomTokenIds() const

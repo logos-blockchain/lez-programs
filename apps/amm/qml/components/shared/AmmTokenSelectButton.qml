@@ -8,6 +8,8 @@ import Logos.Theme
 import Logos.Icons
 import Logos.Controls
 
+import "TokenVisuals.js" as TokenVisuals
+
 // A pill naming a token, with its avatar: opens the token picker.
 Button {
     id: root
@@ -42,7 +44,7 @@ Button {
             LogosText {
                 anchors.centerIn: parent
                 text: root.tokenLetter
-                color: Theme.palette.text
+                color: TokenVisuals.readableOn(root.tokenColor, Theme.colors.white, Theme.colors.gray850)
                 font.pixelSize: Theme.typography.secondaryText
                 font.weight: Theme.typography.weightBold
             }

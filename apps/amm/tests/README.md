@@ -83,10 +83,10 @@ LEE_WALLET_HOME_DIR=$(pwd)/apps/amm/tests/testnet/.wallet \
   node apps/amm/tests/faucet-swap.mjs # faucet-mint TKA to holder2, refresh, then swap
 ```
 
-Headless CI variant (no window, launches the app itself, pass/fail only):
+Headless variant (no window, launches the app in Basecamp itself, pass/fail only):
 
 ```bash
-nix build .#integration-test -L
+nix run .#amm-ui-tests
 ```
 
 ## Notes
