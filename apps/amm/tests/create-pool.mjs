@@ -21,10 +21,13 @@ const fwRoot =
   new URL("../result-mcp", import.meta.url).pathname;
 const { test, run } = await import(resolve(fwRoot, "test-framework/framework.mjs"));
 
+// What setup-amm-testnet.sh writes; screenshots go in its parent. `nix run
+// .#amm-ui-tests` runs a store copy of this file, and passes the checkout's directory.
+const TESTNET_DIR =
+  process.env.AMM_TESTNET_DIR || new URL("./testnet", import.meta.url).pathname;
+
 // The token config the app was launched with (same file the setup script writes).
-const TOKENS_CONFIG =
-  process.env.TOKENS_CONFIG ||
-  new URL("./testnet/amm-tokens.json", import.meta.url).pathname;
+const TOKENS_CONFIG = process.env.TOKENS_CONFIG || resolve(TESTNET_DIR, "amm-tokens.json");
 
 // --- small helpers (mirrors swap.mjs) --------------------------------------
 
@@ -94,7 +97,7 @@ async function selectAccount(app, selectorObjectName) {
 async function saveShot(app, name) {
   const shot = await ignore(() => app.screenshot());
   if (shot && shot.image) {
-    const path = new URL(`./${name}.png`, import.meta.url).pathname;
+    const path = resolve(TESTNET_DIR, "..", `${name}.png`);
     await writeFile(path, Buffer.from(shot.image, "base64"));
     console.log(`    screenshot -> ${path}`);
   }
