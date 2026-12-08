@@ -1,17 +1,25 @@
 // The backend runs as the core module amm_ui_backend ("backend": "module"):
 // it is loaded and restricted to this app, and the view is connected to it
 // (no wallet is configured, so nothing reaches lez_core here). Run with `nix run .#ui-tests`.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-// The custom tokens the ui-host backend kept, in that process's AppDataLocation.
-// Written before the app starts: the app inherits this environment.
+// The custom tokens and registry cache the ui-host backend kept, in a folder of
+// their own (AMM_UI_HOST_DATA_DIR: Qt reads the real one from a fixed place on
+// macOS). Written before the app starts: the app inherits this environment, so
+// it must not carry a CUSTOM_TOKEN_CONFIG, which turns the token copy off.
 const MARKER = "custom-token-kept-by-ui-host";
-const dataHome = mkdtempSync(join(tmpdir(), "amm-legacy-"));
-process.env.XDG_DATA_HOME = dataHome;
-mkdirSync(join(dataHome, "Logos", "ui-host"), { recursive: true });
-writeFileSync(join(dataHome, "Logos", "ui-host", "amm-custom-tokens.json"), JSON.stringify([MARKER]));
+const CACHE_MARKER = "registry-cached-by-ui-host";
+const uiHostDir = mkdtempSync(join(tmpdir(), "amm-legacy-"));
+process.env.AMM_UI_HOST_DATA_DIR = uiHostDir;
+delete process.env.CUSTOM_TOKEN_CONFIG;
+// A registry the backend can't reach, over any URL saved on this machine: a
+// fetched registry would overwrite the copied cache.
+process.env.AMM_REGISTRY_URL = "http://127.0.0.1:9/registry.json";
+writeFileSync(join(uiHostDir, "amm-custom-tokens.json"), JSON.stringify([MARKER]));
+writeFileSync(join(uiHostDir, "amm-registry-cache.json"),
+  JSON.stringify({ url: CACHE_MARKER, registry: { networks: [] } }));
 
 const root = process.env.LOGOS_QT_MCP || new URL("../result-mcp", import.meta.url).pathname;
 const { test, run } = await import(resolve(root, "test-framework/framework.mjs"));
@@ -64,19 +72,21 @@ test("backend module: no stopped panel", async (app) => {
   if (shown.length) throw new Error("the app's stopped panel is shown");
 });
 
-test("backend module: the custom tokens are copied into the module's data folder", async () => {
-  const walk = (dir) => {
-    for (const e of readdirSync(dir)) {
-      const p = join(dir, e);
-      if (statSync(p).isDirectory()) { const hit = walk(p); if (hit) return hit; }
-      else if (e === "amm-custom-tokens.json" && p.includes(BACKEND)) return p;
-    }
-    return null;
-  };
-  const copy = walk(join(process.env.BASECAMP_TEST_USER_DIR, "module_data"));
-  if (!copy) throw new Error(`no amm-custom-tokens.json in ${BACKEND}'s data folder`);
-  if (!readFileSync(copy, "utf8").includes(MARKER)) throw new Error(`${copy} is not the copied file`);
-});
+for (const [file, marker] of [["amm-custom-tokens.json", MARKER], ["amm-registry-cache.json", CACHE_MARKER]]) {
+  test(`backend module: ${file} is copied into the module's data folder`, async () => {
+    const walk = (dir) => {
+      for (const e of readdirSync(dir)) {
+        const p = join(dir, e);
+        if (statSync(p).isDirectory()) { const hit = walk(p); if (hit) return hit; }
+        else if (e === file && p.includes(BACKEND)) return p;
+      }
+      return null;
+    };
+    const copy = walk(join(process.env.BASECAMP_TEST_USER_DIR, "module_data"));
+    if (!copy) throw new Error(`no ${file} in ${BACKEND}'s data folder`);
+    if (!readFileSync(copy, "utf8").includes(marker)) throw new Error(`${copy} is not the copied file`);
+  });
+}
 
 // Two clients for one dependency each mint a token, and the dependency keeps
 // one per caller: the other's calls are refused.

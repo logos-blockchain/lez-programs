@@ -145,7 +145,8 @@ LogosDialog {
 
     function requestQuote() {
         root.quoteReady = false
-        if (!root.opened)
+        // Not `opened`: on a phone the sheet is still sliding in.
+        if (!root.visible)
             return
         quoteDebounce.restart()
     }

@@ -52,6 +52,15 @@ Item {
         return typed;
     }
 
+    // Shows one definition's details, clearing any search or filter that hides it.
+    function inspect(id, type) {
+        searchField.text = "";
+        root.typeFilter = "all";
+        root.select({ id: id, type: type });
+        root.ensureSelection();
+        workbench.detailOpen = true;
+    }
+
     function ensureSelection() {
         if (!store)
             return;
@@ -281,6 +290,7 @@ Item {
         LogosListDetail {
             id: workbench
 
+            objectName: "tokenWorkbench"
             Layout.fillWidth: true
             Layout.fillHeight: true
 

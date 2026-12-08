@@ -2,7 +2,7 @@
   description = "Logos Token QML UI — create and inspect Token Program assets";
 
   inputs = {
-    logos-module-builder.url = "github:logos-co/logos-module-builder";
+    logos-module-builder.url = "github:logos-co/logos-module-builder/0.4.0";
 
     # Shared C++ wallet access and Logos.Wallet QML sources.
     shared_wallet = {

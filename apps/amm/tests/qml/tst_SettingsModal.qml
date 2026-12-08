@@ -96,6 +96,9 @@ TestCase {
         }) })
         const field = item(fixture, "settingsRegistryUrlField")
         compare(field.text, "https://saved.example/registry.json")
+        // A screen reader names the text box that takes focus.
+        compare(field.textInput.Accessible.name, "Configured registry URL")
+        verify(field.textInput.Accessible.description.indexOf("Saved URL") === 0)
         verify(item(fixture, "settingsRegistryOverride").text.indexOf("AMM_REGISTRY_URL") >= 0)
         verify(item(fixture, "settingsRegistryEffectiveUrl").text.indexOf("https://environment.example/") >= 0)
         field.text = "https://new.example/registry.json"
