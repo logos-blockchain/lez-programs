@@ -1,6 +1,6 @@
 {
   "name": "oracle_module",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "core",
   "interface": "universal",
   "category": "oracle",
