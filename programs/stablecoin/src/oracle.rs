@@ -125,7 +125,7 @@ fn market_price(
     let collateral = parameters.collateral_definition_id;
     let pair = (quote.base_asset, quote.quote_asset);
     if pair != (stablecoin, collateral) && pair != (collateral, stablecoin) {
-        return Err("Market price oracle does not quote the stablecoin in collateral");
+        return Err("Market price oracle does not price the stablecoin/collateral pair");
     }
     let age = now
         .checked_sub(quote.timestamp)
@@ -274,11 +274,11 @@ mod tests {
         other_base.price.base_asset = OWNER;
         [
             (
-                "Market price oracle does not quote the stablecoin in collateral",
+                "Market price oracle does not price the stablecoin/collateral pair",
                 other_pair,
             ),
             (
-                "Market price oracle does not quote the stablecoin in collateral",
+                "Market price oracle does not price the stablecoin/collateral pair",
                 other_base,
             ),
             (
@@ -337,7 +337,7 @@ mod tests {
         price.price.quote_asset = OWNER;
         assert_eq!(
             market_price(&parameters(), &price.price, NOW),
-            Err("Market price oracle does not quote the stablecoin in collateral"),
+            Err("Market price oracle does not price the stablecoin/collateral pair"),
         );
         let price = price_reply(0, u64::MAX);
         assert_eq!(

@@ -1273,7 +1273,7 @@ Sent to the engine; no signature. Strict: every gate is a failure.
 5. **oracle → engine**: `PriceReply { price }` (delivered depth first, so before the
    assertion). The engine takes the parked `OraclePrice`, clearing `pending`, and applies the
    checks of §4.8, in order:
-   `"Market price oracle does not quote the stablecoin in collateral"`,
+   `"Market price oracle does not price the stablecoin/collateral pair"`,
    `"Market price oracle observation is dated in the future"`,
    `"Market price oracle observation is stale"`, `"Market price oracle reports zero price"`.
    Then the controller tick of §6.4 re-anchors `redemption`, and the engine emits
