@@ -4,8 +4,9 @@
 # token and NFT IDLs. Every step is checked on chain with `spel inspect`.
 #
 # e2e/run.sh starts a local sequencer and runs every suite against it. To run this one against
-# a sequencer of your own (LEZ v0.4.1; locally, `make run-sequencer-standalone` in the LEZ
-# checkout), with `spel` v0.8.1 or later, the LEZ `wallet` and jq on PATH:
+# a sequencer of your own (locally, `make run-sequencer-standalone` in the LEZ checkout), with
+# `spel`, the LEZ `wallet` and jq on PATH, at the versions
+# e2e/README.md names:
 #
 #   FEE_PAYER=<funded public account> LEE_WALLET_HOME_DIR=<wallet> e2e/suites/nft.sh
 #
@@ -78,7 +79,9 @@ fi
 echo "# Guardrails"
 refused "a token IDL doesn't decode an NFT actor" --idl "$repo_root/artifacts/token-idl.json" \
   inspect "$alice@nft"
+because "the 'token' IDL doesn't describe the 'nft' program"
 refused "a token message isn't sent to an NFT actor" --program token send --root "$alice@nft" \
   --signer "$alice" --dry-run -- transfer --to "$bob" --amount 1
+because "the root is on the 'nft' program but the IDL is 'token'"
 
 e2e_finish

@@ -18,6 +18,10 @@ e2e_init() {
   if [ "${1:-}" = --private ]; then private=1; shift; fi
   : "${FEE_PAYER:?set FEE_PAYER to a funded public account in the wallet}"
   : "${LEE_WALLET_HOME_DIR:?set LEE_WALLET_HOME_DIR to the wallet directory}"
+  [ -d "$LEE_WALLET_HOME_DIR" ] || { echo "no wallet directory $LEE_WALLET_HOME_DIR" >&2; exit 1; }
+  # Absolute: spel runs from the work dir.
+  LEE_WALLET_HOME_DIR="$(cd "$LEE_WALLET_HOME_DIR" && pwd)"
+  export LEE_WALLET_HOME_DIR
   step_timeout="${STEP_TIMEOUT:-300}"
   fee_budget="${PRIVATE_FEE_BUDGET:-1000000000}"
   if [ "$private" = 1 ] && [ "${RISC0_DEV_MODE:-}" != 1 ]; then
@@ -130,7 +134,8 @@ send_private() {
   run "$description" "$expected" spel_ "$@"
 }
 
-# refused <description> <spel args...>: spel itself must refuse before sending.
+# refused <description> <spel args...>: spel itself must refuse before sending. Follow it with
+# `because`, so that a crash or a typo doesn't pass for the refusal.
 refused() {
   local description="$1"
   shift
@@ -139,7 +144,7 @@ refused() {
 
 # because <reason>: the step just refused said why, in the program's words.
 because() {
-  if grep -qF "$1" "$log"; then pass "  ...because: $1"; else fail "  ...because: $1"; fi
+  if grep -qF -- "$1" "$log"; then pass "  ...because: $1"; else fail "  ...because: $1"; fi
 }
 
 # expect <description> <ACCOUNT@PROGRAM> <jq filter> <expected value>
@@ -215,6 +220,12 @@ pda() { "$examples/$1" "${@:2}" | sed -n 's/^base58: *//p'; }
 # The clock actor, clock_core::clock_actor(): a fixed account, holding state only under the
 # clock program, whose id changes between LEZ versions, so it is read from the chain.
 find_clock_actor() {
-  local account=4BdcjoXkq786TMWcBGGHqcxeLYMZmn17rL4eM9ZyRWNT
-  echo "$account@$(spel_ inspect "$account" 2>/dev/null | jq -r 'keys[0]')"
+  local account=4BdcjoXkq786TMWcBGGHqcxeLYMZmn17rL4eM9ZyRWNT programs
+  programs="$(spel_ inspect "$account" 2>"$log" | jq -r 'keys[]' 2>>"$log")" || programs=""
+  if [ -z "$programs" ] || [ "$(wc -l <<<"$programs")" -ne 1 ] || [ "$programs" = null ]; then
+    { echo "expected the clock account $account to hold state under one program, found:"
+      echo "${programs:-(none)}"; cat "$log"; } >&2
+    exit 1
+  fi
+  echo "$account@$programs"
 }

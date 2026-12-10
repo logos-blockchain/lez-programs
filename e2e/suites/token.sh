@@ -3,8 +3,9 @@
 # burn; refusals; the CLI guardrails. Every step is checked on chain with `spel inspect`.
 #
 # e2e/run.sh starts a local sequencer and runs every suite against it. To run this one against
-# a sequencer of your own (LEZ v0.4.1; locally, `make run-sequencer-standalone` in the LEZ
-# checkout), with `spel` v0.8.1 or later, the LEZ `wallet`, jq and openssl on PATH:
+# a sequencer of your own (locally, `make run-sequencer-standalone` in the LEZ checkout), with
+# `spel`, the LEZ `wallet`, jq and openssl on PATH, at the versions
+# e2e/README.md names:
 #
 #   FEE_PAYER=<funded public account> LEE_WALLET_HOME_DIR=<wallet> e2e/suites/token.sh
 #
@@ -67,7 +68,9 @@ if [ "$actors" = '["root","--actor"]' ]; then pass "dry run lists root and --act
 stranger="0x$(openssl rand -hex 32)"
 refused "a signer whose key the wallet lacks is rejected" --program token send --root "$alice" \
   --signer "$stranger" --dry-run -- transfer --to "$bob" --amount 1
+because "this wallet doesn't hold its signing key"
 refused "an unknown message field is rejected" --program token send --root "$alice" \
   --signer "$alice" --dry-run -- transfer --to "$bob" --amont 1
+because "--amont: unknown argument for 'transfer'"
 
 e2e_finish

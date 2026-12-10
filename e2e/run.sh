@@ -7,8 +7,9 @@
 #
 # The suites are e2e/suites/<suite>.sh; with none named, all of them run. Needs, besides what
 # e2e/lib/chain.sh lists: the guests of the programs the suites' `# Programs:` lines name
-# (`make build-programs`, or GUEST_DIR), `spel` v0.8.1 or later, jq, openssl and cargo on PATH. Each suite's output lands in
-# $WORK_DIR/logs/<suite>.log, next to the sequencer's.
+# (`make build-programs`, or GUEST_DIR), and `spel`, jq, openssl and cargo on PATH (e2e/README.md
+# says which versions). Each suite's output lands in $WORK_DIR/logs/<suite>.log, next to the
+# sequencer's.
 set -euo pipefail
 
 e2e_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -11,9 +11,9 @@
 # refuses them. Real proving takes tens of minutes per private call on a laptop.
 #
 # e2e/run.sh starts a local sequencer and runs every suite against it. To run this one against
-# a sequencer of your own (LEZ v0.4.1; locally, `make run-sequencer-standalone` in the LEZ
-# checkout, started with RISC0_DEV_MODE=1), with `spel` v0.8.1 or later, the LEZ `wallet` and
-# jq on PATH:
+# a sequencer of your own (locally, `make run-sequencer-standalone` in the LEZ checkout, started
+# with RISC0_DEV_MODE=1), with `spel`, the LEZ `wallet` and jq on PATH, at the versions
+# e2e/README.md names:
 #
 #   RISC0_DEV_MODE=1 FEE_PAYER=<funded public account> LEE_WALLET_HOME_DIR=<wallet> \
 #     e2e/suites/token-private.sh

@@ -17,8 +17,10 @@ In GitHub Actions the plan is also written to $GITHUB_OUTPUT and the step summar
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -85,7 +87,9 @@ def e2e(name):
         "name": name,
         "label": name.removesuffix("-private") + (" (private)" if name.endswith("-private") else ""),
         "programs": " ".join(programs),
-        "paths": ["e2e/run.sh", "e2e/lib/", f"e2e/suites/{name}.sh", *PROGRAM_SHARED]
+        # Whether the job sets up Rust: a suite that runs cargo lists it in its e2e_init line.
+        "cargo": bool(re.search(r"^e2e_init\b.*\bcargo\b", suite.read_text(), re.MULTILINE)),
+        "paths": ["e2e/run.sh", "e2e/lib/", "e2e/build-tools.sh", f"e2e/suites/{name}.sh", *PROGRAM_SHARED]
         + [path for p in programs for path in (f"programs/{p}/", f"artifacts/{p}-idl.json")],
     }
 
@@ -170,6 +174,12 @@ def check_coverage():
         sys.exit(f"No CI component for {missing}; add it to COMPONENTS in scripts/ci-plan.py")
 
 
+def e2e_pins():
+    """The LEZ and spel tags the e2e jobs build: those Cargo.toml pins lee_core and spel-attrs at."""
+    deps = tomllib.loads((REPO / "Cargo.toml").read_text())["workspace"]["dependencies"]
+    return {"e2e-lez": deps["lee_core"]["tag"], "e2e-spel": deps["spel-attrs"]["tag"]}
+
+
 def changed_files(base):
     out = subprocess.run(
         ["git", "diff", "--name-only", f"{base}...HEAD"],
@@ -215,6 +225,9 @@ def main():
         "modules": json.dumps(matrix("module")),
         "apps": json.dumps(matrix("app")),
         "e2e": json.dumps(matrix("e2e")),
+        # The guests the selected suites deploy, built once for all of them.
+        "e2e-programs": " ".join(dict.fromkeys(p for c in matrix("e2e") for p in c["programs"].split())),
+        **e2e_pins(),
     }
     singles = {c["name"] for c in selected if c["kind"] == "single"}
     for c in COMPONENTS:

@@ -8,6 +8,7 @@ The integration tests (`programs/integration_tests`) cover the same programs in 
 ```
 e2e/
   run.sh             # starts a local sequencer, deploys the programs, runs the suites
+  build-tools.sh     # builds the sequencer and wallet from LEZ, spel from spel
   lib/chain.sh       # the local chain: standalone sequencer, wallet, funded fee payer
   lib/common.sh      # what every suite shares: steps, checks, the tally
   suites/<suite>.sh  # one flow each; runnable on their own against any sequencer
@@ -24,18 +25,22 @@ Each suite is named after the program it tests, with `-private` for its private 
 | `token_mint_authority` | faucet claims into existing and fresh holdings, cooldown, refusals |
 | `token_mint_authority-private` | faucet claims by private claimants |
 
+## Versions
+
+The suites run against the LEZ and spel versions this repo builds against, which the workspace
+`Cargo.toml` pins: LEZ at the `lee_core` tag, spel at the `spel-attrs` tag. CI reads both from
+there.
+
 ## Running locally
 
-Needs Docker (for the guests), `spel` v0.8.1 or later, `jq`, `openssl` and `cargo`, and a
-[logos-execution-zone](https://github.com/logos-blockchain/logos-execution-zone) checkout at the
-tag `Cargo.toml` pins (`lee_core`), with its sequencer and wallet built:
+Needs Docker (for the guests), `jq`, `openssl` and `cargo`, and checkouts of
+[logos-execution-zone](https://github.com/logos-blockchain/logos-execution-zone) and
+[spel](https://github.com/logos-co/spel) at the tags `Cargo.toml` pins, built:
 
 ```bash
-# in the LEZ checkout
-cargo build --release --features standalone -p sequencer_service
-cargo build --release -p wallet
+e2e/build-tools.sh lez <LEZ checkout>     # its sequencer and wallet
+e2e/build-tools.sh spel <spel checkout>   # then put <spel checkout>/target/release on PATH
 
-# here
 make build-programs PROGRAMS="token nft token_mint_authority"
 LEZ_DIR=<LEZ checkout> make e2e                      # every suite
 LEZ_DIR=<LEZ checkout> make e2e SUITES="token nft"   # some
@@ -43,7 +48,9 @@ LEZ_DIR=<LEZ checkout> make e2e SUITES="token nft"   # some
 
 `run.sh` starts the sequencer on `127.0.0.1:3040` (stop any other one first) in RISC Zero dev
 mode, so private calls run their guests but fake their receipts. Everything it writes, logs
-included, goes to `WORK_DIR` (default `${TMPDIR:-/tmp}/lez-programs-e2e`), which it recreates.
+included, goes to `WORK_DIR`: by default a new `${TMPDIR:-/tmp}/lez-programs-e2e.XXXXXX` each
+run, which it prints. A `WORK_DIR` you set is emptied first, if it is empty or an earlier run's
+and that run has ended; it refuses any other.
 
 A suite also runs on its own against a sequencer you started, testnet included (the private
 suites need a dev-mode sequencer); each header says how. `<PROGRAM>_PROGRAM` (`TOKEN_PROGRAM`,
@@ -52,18 +59,22 @@ suites need a dev-mode sequencer); each header says how. `<PROGRAM>_PROGRAM` (`T
 
 ## CI
 
-Each suite is its own job, `E2E → <program>` or `E2E → <program> (private)`, which runs `run.sh <suite>` against its own
-sequencer and uploads `WORK_DIR/logs` when it fails. `scripts/ci-plan.py` picks the suites a PR
+Each suite is its own job, `E2E → <program>` or `E2E → <program> (private)`, which runs
+`run.sh <suite>` against its own sequencer and uploads `WORK_DIR/logs` when it fails. `scripts/ci-plan.py` picks the suites a PR
 touches: a change to the suite, to `e2e/lib/` or `run.sh`, to a program the suite deploys, or
-to a global file. `E2E → sequencer, wallet and spel` builds what the suites share once and
-caches it by tag: LEZ's sequencer and wallet at the `lee_core` tag in `Cargo.toml`, spel at the
-`spel-attrs` tag. A suite listed in `.github/known-broken.txt` as `e2e:<suite>` is skipped.
+to a global file. Three jobs build what the suites share once, in parallel:
+`E2E → sequencer and wallet` and `E2E → spel` run `build-tools.sh` at the pinned tags and cache
+the binaries by tag and by `build-tools.sh`'s hash; `E2E → guests` builds the guests every
+selected suite deploys and hands them to the suite jobs. A suite listed in
+`.github/known-broken.txt` as `e2e:<suite>` is skipped.
 
 ## Adding a suite
 
 Add `suites/<suite>.sh`: name the programs it deploys in a `# Programs: <program>...` header
-line, source `lib/common.sh`, call `e2e_init` (with `--private` for private calls), get each
-program with `program_address <program>`, use `send`/`send_private`/`expect`/`because`, and end
-with `e2e_finish`. Register it as `e2e("<suite>")` in `COMPONENTS` in `scripts/ci-plan.py` (the
-plan fails until you do). From the `# Programs:` line, `run.sh` knows what to deploy and CI knows
-which guests to build and which program changes rerun the suite.
+line, source `lib/common.sh`, call `e2e_init` (with `--private` for private calls, and the
+tools it needs, `cargo` included: CI sets up Rust only for suites that list it), get each
+program with `program_address <program>`, use `send`/`send_private`/`refused`/`expect`, with
+`because` after each refusal, and end with `e2e_finish`. Register it as `e2e("<suite>")` in
+`COMPONENTS` in `scripts/ci-plan.py` (the plan fails until you do). From the `# Programs:` line,
+`run.sh` knows what to deploy and CI knows which guests to build and which program changes rerun
+the suite.

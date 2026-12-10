@@ -24,6 +24,9 @@ jobs:
       benchmark: ${{ steps.plan.outputs.benchmark }}
       tools: ${{ steps.plan.outputs.tools }}
       e2e: ${{ steps.plan.outputs.e2e }}
+      e2e-programs: ${{ steps.plan.outputs.e2e-programs }}
+      e2e-lez: ${{ steps.plan.outputs.e2e-lez }}
+      e2e-spel: ${{ steps.plan.outputs.e2e-spel }}
       lez-core-version: ${{ steps.plan.outputs.lez-core-version }}
     steps:
       - uses: actions/checkout@v5
@@ -215,75 +218,99 @@ jobs:
         run: cargo test -p integration_tests
 
   # The spel suites in e2e/suites, one job per suite, each against its own local standalone
-  # sequencer, as spel's smoke test does. This job builds what they share once, keyed by the
-  # pins in Cargo.toml: LEZ's sequencer and wallet at the lee_core tag, spel at the spel-attrs
-  # tag.
-  e2e-toolchain:
-    name: E2E → sequencer, wallet and spel
+  # sequencer, as spel's smoke test does. The three jobs before them build what the suites
+  # share once, in parallel: LEZ's sequencer and wallet at the lee_core tag in Cargo.toml, spel
+  # at the spel-attrs tag, and the guests. The first two are cached by tag and by the hash of
+  # e2e/build-tools.sh, which builds them.
+  e2e-lez:
+    name: E2E → sequencer and wallet
     needs: plan
     if: needs.plan.outputs.e2e != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    outputs:
-      lez: ${{ steps.pins.outputs.lez }}
-      spel: ${{ steps.pins.outputs.spel }}
     steps:
       - uses: actions/checkout@v5
 
-      - name: Pinned LEZ and spel
-        id: pins
-        run: |
-          lez=$(sed -n 's/^lee_core = .*tag = "\([^"]*\)".*/\1/p' Cargo.toml)
-          spel=$(sed -n 's/^spel-attrs = .*tag = "\([^"]*\)".*/\1/p' Cargo.toml)
-          [ -n "$lez" ] || { echo "no LEZ tag on the lee_core line of Cargo.toml"; exit 1; }
-          [ -n "$spel" ] || { echo "no spel tag on the spel-attrs line of Cargo.toml"; exit 1; }
-          echo "lez=$lez" >> "$GITHUB_OUTPUT"
-          echo "spel=$spel" >> "$GITHUB_OUTPUT"
-
       - name: Cache the sequencer and wallet
-        id: lez-bins
+        id: cache
         uses: actions/cache@v4
         with:
           path: |
             /tmp/lez/target/release/sequencer_service
             /tmp/lez/target/release/wallet
-          key: ${{ runner.os }}-lez-bins-${{ steps.pins.outputs.lez }}
+          key: ${{ runner.os }}-lez-bins-${{ needs.plan.outputs.e2e-lez }}-${{ hashFiles('e2e/build-tools.sh') }}
 
-      - name: Cache spel
-        id: spel-bin
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/spel/bin/spel
-          key: ${{ runner.os }}-spel-${{ steps.pins.outputs.spel }}
-
-      # LEZ and spel each build with the toolchain their checkout's rust-toolchain.toml pins,
-      # which rustup installs on first use.
-      - if: steps.lez-bins.outputs.cache-hit != 'true' || steps.spel-bin.outputs.cache-hit != 'true'
-        uses: ./.github/actions/install-risc0
-
-      - name: Build the sequencer and wallet
-        if: steps.lez-bins.outputs.cache-hit != 'true'
+      - name: Clone LEZ
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           git init -q /tmp/lez
-          git -C /tmp/lez fetch -q --depth 1 https://github.com/logos-blockchain/logos-execution-zone.git "${{ steps.pins.outputs.lez }}"
+          git -C /tmp/lez fetch -q --depth 1 https://github.com/logos-blockchain/logos-execution-zone.git "${{ needs.plan.outputs.e2e-lez }}"
           git -C /tmp/lez checkout -q FETCH_HEAD
-          cd /tmp/lez
-          cargo build --release --features standalone -p sequencer_service
-          cargo build --release -p wallet
 
-      # From a checkout, not `cargo install --git`, which ignores spel's rust-toolchain.toml.
-      - name: Install spel
-        if: steps.spel-bin.outputs.cache-hit != 'true'
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/install-risc0
+        with:
+          lockfile: /tmp/lez/Cargo.lock
+
+      # With the toolchain LEZ's rust-toolchain.toml pins, which rustup installs on first use.
+      - name: Build the sequencer and wallet
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./e2e/build-tools.sh lez /tmp/lez
+
+  e2e-spel:
+    name: E2E → spel
+    needs: plan
+    if: needs.plan.outputs.e2e != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cache spel
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/spel/target/release/spel
+          key: ${{ runner.os }}-spel-${{ needs.plan.outputs.e2e-spel }}-${{ hashFiles('e2e/build-tools.sh') }}
+
+      - name: Clone spel
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           git init -q /tmp/spel
-          git -C /tmp/spel fetch -q --depth 1 https://github.com/logos-co/spel.git "${{ steps.pins.outputs.spel }}"
+          git -C /tmp/spel fetch -q --depth 1 https://github.com/logos-co/spel.git "${{ needs.plan.outputs.e2e-spel }}"
           git -C /tmp/spel checkout -q FETCH_HEAD
-          cd /tmp/spel
-          cargo install --locked --root ~/.local/spel --path spel-cli
+
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/install-risc0
+        with:
+          lockfile: /tmp/spel/Cargo.lock
+
+      # From a checkout, not `cargo install --git`, which ignores spel's rust-toolchain.toml.
+      - name: Build spel
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./e2e/build-tools.sh spel /tmp/spel
+
+  e2e-guests:
+    name: E2E → guests
+    needs: plan
+    if: needs.plan.outputs.e2e != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the guests
+        run: ./scripts/build-guests.sh ${{ needs.plan.outputs.e2e-programs }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-guests
+          path: target/guest/*.bin
+          if-no-files-found: error
+          retention-days: 1
 
   e2e:
     name: E2E → ${{ matrix.label }}
-    needs: [plan, e2e-toolchain]
+    needs: [plan, e2e-lez, e2e-spel, e2e-guests]
     if: needs.plan.outputs.e2e != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -295,17 +322,24 @@ jobs:
       RISC0_DEV_MODE: 1
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/install-risc0
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: e2e-${{ matrix.name }}
 
       # The sequencer and wallet configs come from the checkout.
       - name: Clone LEZ
         run: |
           git init -q /tmp/lez
-          git -C /tmp/lez fetch -q --depth 1 https://github.com/logos-blockchain/logos-execution-zone.git "${{ needs.e2e-toolchain.outputs.lez }}"
+          git -C /tmp/lez fetch -q --depth 1 https://github.com/logos-blockchain/logos-execution-zone.git "${{ needs.plan.outputs.e2e-lez }}"
           git -C /tmp/lez checkout -q FETCH_HEAD
+
+      # The sequencer runs the guests with LEZ's risc0-zkvm.
+      - uses: ./.github/actions/install-risc0
+        with:
+          lockfile: /tmp/lez/Cargo.lock
+
+      # Only for a suite that runs cargo (its e2e_init line lists it).
+      - if: matrix.cargo
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: e2e-${{ matrix.name }}
 
       - name: Restore the sequencer and wallet
         uses: actions/cache/restore@v4
@@ -313,21 +347,26 @@ jobs:
           path: |
             /tmp/lez/target/release/sequencer_service
             /tmp/lez/target/release/wallet
-          key: ${{ runner.os }}-lez-bins-${{ needs.e2e-toolchain.outputs.lez }}
+          key: ${{ runner.os }}-lez-bins-${{ needs.plan.outputs.e2e-lez }}-${{ hashFiles('e2e/build-tools.sh') }}
           fail-on-cache-miss: true
 
       - name: Restore spel
         uses: actions/cache/restore@v4
         with:
-          path: ~/.local/spel/bin/spel
-          key: ${{ runner.os }}-spel-${{ needs.e2e-toolchain.outputs.spel }}
+          path: /tmp/spel/target/release/spel
+          key: ${{ runner.os }}-spel-${{ needs.plan.outputs.e2e-spel }}-${{ hashFiles('e2e/build-tools.sh') }}
           fail-on-cache-miss: true
 
       - name: Put spel on PATH
-        run: echo "$HOME/.local/spel/bin" >> "$GITHUB_PATH"
+        run: |
+          mkdir -p ~/.local/bin
+          cp /tmp/spel/target/release/spel ~/.local/bin/
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Build the guests
-        run: ./scripts/build-guests.sh ${{ matrix.programs }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-guests
+          path: target/guest
 
       - name: Run the suite
         env:

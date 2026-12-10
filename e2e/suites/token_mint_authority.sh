@@ -6,8 +6,9 @@
 # token program. Every step is checked on chain with `spel inspect`.
 #
 # e2e/run.sh starts a local sequencer and runs every suite against it. To run this one against
-# a sequencer of your own (LEZ v0.4.1; locally, `make run-sequencer-standalone` in the LEZ
-# checkout), with `spel` v0.8.1 or later, the LEZ `wallet` and jq on PATH:
+# a sequencer of your own (locally, `make run-sequencer-standalone` in the LEZ checkout), with
+# `spel`, the LEZ `wallet` and jq on PATH, at the versions
+# e2e/README.md names:
 #
 #   FEE_PAYER=<funded public account> LEE_WALLET_HOME_DIR=<wallet> \
 #     e2e/suites/token_mint_authority.sh
@@ -83,7 +84,7 @@ expect_allowance() {
   local allowance
   allowance="$(pda faucet_allowance "$faucet_program" "$token_program" "$(id_of "$2")" \
     "$(id_of "$3")")"
-  expect "$1" "$allowance@token_mint_authority" '.Allowance.last_mint_ms > 0' true
+  expect "$1" "$allowance@token_mint_authority" '(.Allowance.last_mint_ms | tonumber) > 0' true
 }
 
 echo "# Setup"
