@@ -17,8 +17,10 @@ In GitHub Actions the plan is also written to $GITHUB_OUTPUT and the step summar
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -67,6 +69,31 @@ def app(name, *paths):
     return {"kind": "app", "name": name, "paths": [*paths, "scripts/test-apps.sh"]}
 
 
+def e2e(name):
+    """A suite in e2e/suites, named after the program it tests, with -private for its private
+    calls. Its `# Programs:` header line names the programs it deploys, whose guests the job
+    builds."""
+    suite = REPO / "e2e" / "suites" / f"{name}.sh"
+    programs = [
+        p
+        for line in suite.read_text().splitlines()
+        if line.startswith("# Programs: ")
+        for p in line.removeprefix("# Programs: ").split()
+    ]
+    if not programs:
+        sys.exit(f"{suite.relative_to(REPO)}: no '# Programs:' line")
+    return {
+        "kind": "e2e",
+        "name": name,
+        "label": name.removesuffix("-private") + (" (private)" if name.endswith("-private") else ""),
+        "programs": " ".join(programs),
+        # Whether the job sets up Rust: a suite that runs cargo lists it in its e2e_init line.
+        "cargo": bool(re.search(r"^e2e_init\b.*\bcargo\b", suite.read_text(), re.MULTILINE)),
+        "paths": ["e2e/run.sh", "e2e/lib/", "e2e/build-tools.sh", f"e2e/suites/{name}.sh", *PROGRAM_SHARED]
+        + [path for p in programs for path in (f"programs/{p}/", f"artifacts/{p}-idl.json")],
+    }
+
+
 COMPONENTS = [
     program("token"),
     program("nft"),
@@ -84,6 +111,12 @@ COMPONENTS = [
     app("wallet", "apps/shared/wallet/"),
     app("amm", "apps/amm/", "apps/shared/wallet/"),
     app("token", "apps/token/"),
+    e2e("token"),
+    e2e("token-private"),
+    e2e("nft"),
+    e2e("nft-private"),
+    e2e("token_mint_authority"),
+    e2e("token_mint_authority-private"),
     {
         "kind": "single",
         "name": "integration",
@@ -129,15 +162,22 @@ def read_known_broken():
 
 
 def check_coverage():
-    """Fails if a program or module directory has no component, so it can't go untested."""
+    """Fails if a program, module or e2e suite has no component, so it can't go untested."""
     registered = {(c["kind"], c["name"]) for c in COMPONENTS}
     found = {("program", p.parent.parent.parent.name) for p in REPO.glob("programs/*/methods/guest/Cargo.toml")}
     # The integration component covers its test guests.
     found.discard(("program", "integration_tests"))
     found |={("module", p.parent.parent.name) for p in REPO.glob("modules/*/ffi/Cargo.toml")}
+    found |= {("e2e", p.stem) for p in REPO.glob("e2e/suites/*.sh")}
     missing = sorted(f"{kind}:{name}" for kind, name in found - registered)
     if missing:
         sys.exit(f"No CI component for {missing}; add it to COMPONENTS in scripts/ci-plan.py")
+
+
+def e2e_pins():
+    """The LEZ and spel tags the e2e jobs build: those Cargo.toml pins lee_core and spel-attrs at."""
+    deps = tomllib.loads((REPO / "Cargo.toml").read_text())["workspace"]["dependencies"]
+    return {"e2e-lez": deps["lee_core"]["tag"], "e2e-spel": deps["spel-attrs"]["tag"]}
 
 
 def changed_files(base):
@@ -184,6 +224,10 @@ def main():
         "programs": json.dumps(matrix("program")),
         "modules": json.dumps(matrix("module")),
         "apps": json.dumps(matrix("app")),
+        "e2e": json.dumps(matrix("e2e")),
+        # The guests the selected suites deploy, built once for all of them.
+        "e2e-programs": " ".join(dict.fromkeys(p for c in matrix("e2e") for p in c["programs"].split())),
+        **e2e_pins(),
     }
     singles = {c["name"] for c in selected if c["kind"] == "single"}
     for c in COMPONENTS:
