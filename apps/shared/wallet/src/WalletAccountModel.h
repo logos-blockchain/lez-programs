@@ -25,7 +25,7 @@ public:
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    void replaceAccounts(const QVector<WalletAccount>& accounts);
+    void replaceAccounts(const QVector<WalletAccount>& accounts, const QString& minimumFeeBalance = QLatin1String(MIN_FEE_RESERVE));
     int count() const { return m_accounts.size(); }
 
 signals:

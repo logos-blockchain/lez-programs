@@ -37,10 +37,10 @@ std::vector<Operation> operations() {
     const auto transfer = plan({CONFIG, SIGNER}, {false, true}, transfer_bytes);
     const auto fees = plan({CONFIG, fee_account, HOLDING_A, SIGNER}, {false, false, false, true},
                            encoded(10, {{42, 16}}));
-    const auto observations = plan({CONFIG, POOL, tick, vault_b, clock},
-                                   {false, false, false, false, false}, encoded(2, {{2048, 8}}));
+    const auto observations = oraclePlan(plan({POOL, CONFIG, tick, vault_b, clock},
+                                   {false, false, false, false, false}, encoded(2, {{2048, 8}})), tick, vault_b);
     const auto price =
-        plan({CONFIG, POOL, vault_b, clock}, {false, false, false, false}, encoded(3, {{2048, 8}}));
+        oraclePlan(plan({POOL, CONFIG, vault_b, clock}, {false, false, false, false}, encoded(3, {{2048, 8}})), tick, vault_b);
     const std::vector<std::string> swap_accounts = {CONFIG,    POOL, vault_a, vault_b,    HOLDING_A,
                                                     HOLDING_B, tick, clock,   fee_account};
     const std::vector<bool> swap_signers = {false, false, false, false, true,
@@ -49,11 +49,12 @@ std::vector<Operation> operations() {
         plan(swap_accounts, swap_signers, encoded(7, {{4000000, 16}, {1, 16}, {deadline, 8}}));
     const auto swap_out = plan(swap_accounts, swap_signers,
                                encoded(8, {{9000000, 16}, {4000000, 16}, {deadline, 8}}));
-    const auto create =
+    auto create =
         plan({CONFIG, POOL, vault_a, vault_b, lp_definition, fee_account, HOLDING_B, HOLDING_A, LP,
               tick, clock},
              {false, false, false, false, false, false, true, true, true, false, false},
              encoded(4, {{9000000, 16}, {4000000, 16}, {deadline, 8}}));
+    create["poolId"] = POOL;
     const std::vector<std::string> liquidity_accounts = {
         CONFIG, POOL, vault_a, vault_b, lp_definition, HOLDING_A, HOLDING_B, LP, tick, clock};
     const auto add = plan(liquidity_accounts,
@@ -66,7 +67,9 @@ std::vector<Operation> operations() {
                            {false, false, false, false, false, false}, encoded(9, {}));
     const auto with_config = [](json fields) {
         fields["ammProgramId"] = PROGRAM;
-        fields["config"] = {{"id", CONFIG}, {"status", "ok"}, {"account", snapshot(configData())}};
+        auto account = snapshot(configData());
+        account["data"] = configData();
+        fields["config"] = {{"programId", PROGRAM}, {"id", CONFIG}, {"status", "ok"}, {"account", account}};
         return fields;
     };
     return {
@@ -183,7 +186,7 @@ LOGOS_TEST(all_transaction_methods_forward_plans_and_wallet_results) {
     }
 }
 
-LOGOS_TEST(all_transaction_methods_propagate_failures_and_reject_non_signing_payers) {
+LOGOS_TEST(all_transaction_methods_propagate_failures_and_reject_malformed_payers) {
     for (const auto& op : operations()) {
         MockFixture f;
         if (std::string(op.planner) == "amm_create_pool_plan")
@@ -193,7 +196,7 @@ LOGOS_TEST(all_transaction_methods_propagate_failures_and_reject_non_signing_pay
         LOGOS_ASSERT_TRUE(f.modules.lez_core.submissions.empty());
         ffi::success(op.planner, op.planned);
         auto bad_payer = request();
-        bad_payer["feePayerId"] = CONFIG;
+        bad_payer["feePayerId"] = "invalid!";
         assertFailure(op, op.invoke(f.module, bad_payer), "invalid_fee_payer");
         LOGOS_ASSERT_TRUE(f.modules.lez_core.submissions.empty());
         for (const auto& reply :
@@ -273,7 +276,7 @@ LOGOS_TEST(signer_can_pay_and_invalid_amounts_do_not_submit) {
     LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 1U);
 }
 
-LOGOS_TEST(base58_fee_payers_are_normalized_before_signer_checks) {
+LOGOS_TEST(base58_fee_payers_preserve_actor_signing_flags) {
     MockFixture f;
     std::vector<std::uint8_t> instruction(33, 0x99);
     instruction[0] = 1;
@@ -287,8 +290,9 @@ LOGOS_TEST(base58_fee_payers_are_normalized_before_signer_checks) {
     assertOk(f.module.transferOwnership(r));
     assertSubmission(f.modules.lez_core.submissions.back(), tx, SIGNER);
     r["feePayerId"] = "config-base58";
-    assertError(f.module.transferOwnership(r), "invalid_fee_payer");
-    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 2U);
+    assertOk(f.module.transferOwnership(r));
+    assertSubmission(f.modules.lez_core.submissions.back(), tx, CONFIG);
+    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 3U);
 }
 
 LOGOS_TEST(invalid_account_ids_do_not_reach_transaction_planning) {

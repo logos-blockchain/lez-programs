@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -11,6 +12,7 @@ enum class WalletFailure {
     WalletMissing,
     WalletUnavailable,
     OpenFailed,
+    WrongPassword,
     CreateFailed,
     SaveFailed,
     ReadFailed,
@@ -28,11 +30,14 @@ struct WalletPaths {
     // this path). It need not exist — the wallet starts from empty stats and
     // recalibrates; it just lives alongside config/storage in the wallet home.
     QString statistics;
+    QString password;
+    bool requirePasswordCheck = false;
 };
 
 struct WalletAccountRead {
     QString accountId;
     QString status = QStringLiteral("read_failed");
+    // Actor-wallet reads populate accountId, status and balanceHex.
     QString programOwner;
     QString balanceHex;
     QString nonceHex;
@@ -56,8 +61,8 @@ inline constexpr char MIN_FEE_RESERVE[] = "16000008";
 // Compares u128 decimal strings without narrowing them.
 bool balanceLess(QString left, QString right);
 
-// A public account whose balance covers MIN_FEE_RESERVE.
-bool canPayFees(const WalletAccount& account);
+// A public account whose balance covers the fee-payer selection floor.
+bool canPayFees(const WalletAccount& account, const QString& minimumBalance);
 
 struct WalletSyncProgress {
     bool known = false;
@@ -110,6 +115,10 @@ struct WalletTransaction {
     // Funded public wallet account paying the fee: a signer, or a separate
     // account that co-signs. Required; never a non-signing participant.
     QString feePayerId;
+    // Actor-model transactions carry a root mention and a program for each account mention.
+    quint64 rootMention = 0;
+    QStringList actorProgramIds;
+    QByteArray message;
 };
 
 struct WalletSubmission {

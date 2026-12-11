@@ -82,6 +82,7 @@ private slots:
     void exposesStableAccountModelRoles();
     void fakeProviderImplementsConsumerContract();
     void controllerOwnsUiWalletFlow();
+    void controllerLeavesEncryptedWalletLockedOnStartup();
     void controllerPreservesStatisticsPathForWalletLifecycle();
     void controllerRejectsDuplicateOpenWhileStarting();
     void controllerCanRetryAfterOpenFailure();
@@ -93,6 +94,7 @@ private slots:
     void controllerCreatesWalletBeforeAsyncSyncCompletes();
     void controllerStopsReachabilityChecksAfterDisconnect();
     void controllerSelectsFundedFeePayer();
+    void actorWalletSelectsBelowLegacyReserve();
 };
 
 void LogosWalletProviderTest::adoptsOpenWalletAndCachesSnapshots()
@@ -874,6 +876,35 @@ void LogosWalletProviderTest::controllerOwnsUiWalletFlow()
     settings.clear();
 }
 
+void LogosWalletProviderTest::controllerLeavesEncryptedWalletLockedOnStartup()
+{
+    const QString application = QStringLiteral("WalletPasswordStartupTest");
+    QSettings settings(QStringLiteral("Logos"), application);
+    settings.clear();
+    FakeWalletProvider provider;
+    provider.connectResult.failure = WalletFailure::WrongPassword;
+    WalletController controller(provider, application);
+    controller.start();
+    QTRY_COMPARE(provider.connectCalls, 1);
+    QCOMPARE(controller.state().syncStatus, QStringLiteral("closed"));
+    QVERIFY(controller.state().walletExists);
+    QVERIFY(controller.state().syncError.isEmpty());
+
+    QVERIFY(controller.open(QStringLiteral("incorrect")));
+    QCOMPARE(controller.state().syncStatus, QStringLiteral("closed"));
+    QCOMPARE(controller.state().syncError, QStringLiteral("wrong_password"));
+    QVERIFY(controller.state().walletExists);
+    QVERIFY(!controller.state().isWalletOpen);
+    QVERIFY(!controller.state().initialSync);
+
+    provider.connectResult.failure = WalletFailure::None;
+    QVERIFY(controller.open(QStringLiteral("correct")));
+    QCOMPARE(controller.state().syncStatus, QStringLiteral("ready"));
+    QVERIFY(controller.state().syncError.isEmpty());
+    QVERIFY(controller.state().isWalletOpen);
+    settings.clear();
+}
+
 void LogosWalletProviderTest::controllerPreservesStatisticsPathForWalletLifecycle()
 {
     QTemporaryDir directory;
@@ -1287,6 +1318,30 @@ void LogosWalletProviderTest::controllerSelectsFundedFeePayer()
     restarted.disconnect();
     QVERIFY(restarted.state().feePayerId.isEmpty());
 
+    settings.clear();
+}
+
+void LogosWalletProviderTest::actorWalletSelectsBelowLegacyReserve()
+{
+    const QString application = QStringLiteral("ActorWalletFeePayerTest");
+    QSettings settings(QStringLiteral("Logos"), application);
+    settings.clear();
+    FakeWalletProvider provider;
+    provider.connectResult.snapshot.accounts = {
+        { ACCOUNT_A, QStringLiteral("10000000"), true },
+        { ACCOUNT_B, QStringLiteral("0"), true },
+        { ACCOUNT_D, QStringLiteral("9000000000"), false },
+    };
+
+    WalletController controller(provider, application, QStringLiteral("1"));
+    QVERIFY(controller.open());
+    QCOMPARE(controller.state().feePayerId, ACCOUNT_A);
+    QVERIFY(controller.setFeePayer(ACCOUNT_A));
+    QVERIFY(!controller.setFeePayer(ACCOUNT_B));
+    QVERIFY(!controller.setFeePayer(ACCOUNT_D));
+    const auto* model = controller.accountModel();
+    QVERIFY(model->data(model->index(0), WalletAccountModel::CanPayFeesRole).toBool());
+    QVERIFY(!model->data(model->index(1), WalletAccountModel::CanPayFeesRole).toBool());
     settings.clear();
 }
 

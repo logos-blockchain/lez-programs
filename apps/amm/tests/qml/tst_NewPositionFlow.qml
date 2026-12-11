@@ -11,6 +11,18 @@ Item {
         id: backendComponent
         QtObject {
             property bool walletStateReady: true
+            property bool isWalletOpen: true
+            property int freshAccounts: 0
+            property var adds: []
+            property var addResult: ({ status: "error", error: "lp_initialization_failed" })
+            function createAccountPublic() {
+                ++freshAccounts
+                return "new-lp-" + freshAccounts
+            }
+            function addLiquidity(request) {
+                adds.push(request)
+                return addResult
+            }
             property var poolReply: ({})
             property int createQuotes: 0
             property int addQuotes: 0
@@ -71,6 +83,28 @@ Item {
             compare(flow.poolExists, data.exists)
             compare(flow.viewState.quote.code, data.quoteError)
             compare(flow.quoteLoading, false)
+        }
+
+        function test_freshLpAccountIsReusedWhenInitializationMustRetry() {
+            const backend = createTemporaryObject(backendComponent, scene)
+            const runtime = createTemporaryObject(runtimeComponent, scene)
+            const flow = createTemporaryObject(flowComponent, scene,
+                { backend: backend, runtime: runtime })
+            const snapshot = { request: { tokenAId: "a", tokenBId: "b", maxAmountA: "10", maxAmountB: "20" },
+                               holdingAId: "a-holding", holdingBId: "b-holding",
+                               createLpNew: true, lpDefinitionId: "lp-definition", minLp: "1" }
+
+            flow.confirm(snapshot)
+            compare(flow.viewState.errorCode, "lp_initialization_failed")
+            compare(backend.adds[0].initializeLpHolding, true)
+            compare(backend.adds[0].lpHoldingId, "new-lp-1")
+
+            backend.addResult = { status: "ok", transactionId: "deposit-hash" }
+            flow.confirm(snapshot)
+            compare(flow.transactionId, "deposit-hash")
+            compare(backend.freshAccounts, 1)
+            compare(backend.adds[1].lpHoldingId, "new-lp-1")
+            compare(flow.pendingLpHolding, null)
         }
 
         function test_occupiedAddressOnSubmission() {

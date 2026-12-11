@@ -43,10 +43,12 @@ QString toLocalPath(const QString& path)
 
 WalletController::WalletController(WalletProvider& wallet,
                                    QString settingsApplication,
+                                   QString minimumFeeBalance,
                                    QObject* parent)
     : QObject(parent),
       m_wallet(wallet),
       m_settingsApplication(std::move(settingsApplication)),
+      m_minimumFeeBalance(std::move(minimumFeeBalance)),
       m_accountModel(new WalletAccountModel(this)),
       m_network(new QNetworkAccessManager(this)),
       m_reachabilityTimer(new QTimer(this)),
@@ -104,10 +106,12 @@ void WalletController::openOnStartup()
 
     const QString config = defaultConfigPath();
     const QString storage = defaultStoragePath();
-    beginOpen(config, storage);
+    beginOpen(config, storage, {}, true);
 }
 
-bool WalletController::beginOpen(const QString& config, const QString& storage)
+bool WalletController::beginOpen(const QString& config, const QString& storage,
+                                 const QString& password, bool onStartup,
+                                 bool requirePasswordCheck)
 {
     if (m_state.isWalletOpen
         || m_state.syncStatus == QStringLiteral("opening")
@@ -137,16 +141,17 @@ bool WalletController::beginOpen(const QString& config, const QString& storage)
 
     const QString statistics = QFileInfo(config).absolutePath()
         + QStringLiteral("/statistics.json");
-    m_wallet.connectAsync({ config, storage, statistics },
-        [this, generation, config, storage](WalletSession session) {
+    m_wallet.connectAsync({ config, storage, statistics, password, requirePasswordCheck },
+        [this, generation, config, storage, onStartup](WalletSession session) {
             if (generation != m_operationGeneration)
                 return;
-            if (session.failure == WalletFailure::WalletMissing) {
+            const bool locked = session.failure == WalletFailure::WrongPassword;
+            if (session.failure == WalletFailure::WalletMissing || locked) {
                 m_state.isWalletOpen = false;
                 m_state.initialSync = false;
                 m_state.syncStatus = QStringLiteral("closed");
-                m_state.syncError.clear();
-                m_state.walletExists = false;
+                m_state.syncError = locked && !onStartup ? walletFailureCode(session.failure) : QString();
+                m_state.walletExists = locked;
                 emit stateChanged();
                 return;
             }
@@ -245,14 +250,14 @@ QString WalletController::createWallet(const QString& configPath,
     return creation.mnemonic;
 }
 
-bool WalletController::open()
+bool WalletController::open(const QString& password, bool requirePasswordCheck)
 {
     const QString config = m_state.configPath.isEmpty()
         ? defaultConfigPath() : m_state.configPath;
     const QString storage = m_state.storagePath.isEmpty()
         ? defaultStoragePath() : m_state.storagePath;
     QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, false);
-    return beginOpen(config, storage);
+    return beginOpen(config, storage, password, false, requirePasswordCheck);
 }
 
 void WalletController::cancelSync()
@@ -278,7 +283,7 @@ void WalletController::cancelSync()
     m_state.initialSync = false;
     m_state.syncStatus = QStringLiteral("error");
     m_state.syncError = QStringLiteral("sync_cancelled");
-    m_accountModel->replaceAccounts({});
+    m_accountModel->replaceAccounts({}, m_minimumFeeBalance);
     QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, true);
     emit stateChanged();
 }
@@ -302,7 +307,7 @@ void WalletController::disconnect()
     m_state.initialSync = false;
     m_state.syncStatus = QStringLiteral("closed");
     m_state.syncError.clear();
-    m_accountModel->replaceAccounts({});
+    m_accountModel->replaceAccounts({}, m_minimumFeeBalance);
     QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, true);
     emit stateChanged();
 }
@@ -386,7 +391,7 @@ bool WalletController::setFeePayer(const QString& accountId)
 {
     const QString id = accountId.trimmed().toLower();
     for (const WalletAccount& account : m_accounts) {
-        if (account.address.toLower() != id || !canPayFees(account))
+        if (account.address.toLower() != id || !canPayFees(account, m_minimumFeeBalance))
             continue;
         QSettings(SETTINGS_ORG, m_settingsApplication).setValue(FEE_PAYER_KEY, id);
         if (m_state.feePayerId != id) {
@@ -398,7 +403,7 @@ bool WalletController::setFeePayer(const QString& accountId)
     return false;
 }
 
-// Keeps the persisted choice while it covers the minimum fee reserve; otherwise
+// Keeps the persisted choice while it meets the fee-payer selection floor; otherwise
 // defaults to the best-funded public account, without persisting that default.
 void WalletController::selectFeePayer(const QVector<WalletAccount>& accounts)
 {
@@ -406,7 +411,7 @@ void WalletController::selectFeePayer(const QVector<WalletAccount>& accounts)
         .value(FEE_PAYER_KEY).toString();
     const WalletAccount* best = nullptr;
     for (const WalletAccount& account : accounts) {
-        if (!canPayFees(account))
+        if (!canPayFees(account, m_minimumFeeBalance))
             continue;
         if (account.address.toLower() == saved) {
             m_state.feePayerId = saved;
@@ -434,7 +439,7 @@ void WalletController::applySnapshot(const WalletSnapshot& snapshot, bool newSes
 
     m_accounts = snapshot.accounts;
     selectFeePayer(m_accounts);
-    m_accountModel->replaceAccounts(snapshot.accounts);
+    m_accountModel->replaceAccounts(snapshot.accounts, m_minimumFeeBalance);
     m_state.lastSyncedBlock = blockValue(snapshot.lastSyncedBlock);
     m_state.currentBlockHeight = blockValue(snapshot.currentBlockHeight);
     m_state.syncProgressKnown = false;
