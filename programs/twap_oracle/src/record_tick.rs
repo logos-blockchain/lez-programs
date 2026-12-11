@@ -16,9 +16,20 @@ use twap_oracle_core::{
 };
 
 use crate::{
-    assert_root, capacity, clock::read_clock, current_tick_state, min_interval, newest_index,
-    observations_actor, observations_state, write,
+    assert_root, capacity, clock::read_clock, current_tick_state, drop_future_entries,
+    min_interval, newest_index, observations_actor, observations_state, write,
 };
+
+/// What [`append`] did to the buffer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Appended {
+    /// An entry was appended with this clamped tick.
+    Recorded(i32),
+    /// Entries dated after `now` were dropped, and nothing was appended.
+    Reanchored,
+    /// Less than a sampling interval has passed: nothing changed.
+    Unchanged,
+}
 
 /// At the current-tick actor, as the root message.
 pub(crate) fn record_tick(input: &ReceiveInput, window_duration: u64) -> Response {
@@ -51,8 +62,10 @@ pub(crate) fn sample_tick(input: &ReceiveInput, from: Actor, tick: i32, now: u64
         from.account_id == observations.current_tick,
         "sender is not this window's current-tick actor"
     );
-    let Some(recorded) = append(&mut observations, tick, now) else {
-        return Response::keep_state();
+    let recorded = match append(&mut observations, tick, now) {
+        Appended::Recorded(recorded) => recorded,
+        Appended::Reanchored => return write(OracleState::PriceObservations(observations)),
+        Appended::Unchanged => return Response::keep_state(),
     };
     let event = Recorded {
         price_observations: input.receiver.account_id,
@@ -63,16 +76,22 @@ pub(crate) fn sample_tick(input: &ReceiveInput, from: Actor, tick: i32, now: u64
     write(OracleState::PriceObservations(observations)).event(event.to_program_event())
 }
 
-/// Appends `(now, cumulative + clamped_tick × elapsed)` and returns the clamped tick, or `None`
-/// when less than a sampling interval has passed since the newest entry.
-pub(crate) fn append(observations: &mut PriceObservations, tick: i32, now: u64) -> Option<i32> {
+/// Appends `(now, cumulative + clamped_tick × elapsed)` once a sampling interval has passed
+/// since the newest entry. Entries dated after `now` are dropped first, so a clock that steps
+/// back never stalls the feed.
+pub(crate) fn append(observations: &mut PriceObservations, tick: i32, now: u64) -> Appended {
+    let reanchored = drop_future_entries(observations, now);
     let newest = observations
         .entries
         .get(newest_index(observations))
         .expect("newest index is within bounds");
     let elapsed_ms = now.saturating_sub(newest.timestamp);
     if elapsed_ms < min_interval(observations.window_duration) {
-        return None;
+        return if reanchored {
+            Appended::Reanchored
+        } else {
+            Appended::Unchanged
+        };
     }
 
     // Integrate the clamped tick itself (not the delta), so a constant tick still accumulates.
@@ -105,7 +124,7 @@ pub(crate) fn append(observations: &mut PriceObservations, tick: i32, now: u64) 
         .checked_add(1)
         .expect("total_entries does not overflow");
     observations.last_recorded_tick = clamped_tick;
-    Some(clamped_tick)
+    Appended::Recorded(clamped_tick)
 }
 
 #[cfg(test)]
@@ -227,6 +246,31 @@ mod tests {
         }
 
         #[test]
+        fn a_future_entry_is_dropped_and_the_record_lands_at_now() {
+            let pre = observations_at(&[(1_000, 0), (u64::MAX, 7)], 0);
+            let response = sample_tick(&pre, 100, 3_000);
+            let expected = write(&observations_at(&[(1_000, 0), (3_000, 200_000)], 100)).event(
+                Recorded {
+                    price_observations: observations_id(),
+                    window_duration: WINDOW,
+                    timestamp: 3_000,
+                    tick: 100,
+                }
+                .to_program_event(),
+            );
+            assert_eq!(response, expected);
+        }
+
+        #[test]
+        fn a_re_anchor_below_the_sampling_interval_is_written_without_an_event() {
+            let pre = observations_at(&[(1_000, 0), (u64::MAX, 7)], 0);
+            assert_eq!(
+                sample_tick(&pre, 100, 1_500),
+                write(&observations_at(&[(1_000, 0)], 0))
+            );
+        }
+
+        #[test]
         #[should_panic(expected = "sender is not this window's current-tick actor")]
         fn another_current_tick_actor_cannot_inject_a_tick() {
             let _ = run(
@@ -288,7 +332,10 @@ mod tests {
     }
 
     mod append {
-        use crate::{record_tick::append, test_utils::*};
+        use crate::{
+            record_tick::{append, Appended},
+            test_utils::*,
+        };
 
         fn newest(observations: &PriceObservations) -> ObservationEntry {
             observations.entries[crate::newest_index(observations)].clone()
@@ -297,7 +344,10 @@ mod tests {
         #[test]
         fn the_cumulative_advances_by_tick_times_elapsed() {
             let mut observations = buffer(&[(1_000, 0)], 0);
-            assert_eq!(append(&mut observations, 100, 3_000), Some(100));
+            assert_eq!(
+                append(&mut observations, 100, 3_000),
+                Appended::Recorded(100)
+            );
             assert_eq!(
                 newest(&observations),
                 ObservationEntry {
@@ -349,7 +399,10 @@ mod tests {
                 "a full buffer writes slot 0 next"
             );
             let last = entries.last().unwrap().0;
-            assert_eq!(append(&mut observations, 7, last + 1_000), Some(7));
+            assert_eq!(
+                append(&mut observations, 7, last + 1_000),
+                Appended::Recorded(7)
+            );
             assert_eq!(observations.write_index, 1);
             assert_eq!(
                 observations.entries[0],
@@ -364,7 +417,10 @@ mod tests {
         #[test]
         fn exactly_one_interval_is_enough() {
             let mut observations = buffer(&[(1_000, 0)], 0);
-            assert_eq!(append(&mut observations, 1, 1_000 + MIN_INTERVAL), Some(1));
+            assert_eq!(
+                append(&mut observations, 1, 1_000 + MIN_INTERVAL),
+                Appended::Recorded(1)
+            );
         }
 
         #[test]
@@ -373,7 +429,7 @@ mod tests {
             let before = observations.clone();
             assert_eq!(
                 append(&mut observations, 5_000, 1_000 + MIN_INTERVAL - 1),
-                None
+                Appended::Unchanged
             );
             assert_eq!(observations, before, "last_recorded_tick unchanged too");
         }
@@ -382,14 +438,21 @@ mod tests {
         fn the_interval_is_floored_to_one_ms() {
             let mut observations = buffer(&[(1_000, 0)], 0);
             observations.window_duration = 1;
-            assert_eq!(append(&mut observations, 1, 1_000), None, "same timestamp");
-            assert_eq!(append(&mut observations, 1, 1_001), Some(1));
+            assert_eq!(
+                append(&mut observations, 1, 1_000),
+                Appended::Unchanged,
+                "same timestamp"
+            );
+            assert_eq!(append(&mut observations, 1, 1_001), Appended::Recorded(1));
         }
 
         #[test]
         fn a_small_delta_passes_through() {
             let mut observations = buffer(&[(1_000, 0)], 100);
-            assert_eq!(append(&mut observations, 150, 2_000), Some(150));
+            assert_eq!(
+                append(&mut observations, 150, 2_000),
+                Appended::Recorded(150)
+            );
         }
 
         #[test]
@@ -397,14 +460,17 @@ mod tests {
             let mut observations = buffer(&[(1_000, 0)], 0);
             assert_eq!(
                 append(&mut observations, MAX_TICK_DELTA, 2_000),
-                Some(MAX_TICK_DELTA)
+                Appended::Recorded(MAX_TICK_DELTA)
             );
         }
 
         #[test]
         fn large_deltas_are_clamped_both_ways() {
             let mut up = buffer(&[(1_000, 0)], 100);
-            assert_eq!(append(&mut up, 100_000, 2_000), Some(100 + MAX_TICK_DELTA));
+            assert_eq!(
+                append(&mut up, 100_000, 2_000),
+                Appended::Recorded(100 + MAX_TICK_DELTA)
+            );
             assert_eq!(up.last_recorded_tick, 100 + MAX_TICK_DELTA);
             assert_eq!(
                 newest(&up).tick_cumulative,
@@ -415,7 +481,7 @@ mod tests {
             let mut down = buffer(&[(1_000, 0)], -100);
             assert_eq!(
                 append(&mut down, -100_000, 2_000),
-                Some(-100 - MAX_TICK_DELTA)
+                Appended::Recorded(-100 - MAX_TICK_DELTA)
             );
         }
 
@@ -424,13 +490,107 @@ mod tests {
             let mut observations = buffer(&[(1_000, 0)], 0);
             assert_eq!(
                 append(&mut observations, 500_000, 2_000),
-                Some(MAX_TICK_DELTA)
+                Appended::Recorded(MAX_TICK_DELTA)
             );
-            assert_eq!(append(&mut observations, 0, 3_000), Some(0));
+            assert_eq!(append(&mut observations, 0, 3_000), Appended::Recorded(0));
             assert_eq!(
                 newest(&observations).tick_cumulative,
                 i64::from(MAX_TICK_DELTA) * 1_000,
                 "one interval at MAX_TICK_DELTA, then back to 0"
+            );
+        }
+
+        #[test]
+        fn a_clock_at_the_newest_entry_drops_nothing() {
+            let mut observations = buffer(&[(1_000, 0), (2_000, 0)], 0);
+            let before = observations.clone();
+            assert_eq!(append(&mut observations, 5, 2_000), Appended::Unchanged);
+            assert_eq!(observations, before);
+        }
+
+        #[test]
+        fn a_future_entry_is_dropped_and_the_record_lands_at_now() {
+            let mut observations = buffer(&[(1_000, 0), (2_000, 0), (u64::MAX, 9)], 0);
+            assert_eq!(append(&mut observations, 5, 3_000), Appended::Recorded(5));
+            assert_eq!(
+                observations,
+                buffer(&[(1_000, 0), (2_000, 0), (3_000, 5_000)], 5)
+            );
+        }
+
+        #[test]
+        fn every_entry_after_now_is_dropped() {
+            let mut observations = buffer(&[(1_000, 0), (2_000, 0), (10_000, 1), (20_000, 2)], 0);
+            assert_eq!(append(&mut observations, 5, 3_000), Appended::Recorded(5));
+            assert_eq!(
+                observations,
+                buffer(&[(1_000, 0), (2_000, 0), (3_000, 5_000)], 5)
+            );
+        }
+
+        #[test]
+        fn below_the_interval_the_re_anchor_alone_is_reported() {
+            let mut observations = buffer(&[(1_000, 0), (2_000, 0), (u64::MAX, 9)], 3);
+            assert_eq!(append(&mut observations, 5, 2_500), Appended::Reanchored);
+            assert_eq!(
+                observations,
+                buffer(&[(1_000, 0), (2_000, 0)], 3),
+                "dropped slot cleared, last_recorded_tick kept"
+            );
+        }
+
+        #[test]
+        fn a_buffer_entirely_after_now_restarts_at_now() {
+            let mut observations = buffer(&[(10_000, 0), (20_000, 7)], 42);
+            assert_eq!(append(&mut observations, 5, 3_000), Appended::Reanchored);
+            assert_eq!(observations, buffer(&[(3_000, 0)], 42));
+        }
+
+        #[test]
+        fn a_wrapped_buffer_is_compacted_oldest_first() {
+            let capacity = u64::from(OBSERVATIONS_CAPACITY);
+            // Slots 1.. hold 2_000.., slot 0 the newest: a future entry written after a wrap.
+            let entries: Vec<(u64, i64)> = (0..capacity).map(|i| (1_000 * (i + 1), 0)).collect();
+            let mut observations = buffer(&entries, 0);
+            observations.entries[0] = ObservationEntry {
+                timestamp: u64::MAX,
+                tick_cumulative: 9,
+            };
+            observations.write_index = 1;
+            observations.total_entries = capacity + 1;
+
+            let newest_kept = 1_000 * capacity;
+            assert_eq!(
+                append(&mut observations, 0, newest_kept + 1_000),
+                Appended::Recorded(0)
+            );
+            let mut kept: Vec<(u64, i64)> = entries.into_iter().skip(1).collect();
+            kept.push((newest_kept + 1_000, 0));
+            assert_eq!(observations, buffer(&kept, 0));
+            assert_eq!(observations.total_entries, capacity);
+            assert_eq!(observations.write_index, 0, "full again: slot 0 is next");
+        }
+
+        #[test]
+        fn the_twap_after_a_wrapped_re_anchor_spans_the_kept_entries() {
+            let capacity = u64::from(OBSERVATIONS_CAPACITY);
+            let entries: Vec<(u64, i64)> = (0..capacity)
+                .map(|i| (1_000 * (i + 1), 10 * 1_000 * i64::try_from(i).unwrap()))
+                .collect();
+            let mut observations = buffer(&entries, 10);
+            observations.entries[0] = ObservationEntry {
+                timestamp: u64::MAX,
+                tick_cumulative: i64::MAX,
+            };
+            observations.write_index = 1;
+            observations.total_entries = capacity + 1;
+
+            let now = 1_000 * capacity + 500;
+            assert_eq!(append(&mut observations, 10, now), Appended::Reanchored);
+            assert_eq!(
+                crate::publish_price::twap(&observations, 10, 0, now),
+                Some(10),
+                "slot 0 is the oldest kept entry, not the dropped one"
             );
         }
     }

@@ -473,6 +473,81 @@ fn a_stale_feed_is_refused() {
     );
 }
 
+/// A block stamped far in the future, but close enough that `elapsed × tick` still fits the
+/// cumulative, so a record at it is written.
+const FAR_FUTURE: u64 = T0 + 10 * 365 * 24 * 60 * 60 * 1_000;
+
+/// Opens a window, records at `T0 + 1_000`, then lets one block stamped `FAR_FUTURE` write an
+/// entry, and returns with the clock honest again at `T0 + 2_000`.
+fn with_a_future_entry(source: &Source) -> Chain {
+    let mut chain = Chain::with_window(source, ONE);
+    let t = source.current_tick();
+    chain.tick(T0 + 1_000);
+    chain.record(t).expect("the record succeeds");
+    chain.tick(FAR_FUTURE);
+    chain
+        .record(t)
+        .expect("the record at the future block succeeds");
+    assert_eq!(
+        newest(&chain.observations(observations_id(t))).0,
+        FAR_FUTURE
+    );
+    chain.tick(T0 + 2_000);
+    chain
+}
+
+#[test]
+fn after_a_clock_step_back_an_update_a_record_and_a_publish_all_succeed() {
+    let source = Source::new(1);
+    let mut chain = with_a_future_entry(&source);
+    let t = source.current_tick();
+
+    chain
+        .update(&source, tick_to_oracle_price(100))
+        .expect("the update succeeds");
+    assert_eq!(chain.current_tick(t).last_updated, T0 + 2_000);
+    let events = chain.record(t).expect("the record succeeds");
+    let observations = chain.observations(observations_id(t));
+    let tick = observations.last_recorded_tick;
+    assert_eq!(
+        newest(&observations),
+        (T0 + 2_000, i64::from(tick) * 1_000),
+        "the future entry is dropped and the record lands at now"
+    );
+    assert_eq!(observations.total_entries, 3);
+    assert_eq!(
+        events_of::<Recorded>(&events),
+        vec![Recorded {
+            price_observations: observations_id(t),
+            window_duration: WINDOW,
+            timestamp: T0 + 2_000,
+            tick,
+        }]
+    );
+
+    chain.publish(t).expect("the publish succeeds");
+    let price = chain.price(price_id(t));
+    assert_eq!(price.timestamp, T0 + 2_000);
+    // Tick 0 over [T0, T0 + 1000], then `tick` over [T0 + 1000, T0 + 2000].
+    assert_eq!(price.price, tick_to_oracle_price(tick.div_euclid(2)));
+}
+
+#[test]
+fn a_publish_after_a_clock_step_back_drops_the_future_entry() {
+    let source = Source::new(1);
+    let mut chain = with_a_future_entry(&source);
+    let t = source.current_tick();
+
+    chain.publish(t).expect("the publish succeeds");
+
+    let observations = chain.observations(observations_id(t));
+    assert_eq!(newest(&observations), (T0 + 1_000, 0), "written back");
+    assert_eq!(observations.total_entries, 2);
+    let price = chain.price(price_id(t));
+    assert_eq!(price.timestamp, T0 + 2_000);
+    assert_eq!(price.price, tick_to_oracle_price(0));
+}
+
 // ── Who may send what ────────────────────────────────────────────────────────────
 
 #[test]

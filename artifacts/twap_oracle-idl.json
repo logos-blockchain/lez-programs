@@ -344,7 +344,7 @@
         {
           "name": "total_entries",
           "type": "u64",
-          "docs": "Total entries ever appended (never resets; tells a partial buffer from a full one)."
+          "docs": "Entries appended since the buffer started; tells a partial buffer from a full one.\nDropping entries dated after the clock lowers it to the entries kept."
         },
         {
           "name": "last_recorded_tick",
