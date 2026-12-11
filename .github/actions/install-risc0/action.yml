@@ -1,18 +1,23 @@
 name: Install risc0
 description: Installs risc0 in the environment
+inputs:
+  lockfile:
+    description: The Cargo.lock whose risc0-zkvm version r0vm and cargo-risczero must match
+    default: Cargo.lock
 runs:
   using: "composite"
   steps:
     - name: Install risc0
       env:
         GITHUB_TOKEN: ${{ github.token }}
+        LOCKFILE: ${{ inputs.lockfile }}
       run: |
         curl -L https://risczero.com/install | bash
         rzup=/home/runner/.risc0/bin/rzup
         "$rzup" install
         # A bare install takes the latest release, but r0vm must match the host's risc0-zkvm.
-        version="$(awk '/^name = "risc0-zkvm"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
-        : "${version:?risc0-zkvm is not in Cargo.lock}"
+        version="$(awk '/^name = "risc0-zkvm"$/ { getline; gsub(/version = |"/, ""); print; exit }' "$LOCKFILE")"
+        : "${version:?risc0-zkvm is not in $LOCKFILE}"
         for component in r0vm cargo-risczero; do
           # --force: the bare install may already have this version once it is the latest.
           "$rzup" install --force "$component" "$version"

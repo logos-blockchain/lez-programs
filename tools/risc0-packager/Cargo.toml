@@ -5,8 +5,8 @@ edition = "2021"
 
 [dependencies]
 anyhow = "1"
-risc0-binfmt = "=3.0.4"
-risc0-build = "=3.0.5"
+risc0-binfmt = "=3.0.6"
+risc0-build = "=3.0.7"
 
 [lints]
 workspace = true

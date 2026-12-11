@@ -2,24 +2,76 @@
 name = "integration_tests"
 version = "0.1.0"
 edition = "2021"
+# Each program's test file returns as a target with its port to the actor model; until
+# then it stays in tests/ unbuilt.
+autotests = false
 
 [lints]
 workspace = true
 
+[[test]]
+name = "token"
+path = "tests/token.rs"
+
+[[test]]
+name = "token_private"
+path = "tests/token_private.rs"
+
+[[test]]
+name = "nft"
+path = "tests/nft.rs"
+
+[[test]]
+name = "nft_private"
+path = "tests/nft_private.rs"
+
+[[test]]
+name = "twap_oracle"
+path = "tests/twap_oracle.rs"
+
+[[test]]
+name = "token_mint_authority"
+path = "tests/token_mint_authority.rs"
+
+[[test]]
+name = "ata"
+path = "tests/ata.rs"
+
+[[test]]
+name = "amm"
+path = "tests/amm.rs"
+
+[[test]]
+name = "stablecoin"
+path = "tests/stablecoin.rs"
+
+[[test]]
+name = "stablecoin_cycles"
+path = "tests/stablecoin_cycles.rs"
+
 [dependencies]
+amm_core = { workspace = true }
+amm-methods = { path = "../amm/methods" }
+ata_core = { workspace = true }
+ata-methods = { path = "../ata/methods" }
+borsh = { workspace = true }
 lee = { workspace = true }
 lee_core = { workspace = true, features = ["host", "test_utils"] }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.5-rc2" }
-key_protocol = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.5-rc2" }
-amm_core = { workspace = true }
 token_core = { workspace = true }
-ata_core = { workspace = true }
-stablecoin_core = { workspace = true }
-twap_oracle_core = { workspace = true }
-token_mint_authority_core = { workspace = true }
 token-methods = { path = "../token/methods" }
-amm-methods = { path = "../amm/methods" }
-ata-methods = { path = "../ata/methods" }
-stablecoin-methods = { path = "../stablecoin/methods" }
+nft_core = { workspace = true }
+nft-methods = { path = "../nft/methods" }
+twap_oracle_core = { workspace = true }
 twap-oracle-methods = { path = "../twap_oracle/methods" }
+token_mint_authority_core = { workspace = true }
 token-mint-authority-methods = { path = "../token_mint_authority/methods" }
+stablecoin_core = { workspace = true }
+stablecoin-methods = { path = "../stablecoin/methods" }
+integration-test-methods = { path = "methods" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+# LEZ's system programs, prebuilt (`artifacts`): the tests deploy its clock.
+programs = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", features = ["artifacts"] }
+
+[dev-dependencies]
+# `MAX_GAS_EXEC`: the cap on a transaction's `gas_limit`, for the cycle measurements.
+fee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
