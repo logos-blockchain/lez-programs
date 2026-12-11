@@ -653,6 +653,21 @@ pub fn make_silent_oracle(world: &mut World) {
 /// clock's time, quoting the stablecoin (base) in collateral (quote): the price account then
 /// holds `price` (rounded to its tick) stamped now. Once per world.
 pub fn publish_price(world: &mut World, price: u128) {
+    publish_price_for_pair(
+        world,
+        price,
+        definition_id(world),
+        world.collateral_definition,
+    );
+}
+
+/// Opens the window with the given base and quote assets, in the order a pool supplies them.
+pub fn publish_price_for_pair(
+    world: &mut World,
+    price: u128,
+    base_asset: AccountId,
+    quote_asset: AccountId,
+) {
     let current_tick = current_tick_id();
     forward(
         world,
@@ -680,8 +695,8 @@ pub fn publish_price(world: &mut World, price: u128) {
         oracle_actor(world, current_tick),
         &twap_oracle_core::Message::CreatePriceAccounts {
             window_duration: WINDOW,
-            base_asset: definition_id(world),
-            quote_asset: world.collateral_definition,
+            base_asset,
+            quote_asset,
         },
         vec![],
         &window,

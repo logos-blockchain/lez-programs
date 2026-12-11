@@ -5,12 +5,15 @@
 //! strict (`hard`: an unusable price is a panic); `RefreshGlobals` is best-effort (an unusable
 //! price leaves the redemption state untouched).
 
+use std::num::NonZeroU128;
+
 use lee_core::{
     account::Actor,
     program::{ReceiveInput, Response, SyncMessage},
 };
 use stablecoin_core::{
     event::{RedemptionRateUpdated, StablecoinEvent as _},
+    math::{inverse_oracle_price_to_fixed_point, oracle_price_to_fixed_point},
     Engine, Internal, Pending, ProtocolParameters,
 };
 use twap_oracle_core::{OraclePrice, PriceReply, ReadPrice};
@@ -95,15 +98,11 @@ pub(crate) fn on_reply(input: &ReceiveInput) -> Response {
     };
     let reply: PriceReply =
         borsh::from_slice(&input.message).expect("market price oracle reply must decode");
-    match refusal(&engine.parameters, &reply.price, now) {
-        Some(reason) => assert!(!hard, "{reason}"),
-        None => {
-            engine.redemption = advance_redemption_price(
-                &engine.parameters,
-                &engine.redemption,
-                reply.price.price,
-                now,
-            );
+    match market_price(&engine.parameters, &reply.price, now) {
+        Err(reason) => assert!(!hard, "{reason}"),
+        Ok(price) => {
+            engine.redemption =
+                advance_redemption_price(&engine.parameters, &engine.redemption, price, now);
             let event = RedemptionRateUpdated {
                 redemption_price: engine.redemption.redemption_price_at_last_update,
                 redemption_rate_per_millisecond: engine.redemption.redemption_rate_per_millisecond,
@@ -116,23 +115,30 @@ pub(crate) fn on_reply(input: &ReceiveInput) -> Response {
     save_engine(engine)
 }
 
-/// Why `price` cannot drive the controller at `now`, if it cannot. Checked in order.
-fn refusal(parameters: &ProtocolParameters, price: &OraclePrice, now: u64) -> Option<&'static str> {
-    if price.base_asset != parameters.stablecoin_definition_id
-        || price.quote_asset != parameters.collateral_definition_id
-    {
-        return Some("Market price oracle does not quote the stablecoin in collateral");
+/// Validate the reply and return the fixed-point price in collateral per stablecoin.
+fn market_price(
+    parameters: &ProtocolParameters,
+    quote: &OraclePrice,
+    now: u64,
+) -> Result<u128, &'static str> {
+    let stablecoin = parameters.stablecoin_definition_id;
+    let collateral = parameters.collateral_definition_id;
+    let pair = (quote.base_asset, quote.quote_asset);
+    if pair != (stablecoin, collateral) && pair != (collateral, stablecoin) {
+        return Err("Market price oracle does not price the stablecoin/collateral pair");
     }
-    let Some(age) = now.checked_sub(price.timestamp) else {
-        return Some("Market price oracle observation is dated in the future");
-    };
+    let age = now
+        .checked_sub(quote.timestamp)
+        .ok_or("Market price oracle observation is dated in the future")?;
     if age > parameters.maximum_oracle_price_age_milliseconds {
-        return Some("Market price oracle observation is stale");
+        return Err("Market price oracle observation is stale");
     }
-    if price.price == 0 {
-        return Some("Market price oracle reports zero price");
+    let price = NonZeroU128::new(quote.price).ok_or("Market price oracle reports zero price")?;
+    if quote.base_asset == stablecoin {
+        Ok(oracle_price_to_fixed_point(price.get()))
+    } else {
+        Ok(inverse_oracle_price_to_fixed_point(price))
     }
-    None
 }
 
 #[cfg(test)]
@@ -168,8 +174,12 @@ mod tests {
             let StablecoinState::Engine(before) = waiting(hard) else {
                 unreachable!("`waiting` builds an engine");
             };
-            let expected =
-                advance_redemption_price(&before.parameters, &before.redemption, PRICE, NOW);
+            let expected = advance_redemption_price(
+                &before.parameters,
+                &before.redemption,
+                FIXED_POINT_ONE / 4,
+                NOW,
+            );
             assert_eq!(after.redemption, expected);
             assert!(after.redemption.redemption_rate_per_millisecond > FIXED_POINT_ONE);
             assert_eq!(after.pending, None);
@@ -183,6 +193,20 @@ mod tests {
                 }
                 .to_program_event()],
             );
+        }
+    }
+
+    fn reverse_pair(mut reply: PriceReply) -> PriceReply {
+        std::mem::swap(&mut reply.price.base_asset, &mut reply.price.quote_asset);
+        reply
+    }
+
+    #[test]
+    fn reciprocal_quotes_produce_the_same_controller_update() {
+        let direct = price_reply(1 << 63, NOW); // 0.5 collateral per stablecoin
+        let inverse = reverse_pair(price_reply(2 << 64, NOW)); // 2 stablecoins per collateral
+        for hard in [true, false] {
+            assert_eq!(reply(hard, &inverse), reply(hard, &direct));
         }
     }
 
@@ -248,13 +272,13 @@ mod tests {
         other_pair.price.quote_asset = OWNER;
         let mut other_base = price_reply(PRICE, NOW);
         other_base.price.base_asset = OWNER;
-        vec![
+        [
             (
-                "Market price oracle does not quote the stablecoin in collateral",
+                "Market price oracle does not price the stablecoin/collateral pair",
                 other_pair,
             ),
             (
-                "Market price oracle does not quote the stablecoin in collateral",
+                "Market price oracle does not price the stablecoin/collateral pair",
                 other_base,
             ),
             (
@@ -274,6 +298,9 @@ mod tests {
                 price_reply(0, NOW),
             ),
         ]
+        .into_iter()
+        .flat_map(|(reason, quote)| [(reason, quote.clone()), (reason, reverse_pair(quote))])
+        .collect()
     }
 
     #[test]
@@ -309,36 +336,39 @@ mod tests {
         let mut price = price_reply(0, u64::MAX);
         price.price.quote_asset = OWNER;
         assert_eq!(
-            refusal(&parameters(), &price.price, NOW),
-            Some("Market price oracle does not quote the stablecoin in collateral"),
+            market_price(&parameters(), &price.price, NOW),
+            Err("Market price oracle does not price the stablecoin/collateral pair"),
         );
         let price = price_reply(0, u64::MAX);
         assert_eq!(
-            refusal(&parameters(), &price.price, NOW),
-            Some("Market price oracle observation is dated in the future"),
+            market_price(&parameters(), &price.price, NOW),
+            Err("Market price oracle observation is dated in the future"),
         );
         let price = price_reply(0, 0);
         assert_eq!(
-            refusal(&parameters(), &price.price, NOW),
-            Some("Market price oracle observation is stale"),
+            market_price(&parameters(), &price.price, NOW),
+            Err("Market price oracle observation is stale"),
         );
     }
 
     #[test]
     fn the_age_boundary_is_inclusive() {
         let at_the_limit = price_reply(PRICE, NOW - 10_000);
-        assert_eq!(refusal(&parameters(), &at_the_limit.price, NOW), None);
+        assert_eq!(
+            market_price(&parameters(), &at_the_limit.price, NOW),
+            Ok(FIXED_POINT_ONE / 4)
+        );
         let response = reply(true, &at_the_limit);
         assert_eq!(saved_engine(&response).redemption.last_updated_at, NOW);
 
         let one_older = price_reply(PRICE, NOW - 10_001);
         assert_eq!(
-            refusal(&parameters(), &one_older.price, NOW),
-            Some("Market price oracle observation is stale"),
+            market_price(&parameters(), &one_older.price, NOW),
+            Err("Market price oracle observation is stale"),
         );
         assert_eq!(
-            refusal(&parameters(), &price_reply(PRICE, NOW).price, NOW),
-            None
+            market_price(&parameters(), &price_reply(PRICE, NOW).price, NOW),
+            Ok(FIXED_POINT_ONE / 4)
         );
     }
 
@@ -453,7 +483,7 @@ mod tests {
     #[test]
     fn a_market_below_the_redemption_price_drives_the_rate_above_one() {
         let after = advance(
-            1 << 62,
+            FIXED_POINT_ONE / 4,
             redemption(FIXED_POINT_ONE, 1_000),
             (FIXED_POINT_ONE.cast_signed(), 0),
         );
@@ -463,7 +493,7 @@ mod tests {
     #[test]
     fn a_market_above_the_redemption_price_drives_the_rate_below_one() {
         let after = advance(
-            1 << 65,
+            2 * FIXED_POINT_ONE,
             redemption(FIXED_POINT_ONE, 1_000),
             (FIXED_POINT_ONE.cast_signed(), 0),
         );
@@ -473,7 +503,7 @@ mod tests {
     #[test]
     fn a_market_at_the_redemption_price_leaves_the_rate_at_one() {
         let after = advance(
-            1 << 64,
+            FIXED_POINT_ONE,
             redemption(FIXED_POINT_ONE, 1_000),
             (FIXED_POINT_ONE.cast_signed(), 1),
         );
@@ -486,7 +516,7 @@ mod tests {
     fn the_projection_uses_the_old_rate() {
         let old_rate = FIXED_POINT_ONE + FIXED_POINT_ONE / 1_000_000;
         let after = advance(
-            1 << 62,
+            FIXED_POINT_ONE / 4,
             redemption(old_rate, 1_000),
             (FIXED_POINT_ONE.cast_signed(), 0),
         );
@@ -505,7 +535,7 @@ mod tests {
     fn a_projection_that_overflows_re_anchors_at_the_ceiling() {
         let rate = FIXED_POINT_ONE + FIXED_POINT_ONE / 100_000;
         let after = advance(
-            1 << 62,
+            FIXED_POINT_ONE / 4,
             redemption(rate, NOW - 86_400_000),
             (FIXED_POINT_ONE.cast_signed(), 0),
         );
@@ -520,7 +550,7 @@ mod tests {
     fn a_projection_that_decays_to_zero_re_anchors_at_the_floor() {
         let rate = FIXED_POINT_ONE - FIXED_POINT_ONE / 100_000;
         let after = advance(
-            1 << 62,
+            FIXED_POINT_ONE / 4,
             redemption(rate, NOW - 86_400_000),
             (FIXED_POINT_ONE.cast_signed(), 0),
         );
@@ -535,7 +565,7 @@ mod tests {
     fn the_standing_integral_term_is_carried_when_the_gain_is_zero() {
         let mut state = redemption(FIXED_POINT_ONE, 1_000);
         state.controller_integral_term = 12_345_678;
-        let after = advance(1 << 62, state, (0, 0));
+        let after = advance(FIXED_POINT_ONE / 4, state, (0, 0));
         assert_eq!(after.controller_integral_term, 12_345_678);
     }
 }

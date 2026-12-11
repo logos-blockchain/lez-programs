@@ -7,10 +7,9 @@
 
 use lee_core::program::{ReceiveInput, Response};
 use stablecoin_core::{
-    bound_redemption_price,
-    controller::run_controller_tick,
-    math::{compute_current_redemption_price_wide, oracle_price_to_fixed_point},
-    ControllerOutput, Engine, Pending, ProtocolParameters, RedemptionPriceState,
+    bound_redemption_price, controller::run_controller_tick,
+    math::compute_current_redemption_price_wide, ControllerOutput, Engine, Pending,
+    ProtocolParameters, RedemptionPriceState,
 };
 
 use crate::{clock, engine_state, oracle};
@@ -41,16 +40,16 @@ pub(crate) fn interval_is_due(engine: &Engine, now: u64) -> bool {
 /// Project the redemption price to `now`, run one controller tick against the oracle's market
 /// price, and return the re-anchored state.
 ///
-/// `oracle_price` is the raw `Q64.64` price; it is converted to the redemption price's
-/// fixed-point scale before the tick. The projection deliberately runs BEFORE the tick and uses
-/// the OLD rate; the tick then produces the NEW rate that later reads compound against.
+/// `market_price` is fixed-point collateral per stablecoin. The projection deliberately runs BEFORE
+/// the tick and uses the OLD rate; the tick then produces the NEW rate that later reads compound
+/// against.
 ///
 /// The projection is computed in `U512` and clamped into the redemption-price bounds, so
 /// re-anchoring never panics on overflow.
 pub(crate) fn advance_redemption_price(
     parameters: &ProtocolParameters,
     redemption: &RedemptionPriceState,
-    oracle_price: u128,
+    market_price: u128,
     now: u64,
 ) -> RedemptionPriceState {
     let milliseconds_elapsed = now.saturating_sub(redemption.last_updated_at);
@@ -66,7 +65,7 @@ pub(crate) fn advance_redemption_price(
         controller_integral_term,
     } = run_controller_tick(
         current_price,
-        oracle_price_to_fixed_point(oracle_price),
+        market_price,
         redemption.controller_integral_term,
         parameters.controller_proportional_gain,
         parameters.controller_integral_gain,
