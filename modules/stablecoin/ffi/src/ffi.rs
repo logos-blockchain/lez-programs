@@ -91,6 +91,18 @@ fn encode_envelope(envelope: &Envelope) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
+/// Resolves an ambiguous empty wallet reply against the wallet's sequencer.
+///
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn stablecoin_read_public_account(
+    request_json: *const c_char,
+) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call(request_json, crate::public_account::read_public_account) }
+}
+
+#[unsafe(no_mangle)]
 /// Resolves the stablecoin program ID and derives all singleton account IDs.
 ///
 /// # Safety
@@ -101,7 +113,7 @@ pub unsafe extern "C" fn stablecoin_program_info(request_json: *const c_char) ->
 }
 
 #[unsafe(no_mangle)]
-/// Decodes and validates the singleton `ProtocolParameters` account.
+/// Reads protocol parameters from the engine actor.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -115,7 +127,7 @@ pub unsafe extern "C" fn stablecoin_decode_protocol_parameters(
 }
 
 #[unsafe(no_mangle)]
-/// Decodes and validates the singleton `StabilityFeeAccumulator` account.
+/// Reads the stored stability fee accumulator from the engine actor.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -132,7 +144,7 @@ pub unsafe extern "C" fn stablecoin_decode_stability_fee_accumulator(
 }
 
 #[unsafe(no_mangle)]
-/// Derives the position and collateral-vault account IDs for an owner and nonce.
+/// Resolves the owner's position actor and collateral vault.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -142,7 +154,7 @@ pub unsafe extern "C" fn stablecoin_position_info(request_json: *const c_char) -
 }
 
 #[unsafe(no_mangle)]
-/// Decodes and validates a stablecoin `Position` account.
+/// Decodes the owner's stablecoin position actor.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -152,7 +164,7 @@ pub unsafe extern "C" fn stablecoin_decode_position(request_json: *const c_char)
 }
 
 #[unsafe(no_mangle)]
-/// Decodes and validates the singleton `RedemptionPriceState` account.
+/// Reads stored redemption prices and controller state from the engine actor.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -166,7 +178,7 @@ pub unsafe extern "C" fn stablecoin_decode_redemption_price_state(
 }
 
 #[unsafe(no_mangle)]
-/// Validates stablecoin global accounts and projects their current values at `CLOCK_01`.
+/// Projects the engine state at the current LEZ clock timestamp.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -230,7 +242,7 @@ pub unsafe extern "C" fn stablecoin_refresh_globals_plan(
 }
 
 #[unsafe(no_mangle)]
-/// Builds the exact wallet submission plan for `InitializeProgram`.
+/// Builds the exact wallet submission plan for `Initialize`.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -252,7 +264,7 @@ pub unsafe extern "C" fn stablecoin_open_position_plan(request_json: *const c_ch
 }
 
 #[unsafe(no_mangle)]
-/// Derives a position and its collateral vault from owner and nonce.
+/// Resolves the owner's position and derives its collateral vault.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -433,7 +445,7 @@ pub unsafe extern "C" fn stablecoin_set_market_price_oracle_plan(
 }
 
 #[unsafe(no_mangle)]
-/// Builds the idempotent, current-authority plan for the unit `Freeze` instruction.
+/// Builds the idempotent, current-authority plan for the `Freeze` message.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -443,7 +455,7 @@ pub unsafe extern "C" fn stablecoin_freeze_plan(request_json: *const c_char) -> 
 }
 
 #[unsafe(no_mangle)]
-/// Builds the idempotent, current-authority plan for the unit `Unfreeze` instruction.
+/// Builds the idempotent, current-authority plan for the `Unfreeze` message.
 ///
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
@@ -547,27 +559,17 @@ mod tests {
     }
 
     #[test]
-    fn position_info_preserves_max_nonce_through_the_c_boundary() {
-        let request = match CString::new(format!(
-            r#"{{"stablecoinProgramId":"{}","ownerId":"{}","positionNonce":"{}"}}"#,
+    fn position_info_rejects_obsolete_nonce_at_the_c_boundary() {
+        let request = CString::new(format!(
+            r#"{{"stablecoinProgramId":"{}","ownerId":"{}","positionNonce":"1"}}"#,
             "11".repeat(32),
-            "2a".repeat(32),
-            u64::MAX,
-        )) {
-            Ok(value) => value,
-            Err(error) => panic!("{error}"),
+            "22".repeat(32)
+        ))
+        .unwrap();
+        // SAFETY: request is live and the operation returns an owned response.
+        unsafe {
+            assert_failure_response(stablecoin_position_info(request.as_ptr()), "bad_request")
         };
-        // SAFETY: request is a live NUL-terminated CString for this call.
-        let response = unsafe { stablecoin_position_info(request.as_ptr()) };
-        // SAFETY: response was returned by stablecoin_position_info and remains live.
-        let document = unsafe { take_response(response) };
-
-        assert_eq!(document["ok"], true);
-        assert_eq!(document["value"]["positionNonce"], u64::MAX.to_string());
-        assert!(document["value"]["positionId"].is_string());
-        assert!(document["value"]["positionIdHex"].is_string());
-        assert!(document["value"]["vaultId"].is_string());
-        assert!(document["value"]["vaultIdHex"].is_string());
     }
 
     #[test]
@@ -660,33 +662,6 @@ mod tests {
             // SAFETY: response came from stablecoin_open_position_plan and remains live.
             unsafe { assert_failure_response(response, "bad_request") };
         }
-    }
-
-    #[test]
-    fn deposit_collateral_rejects_float_amounts_and_preserves_decimal_strings() {
-        let not_found = serde_json::json!({
-            "id": "1111111111111111111111111111111111111111111111111111111111111111",
-            "status": "not_found"
-        });
-        let request = serde_json::json!({
-            "stablecoinProgramId": "1111111111111111111111111111111111111111111111111111111111111111",
-            "ownerId": "2222222222222222222222222222222222222222222222222222222222222222",
-            "positionNonce": "18446744073709551615",
-            "amount": 1.5,
-            "userCollateralHoldingId": "3333333333333333333333333333333333333333333333333333333333333333",
-            "position": not_found,
-            "vault": not_found,
-            "userCollateralHolding": not_found,
-            "protocolParameters": not_found
-        });
-        let request = match CString::new(request.to_string()) {
-            Ok(value) => value,
-            Err(error) => panic!("{error}"),
-        };
-        // SAFETY: request remains a live NUL-terminated string for this call.
-        let response = unsafe { stablecoin_deposit_collateral_plan(request.as_ptr()) };
-        // SAFETY: response came from stablecoin_deposit_collateral_plan and remains live.
-        unsafe { assert_failure_response(response, "invalid_numeric_value") };
     }
 
     #[test]

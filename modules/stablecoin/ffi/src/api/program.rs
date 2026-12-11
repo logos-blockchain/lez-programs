@@ -1,20 +1,19 @@
-use clock_core::CLOCK_01_PROGRAM_ACCOUNT_ID;
+use clock_core::clock_actor;
 use lee_core::{
-    account::AccountId,
+    account::{AccountId, Actor},
     program::{ProgramHeader, ProgramId, PROGRAM_LOADER_ACCOUNT_ID},
 };
+use program_loader_core::LoaderActorState;
 use risc0_binfmt::ProgramBinary;
 use serde_json::{json, Map, Value};
 use stablecoin_core::{
-    compute_protocol_parameters_pda, compute_redemption_price_state_pda,
-    compute_stability_fee_accumulator_pda, compute_stablecoin_definition_pda,
-    compute_stablecoin_master_holding_pda,
+    compute_engine_pda, compute_stablecoin_definition_pda, compute_surplus_holding_pda,
 };
 
 use super::{
     parse_stablecoin_program_id, ProgramInfoRequest, StablecoinApiError, StablecoinResult,
 };
-use crate::account::{account_id_hex, decode_account, AccountRead};
+use crate::account::{account_id_hex, AccountRead};
 
 /// Resolves the stablecoin program and its singleton PDAs.
 ///
@@ -47,12 +46,14 @@ pub fn program_info(request: ProgramInfoRequest) -> StablecoinResult {
     };
 
     let mut value = program_info_value(program_id);
-    value["imageIdHex"] = json!(image_id.map(account_id_hex).unwrap_or_default());
+    value["imageIdHex"] = json!(image_id
+        .map(|id| hex::encode(id.map(u32::to_le_bytes).concat()))
+        .unwrap_or_default());
     Ok(value)
 }
 
-/// A binary's ImageID, as the account-id bytes a `ProgramHeader` stores it in.
-fn image_id_from_binary(value: &str) -> Result<AccountId, StablecoinApiError> {
+/// The image ID computed from the deployable binary.
+fn image_id_from_binary(value: &str) -> Result<ProgramId, StablecoinApiError> {
     let bytes =
         hex::decode(value).map_err(|_| StablecoinApiError::new("invalid_program_binary"))?;
     let binary = ProgramBinary::decode(&bytes)
@@ -61,21 +62,21 @@ fn image_id_from_binary(value: &str) -> Result<AccountId, StablecoinApiError> {
         .compute_image_id()
         .map(Into::into)
         .map_err(|_| StablecoinApiError::new("invalid_program_binary"))?;
-    Ok(AccountId::from(image_id))
+    Ok(image_id)
 }
 
 /// The ImageID of the bytecode deployed at `program_id`, from its header account.
 fn deployed_image_id(
     header: &AccountRead,
     program_id: AccountId,
-) -> Result<AccountId, StablecoinApiError> {
+) -> Result<ProgramId, StablecoinApiError> {
     let unavailable = || StablecoinApiError::new("program_header_unavailable");
-    let (account_id, account) = decode_account(header).map_err(|_| unavailable())?;
-    if account_id != program_id || account.program_owner != PROGRAM_LOADER_ACCOUNT_ID {
-        return Err(unavailable());
-    }
-    let header = ProgramHeader::from_bytes(account.data.as_ref()).ok_or_else(unavailable)?;
-    Ok(AccountId::from(header.image_id))
+    let bytes = header
+        .state(Actor::new(program_id, PROGRAM_LOADER_ACCOUNT_ID))
+        .map_err(|_| unavailable())?;
+    Ok(ProgramHeader::from_loader_actor_state(&bytes)
+        .ok_or_else(unavailable)?
+        .image_id)
 }
 
 fn program_info_value(program_id: AccountId) -> Value {
@@ -83,21 +84,9 @@ fn program_info_value(program_id: AccountId) -> Value {
     insert_id(&mut result, "programId", "programIdHex", program_id);
     insert_id(
         &mut result,
-        "protocolParametersId",
-        "protocolParametersIdHex",
-        compute_protocol_parameters_pda(program_id),
-    );
-    insert_id(
-        &mut result,
-        "stabilityFeeAccumulatorId",
-        "stabilityFeeAccumulatorIdHex",
-        compute_stability_fee_accumulator_pda(program_id),
-    );
-    insert_id(
-        &mut result,
-        "redemptionPriceStateId",
-        "redemptionPriceStateIdHex",
-        compute_redemption_price_state_pda(program_id),
+        "engineId",
+        "engineIdHex",
+        compute_engine_pda(program_id),
     );
     insert_id(
         &mut result,
@@ -107,15 +96,15 @@ fn program_info_value(program_id: AccountId) -> Value {
     );
     insert_id(
         &mut result,
-        "stablecoinMasterHoldingId",
-        "stablecoinMasterHoldingIdHex",
-        compute_stablecoin_master_holding_pda(program_id),
+        "surplusHoldingId",
+        "surplusHoldingIdHex",
+        compute_surplus_holding_pda(program_id),
     );
     insert_id(
         &mut result,
         "clockId",
         "clockIdHex",
-        CLOCK_01_PROGRAM_ACCOUNT_ID,
+        clock_actor().account_id,
     );
     Value::Object(result)
 }

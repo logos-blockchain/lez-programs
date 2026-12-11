@@ -57,13 +57,6 @@ bool isZeroId(const std::string& value) {
            });
 }
 
-bool isAllZero(const std::string& value) {
-    return !value.empty()
-        && std::all_of(value.begin(), value.end(), [](char character) {
-               return character == '0';
-           });
-}
-
 std::string jsonString(const json& object, const char* key) {
     const auto field = object.find(key);
     return field != object.end() && field->is_string()
@@ -83,7 +76,7 @@ std::string normalizeAccountId(const std::string& value,
     if (normalized.empty()) return {};
 
     normalized = lowercase(base58_decoder(normalized));
-    return isHexLength(normalized, 64) && !isZeroId(normalized)
+    return isValidAccountIdHex(normalized)
         ? normalized
         : std::string();
 }
@@ -98,35 +91,24 @@ nlohmann::json publicAccountRead(const std::string& account_id,
     if (raw_response.empty()) return read;
 
     const json account = json::parse(raw_response, nullptr, false);
-    if (!account.is_object() || !account.contains("data") || !account["data"].is_string()) {
+    const auto nonce = jsonString(account, "nonce");
+    if (!account.is_object() || nonce.empty() || nonce.find_first_not_of("0123456789") != std::string::npos)
         return read;
+    const auto states = account.find("actor_states");
+    if (states == account.end() || !states->is_array()) return read;
+    std::set<std::string> programs;
+    for (const auto& state : *states) {
+        const auto program = jsonString(state, "program");
+        if (!isHexLength(program, 64) || lowercase(program) != program
+            || !programs.insert(program).second || !state.contains("data")
+            || !state.at("data").is_string() || !isEvenHex(jsonString(state, "data"))) return read;
     }
-
-    std::string owner = lowercase(jsonString(account, "program_owner"));
-    std::string balance = lowercase(jsonString(account, "balance"));
-    std::string nonce = lowercase(jsonString(account, "nonce"));
-    std::string data = lowercase(jsonString(account, "data"));
-    if (!isHexLength(owner, 64) || !isHexLength(balance, 32)
-        || !isHexLength(nonce, 32) || !isEvenHex(data)) {
-        return read;
-    }
-
-    if (isZeroId(owner) && isAllZero(balance) && isAllZero(nonce) && data.empty()) {
-        read["status"] = "not_found";
-        return read;
-    }
-
     read["status"] = "ok";
-    read["account"] = {
-        {"program_owner", std::move(owner)},
-        {"balance", std::move(balance)},
-        {"nonce", std::move(nonce)},
-        {"data", std::move(data)},
-    };
+    read["account"] = account;
     return read;
 }
 
-std::vector<std::uint8_t> jsonInstructionLeBytes(const nlohmann::json& input) {
+std::vector<std::uint8_t> messageBytes(const nlohmann::json& input) {
     std::vector<std::uint8_t> result;
     if (!input.is_array()) return result;
     result.reserve(input.size());
@@ -143,83 +125,62 @@ std::string stableFfiError(const std::string& error) {
     static const std::set<std::string> stable = {
         "account_read_failed",
         "admin_mismatch",
-        "invalid_debt_limits",
-        "debt_below_minimum",
-        "debt_ceiling_exceeded",
-        "total_debt_arithmetic_error",
-        "unsupported_account_schema",
-        "freeze_authority_mismatch",
-        "collateralization_ratio_out_of_band",
-        "controller_gains_out_of_band",
-        "timing_parameters_out_of_band",
-        "stability_fee_out_of_band",
-        "stability_fee_arithmetic_error",
+        "already_initialized",
         "backend_error",
         "bad_request",
+        "collateral_amount_overflow",
+        "collateralization_ratio_out_of_band",
         "config_missing",
+        "controller_gains_out_of_band",
+        "debt_below_minimum",
+        "debt_ceiling_exceeded",
+        "debt_pricing_arithmetic_error",
+        "freeze_authority_mismatch",
+        "health_arithmetic_overflow",
+        "health_projection_overflow",
+        "insufficient_collateral_balance",
+        "insufficient_stablecoin_balance",
+        "insufficient_vault_balance",
         "invalid_account_id",
         "invalid_clock",
         "invalid_collateral_definition",
+        "invalid_debt_limits",
+        "invalid_engine_data",
         "invalid_market_price_oracle",
-        "oracle_program_mismatch",
         "invalid_numeric_value",
         "invalid_position_data",
-        "invalid_program_binary",
-        "invalid_program_id",
-        "invalid_position_data",
         "invalid_position_vault",
-        "invalid_protocol_parameters_data",
-        "invalid_redemption_price_state_data",
-        "invalid_stability_fee_accumulator_data",
-        "invalid_stablecoin_name",
+        "invalid_program_binary",
         "invalid_stablecoin_definition",
-        "invalid_user_stablecoin_holding",
-        "insufficient_stablecoin_balance",
-        "stablecoin_definition_mismatch",
-        "repayment_arithmetic_error",
+        "invalid_stablecoin_mint_authority",
+        "invalid_stablecoin_name",
         "invalid_user_collateral_holding",
-        "insufficient_collateral_balance",
-        "collateral_amount_overflow",
-        "market_price_oracle_mismatch",
+        "invalid_user_stablecoin_holding",
+        "normalized_debt_overflow",
+        "not_initialized",
+        "oracle_asset_mismatch",
+        "oracle_future",
         "oracle_price_zero",
         "oracle_stale",
         "oracle_unavailable",
-        "oracle_asset_mismatch",
-        "position_nonce_mismatch",
-        "position_owner_mismatch",
-        "position_pda_mismatch",
-        "position_vault_mismatch",
+        "position_has_collateral",
+        "position_has_debt",
+        "position_not_found",
+        "position_undercollateralized",
         "program_binary_mismatch",
         "program_header_unavailable",
-        "protocol_parameters_pda_mismatch",
-        "position_pda_mismatch",
-        "position_not_found",
-        "position_has_debt",
-        "position_has_collateral",
-        "vault_not_empty",
-        "health_projection_overflow",
-        "oracle_future",
-        "debt_pricing_arithmetic_error",
-        "normalized_debt_overflow",
-        "stablecoin_supply_overflow",
-        "stablecoin_balance_overflow",
-        "invalid_stablecoin_mint_authority",
-        "withdraw_amount_exceeds_collateral",
-        "insufficient_vault_balance",
-        "position_undercollateralized",
-        "redemption_price_zero",
-        "health_arithmetic_overflow",
-        "position_owner_mismatch",
-        "position_nonce_mismatch",
-        "position_vault_mismatch",
-        "vault_pda_mismatch",
         "protocol_frozen",
         "rate_update_too_soon",
-        "redemption_price_state_pda_mismatch",
-        "stability_fee_accumulator_pda_mismatch",
-        "stablecoin_program_mismatch",
-        "collateral_definition_mismatch",
-        "token_program_mismatch",
+        "redemption_price_out_of_band",
+        "redemption_price_zero",
+        "repayment_arithmetic_error",
+        "stability_fee_arithmetic_error",
+        "stability_fee_out_of_band",
+        "stablecoin_balance_overflow",
+        "stablecoin_supply_overflow",
+        "timing_parameters_out_of_band",
+        "total_debt_arithmetic_error",
+        "withdraw_amount_exceeds_collateral",
     };
     return stable.find(error) == stable.end() ? std::string("backend_error") : error;
 }

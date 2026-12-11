@@ -125,26 +125,6 @@ bool hasString(const json& object, const char* key) {
     return field != object.end() && field->is_string();
 }
 
-bool hasUnsignedDecimalString(const json& object, const char* key) {
-    const std::string value = jsonString(object, key);
-    return !value.empty()
-        && std::all_of(value.begin(), value.end(), [](unsigned char character) {
-               return std::isdigit(character) != 0;
-           });
-}
-
-std::string canonicalUnsignedDecimal(const std::string& value) {
-    if (value.empty()
-        || !std::all_of(value.begin(), value.end(), [](unsigned char character) {
-               return std::isdigit(character) != 0;
-           })) {
-        return {};
-    }
-    const std::size_t first_nonzero = value.find_first_not_of('0');
-    return first_nonzero == std::string::npos ? std::string("0")
-                                              : value.substr(first_nonzero);
-}
-
 }  // namespace
 
 std::vector<std::uint8_t> StablecoinModuleImpl::loadStablecoinBinary() const {
@@ -211,16 +191,12 @@ nlohmann::json StablecoinModuleImpl::stablecoinProgramInfo(std::string& error) {
     static constexpr const char* required_fields[] = {
         "programId",
         "programIdHex",
-        "protocolParametersId",
-        "protocolParametersIdHex",
-        "stabilityFeeAccumulatorId",
-        "stabilityFeeAccumulatorIdHex",
-        "redemptionPriceStateId",
-        "redemptionPriceStateIdHex",
+        "engineId",
+        "engineIdHex",
         "stablecoinDefinitionId",
         "stablecoinDefinitionIdHex",
-        "stablecoinMasterHoldingId",
-        "stablecoinMasterHoldingIdHex",
+        "surplusHoldingId",
+        "surplusHoldingIdHex",
         "clockId",
         "clockIdHex",
     };
@@ -242,11 +218,6 @@ std::string StablecoinModuleImpl::normalizeAccountId(const std::string& id) {
         [this](const std::string& base58) {
             return modules().lez_core.account_id_from_base58(base58);
         });
-}
-
-bool StablecoinModuleImpl::requireWalletCaller(const std::string& caller_id,
-                                               std::string& error) {
-    return requireWalletSigners({caller_id}, error);
 }
 
 bool StablecoinModuleImpl::requireWalletSigners(
@@ -296,16 +267,16 @@ nlohmann::json StablecoinModuleImpl::readPublicAccount(const std::string& accoun
             "lez_core account read transport failure: " << call_error.code);
         return {{"id", account_id}, {"status", "backend_error"}};
     }
+    if (raw.empty()) {
+        // The wallet uses the same empty reply for a missing account and an RPC failure.
+        const auto sequencer = modules().lez_core.get_sequencer_addr();
+        if (!sequencer.empty()) {
+            const auto reply = callStablecoin(stablecoin_read_public_account,
+                                               {{"id", account_id}, {"sequencer", sequencer}});
+            if (reply.ok) return stablecoin_module::detail::publicAccountRead(account_id, reply.value.dump());
+        }
+    }
     return stablecoin_module::detail::publicAccountRead(account_id, raw);
-}
-
-bool StablecoinModuleImpl::requireUninitialized(const std::string& account_id,
-                                                std::string& error) {
-    const json read = readPublicAccount(account_id);
-    const std::string status = jsonString(read, "status");
-    if (status == "not_found") return true;
-    error = status == "ok" ? "already_initialized" : "account_read_failed";
-    return false;
 }
 
 LogosMap StablecoinModuleImpl::programInfo() {
@@ -322,1409 +293,260 @@ LogosMap StablecoinModuleImpl::programInfo() {
     });
 }
 
-LogosMap StablecoinModuleImpl::protocolParameters() {
+
+// Resolve every snapshot from the wallet for this call. The engine is read once,
+// so its parameters, accumulator and redemption price come from the same state.
+LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
+                                      std::initializer_list<Read> reads,
+                                      const char* result_key, bool submit) {
     return guarded([&]() -> LogosMap {
+        if (!input.is_object()) return publicError("bad_request");
         std::string error;
         const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const json read = readPublicAccount(jsonString(info, "protocolParametersIdHex"));
-        const std::string status = jsonString(read, "status");
-        if (status == "not_found") return publicError("not_initialized");
-        if (status != "ok") return publicError("account_read_failed");
-
-        const FfiResult decoded = callStablecoin(stablecoin_decode_protocol_parameters, {
-            {"stablecoinProgramId", info["programIdHex"]},
-            {"protocolParameters", read},
-        });
-        if (!decoded.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(decoded.error));
+        if (!info.is_object()) return publicError(error);
+        const std::string program = info.at("programIdHex");
+        json request = input;
+        request["stablecoinProgramId"] = program;
+        std::string payer;
+        if (submit) {
+            payer = normalizeAccountId(jsonString(input, "feePayerId"));
+            if (payer.empty()) return publicError("invalid_fee_payer");
         }
+        auto read = [&](const char* key, const std::string& id) {
+            request[key] = readPublicAccount(id);
+        };
+        auto readInput = [&](const char* key, const char* id_field) {
+            const auto id = normalizeAccountId(jsonString(input, id_field));
+            if (id.empty()) return false;
+            request[id_field] = id;
+            read(key, id);
+            return true;
+        };
 
-        LogosMap result = publicOk();
-        result["protocolParameters"] = decoded.value;
-        return result;
+        json position_ids;
+        for (const auto field : reads) {
+            switch (field) {
+            case Read::Engine:
+                read("engine", info.at("engineIdHex"));
+                break;
+            case Read::Position: {
+                const std::string owner = normalizeAccountId(jsonString(input, "ownerId"));
+                if (owner.empty()) return publicError("invalid_account_id");
+                request["ownerId"] = owner;
+                const auto ids = callStablecoin(stablecoin_position_info, request);
+                if (!ids.ok) return publicError(stablecoin_module::detail::stableFfiError(ids.error));
+                position_ids = ids.value;
+                read("position", owner);
+                break;
+            }
+            case Read::Vault:
+                read("vault", position_ids.at("vaultIdHex"));
+                break;
+            case Read::Clock:
+                read("clock", info.at("clockIdHex"));
+                break;
+            case Read::StablecoinDefinition:
+                read("stablecoinDefinition", info.at("stablecoinDefinitionIdHex"));
+                break;
+            case Read::ConfiguredOracle: {
+                const auto params = callStablecoin(stablecoin_decode_protocol_parameters, request);
+                if (!params.ok) return publicError(stablecoin_module::detail::stableFfiError(params.error));
+                read("marketPriceOracle", params.value.at("marketPriceOracleIdHex"));
+                break;
+            }
+            case Read::InitialOracle:
+                if (!readInput("marketPriceOracle", "marketPriceOracleId")) return publicError("invalid_account_id");
+                break;
+            case Read::ReplacementOracle:
+                if (!readInput("newOracle", "newOracleId")) return publicError("invalid_account_id");
+                break;
+            case Read::CollateralDefinition:
+                if (!readInput("collateralDefinition", "collateralDefinitionId")) return publicError("invalid_account_id");
+                break;
+            case Read::CollateralHolding:
+                if (!readInput("userCollateralHolding", "userCollateralHoldingId")) return publicError("invalid_account_id");
+                break;
+            case Read::StablecoinHolding:
+                if (!readInput("userStablecoinHolding", "userStablecoinHoldingId")) return publicError("invalid_account_id");
+                break;
+            }
+        }
+        const auto result = callStablecoin(op, request);
+        if (!result.ok) {
+            if (result.error == "position_not_found" && op == stablecoin_decode_position) {
+                auto missing = publicError("not_found");
+                missing["position"] = position_ids;
+                return missing;
+            }
+            auto failure = publicError(stablecoin_module::detail::stableFfiError(result.error));
+            if (result.error == "position_not_found" && op == stablecoin_position_health)
+                failure.update(position_ids);
+            return failure;
+        }
+        if (submit) return submitPlan(result.value, program, payer);
+        auto response = publicOk();
+        if (result_key) response[result_key] = result.value;
+        else response.update(result.value);
+        return response;
     });
+}
+
+LogosMap StablecoinModuleImpl::submitPlan(const json& plan, const std::string& program,
+                                          const std::string& payer) {
+    const auto accounts = plan.at("accountIds").get<std::vector<std::string>>();
+    const auto programs = plan.at("actorProgramIds").get<std::vector<std::string>>();
+    const auto grants = plan.at("signingRequirements").get<std::vector<bool>>();
+    const auto bytes = stablecoin_module::detail::messageBytes(plan.at("message"));
+    const auto root = plan.at("rootMention").get<std::uint64_t>();
+    if (accounts.size() != programs.size() || accounts.size() != grants.size()
+        || root >= programs.size() || programs[root] != program || bytes.empty())
+        return publicError("backend_error");
+
+    std::vector<std::string> signers{payer};
+    for (std::size_t i = 0; i < accounts.size(); ++i) {
+        if (grants[i]) signers.push_back(accounts[i]);
+    }
+    std::string error;
+    if (!requireWalletSigners(signers, error)) return publicError(error);
+    logos::CallError call_error;
+    const auto reply = modules().lez_core.send_generic_public_transaction(
+        accounts, root, grants, bytes, payer, programs, "", false, &call_error);
+    const auto hash = stablecoin_module::detail::transactionId(reply);
+    if (!call_error.ok() || hash.empty()) return publicError("wallet_submission_failed");
+    return {{"status", "ok"}, {"error", ""}, {"transactionId", hash}};
+}
+
+LogosMap StablecoinModuleImpl::protocolParameters() {
+    return invoke(stablecoin_decode_protocol_parameters, json::object(),
+                  {Read::Engine}, "protocolParameters", false);
 }
 
 LogosMap StablecoinModuleImpl::stabilityFeeAccumulator() {
-    return guarded([&]() -> LogosMap {
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const json read = readPublicAccount(jsonString(info, "stabilityFeeAccumulatorIdHex"));
-        const std::string status = jsonString(read, "status");
-        if (status == "not_found") return publicError("not_initialized");
-        if (status != "ok") return publicError("account_read_failed");
-
-        const FfiResult decoded = callStablecoin(
-            stablecoin_decode_stability_fee_accumulator,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"stabilityFeeAccumulator", read},
-            });
-        if (!decoded.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(decoded.error));
-        }
-
-        LogosMap result = publicOk();
-        result["stabilityFeeAccumulator"] = decoded.value;
-        return result;
-    });
-}
-
-LogosMap StablecoinModuleImpl::positionAccount(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || !hasString(request, "ownerId")
-            || !hasString(request, "positionNonce")) {
-            return publicError("bad_request");
-        }
-
-        const std::string position_nonce = jsonString(request, "positionNonce");
-        const std::string canonical_nonce = canonicalUnsignedDecimal(position_nonce);
-
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-        if (canonical_nonce.empty()) return publicError("invalid_numeric_value");
-
-        const std::string owner_id = normalizeAccountId(jsonString(request, "ownerId"));
-        if (owner_id.empty()) return publicError("invalid_account_id");
-
-        const FfiResult derived = callStablecoin(stablecoin_position_info, {
-            {"stablecoinProgramId", info["programIdHex"]},
-            {"ownerId", owner_id},
-            {"positionNonce", position_nonce},
-        });
-        if (!derived.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(derived.error));
-        }
-
-        static constexpr const char* identity_fields[] = {
-            "ownerId",
-            "ownerIdHex",
-            "positionNonce",
-            "positionId",
-            "positionIdHex",
-            "vaultId",
-            "vaultIdHex",
-        };
-        if (std::any_of(std::begin(identity_fields), std::end(identity_fields),
-                        [&](const char* key) {
-                            return !hasString(derived.value, key)
-                                || jsonString(derived.value, key).empty();
-                        })
-            || jsonString(derived.value, "ownerIdHex") != owner_id
-            || jsonString(derived.value, "positionNonce") != canonical_nonce
-            || !stablecoin_module::detail::isValidAccountIdHex(
-                jsonString(derived.value, "positionIdHex"))
-            || !stablecoin_module::detail::isValidAccountIdHex(
-                jsonString(derived.value, "vaultIdHex"))
-            || derived.value["positionIdHex"] == derived.value["vaultIdHex"]) {
-            return publicError("backend_error");
-        }
-
-        const json read = readPublicAccount(jsonString(derived.value, "positionIdHex"));
-        const std::string status = jsonString(read, "status");
-        if (status == "not_found") {
-            LogosMap result = publicError("not_found");
-            result["position"] = derived.value;
-            return result;
-        }
-        if (status != "ok") return publicError("account_read_failed");
-
-        const FfiResult decoded = callStablecoin(stablecoin_decode_position, {
-            {"stablecoinProgramId", info["programIdHex"]},
-            {"ownerId", owner_id},
-            {"positionNonce", position_nonce},
-            {"position", read},
-        });
-        if (!decoded.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(decoded.error));
-        }
-
-        static constexpr const char* numeric_fields[] = {
-            "positionNonce",
-            "collateralAmount",
-            "normalizedDebtAmount",
-            "openedAt",
-        };
-        if (std::any_of(std::begin(identity_fields), std::end(identity_fields),
-                        [&](const char* key) {
-                            return !hasString(decoded.value, key)
-                                || decoded.value[key] != derived.value[key];
-                        })
-            || std::any_of(std::begin(numeric_fields), std::end(numeric_fields),
-                           [&](const char* key) {
-                               return !hasUnsignedDecimalString(decoded.value, key);
-                           })) {
-            return publicError("backend_error");
-        }
-
-        LogosMap result = publicOk();
-        result["position"] = decoded.value;
-        return result;
-    });
+    return invoke(stablecoin_decode_stability_fee_accumulator, json::object(),
+                  {Read::Engine}, "stabilityFeeAccumulator", false);
 }
 
 LogosMap StablecoinModuleImpl::redemptionPriceState() {
-    return guarded([&]() -> LogosMap {
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const json read = readPublicAccount(jsonString(info, "redemptionPriceStateIdHex"));
-        const std::string status = jsonString(read, "status");
-        if (status == "not_found") return publicError("not_initialized");
-        if (status != "ok") return publicError("account_read_failed");
-
-        const FfiResult decoded = callStablecoin(
-            stablecoin_decode_redemption_price_state,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"redemptionPriceState", read},
-            });
-        if (!decoded.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(decoded.error));
-        }
-
-        LogosMap result = publicOk();
-        result["redemptionPriceState"] = decoded.value;
-        return result;
-    });
+    return invoke(stablecoin_decode_redemption_price_state, json::object(),
+                  {Read::Engine}, "redemptionPriceState", false);
 }
 
 LogosMap StablecoinModuleImpl::currentGlobalState() {
-    return guarded([&]() -> LogosMap {
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
+    return invoke(stablecoin_current_global_state, json::object(),
+                  {Read::Engine, Read::Clock}, "currentGlobalState", false);
+}
 
-        const json parameters = readPublicAccount(jsonString(info, "protocolParametersIdHex"));
-        const json accumulator =
-            readPublicAccount(jsonString(info, "stabilityFeeAccumulatorIdHex"));
-        const json redemption = readPublicAccount(jsonString(info, "redemptionPriceStateIdHex"));
-        const json clock = readPublicAccount(jsonString(info, "clockIdHex"));
-
-        if (jsonString(parameters, "status") == "not_found"
-            || jsonString(accumulator, "status") == "not_found"
-            || jsonString(redemption, "status") == "not_found") {
-            return publicError("not_initialized");
-        }
-        if (jsonString(parameters, "status") != "ok"
-            || jsonString(accumulator, "status") != "ok"
-            || jsonString(redemption, "status") != "ok"
-            || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-
-        const FfiResult projected = callStablecoin(
-            stablecoin_current_global_state,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"protocolParameters", parameters},
-                {"stabilityFeeAccumulator", accumulator},
-                {"redemptionPriceState", redemption},
-                {"clock", clock},
-            });
-        if (!projected.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(projected.error));
-        }
-
-        LogosMap result = publicOk();
-        result["currentGlobalState"] = projected.value;
-        return result;
-    });
+LogosMap StablecoinModuleImpl::positionAccount(const LogosMap& request) {
+    return invoke(stablecoin_decode_position, request,
+                  {Read::Position}, "position", false);
 }
 
 LogosMap StablecoinModuleImpl::positionHealth(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || !hasString(request, "ownerId")
-            || !hasString(request, "positionNonce")) {
-            return publicError("bad_request");
-        }
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-        const std::string owner = normalizeAccountId(jsonString(request, "ownerId"));
-        if (owner.empty()) return publicError("invalid_account_id");
-        const FfiResult addresses = callStablecoin(stablecoin_position_addresses, {
-            {"stablecoinProgramId", info["programIdHex"]}, {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")},
-        });
-        if (!addresses.ok) return publicError(stablecoin_module::detail::stableFfiError(addresses.error));
-        const std::string position_id = jsonString(addresses.value, "positionIdHex");
-        const std::string vault_id = jsonString(addresses.value, "vaultIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(position_id)
-            || !stablecoin_module::detail::isValidAccountIdHex(vault_id)) {
-            return publicError("backend_error");
-        }
-        const json position = readPublicAccount(position_id);
-        if (jsonString(position, "status") == "not_found") {
-            LogosMap result = publicError("position_not_found");
-            for (auto field = addresses.value.begin(); field != addresses.value.end(); ++field) {
-                result[field.key()] = field.value();
-            }
-            return result;
-        }
-        if (jsonString(position, "status") != "ok") return publicError("account_read_failed");
-        const json parameters = readPublicAccount(jsonString(info, "protocolParametersIdHex"));
-        const json accumulator = readPublicAccount(jsonString(info, "stabilityFeeAccumulatorIdHex"));
-        const json redemption = readPublicAccount(jsonString(info, "redemptionPriceStateIdHex"));
-        const json clock = readPublicAccount(jsonString(info, "clockIdHex"));
-        if (jsonString(parameters, "status") == "not_found"
-            || jsonString(accumulator, "status") == "not_found"
-            || jsonString(redemption, "status") == "not_found") {
-            return publicError("not_initialized");
-        }
-        if (jsonString(parameters, "status") != "ok"
-            || jsonString(accumulator, "status") != "ok"
-            || jsonString(redemption, "status") != "ok"
-            || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-        const FfiResult quoted = callStablecoin(stablecoin_position_health, {
-            {"stablecoinProgramId", info["programIdHex"]}, {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")},
-            {"position", position}, {"protocolParameters", parameters},
-            {"stabilityFeeAccumulator", accumulator}, {"redemptionPriceState", redemption}, {"clock", clock},
-        });
-        if (!quoted.ok) return publicError(stablecoin_module::detail::stableFfiError(quoted.error));
-        LogosMap result = quoted.value;
-        result["status"] = "ok";
-        result["error"] = "";
-        return result;
-    });
+    return invoke(stablecoin_position_health, request,
+                  {Read::Position, Read::Engine, Read::Clock}, nullptr, false);
 }
 
 LogosMap StablecoinModuleImpl::redemptionRateUpdateQuote() {
-    return guarded([&]() -> LogosMap {
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const json parameters = readPublicAccount(jsonString(info, "protocolParametersIdHex"));
-        const std::string parameters_status = jsonString(parameters, "status");
-        if (parameters_status == "not_found") return publicError("not_initialized");
-        if (parameters_status != "ok") return publicError("account_read_failed");
-
-        const FfiResult decoded_parameters = callStablecoin(
-            stablecoin_decode_protocol_parameters,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"protocolParameters", parameters},
-            });
-        if (!decoded_parameters.ok) {
-            return publicError(
-                stablecoin_module::detail::stableFfiError(decoded_parameters.error));
-        }
-        const std::string oracle_id =
-            jsonString(decoded_parameters.value, "marketPriceOracleIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(oracle_id)) {
-            return publicError("backend_error");
-        }
-
-        const json redemption = readPublicAccount(jsonString(info, "redemptionPriceStateIdHex"));
-        const json oracle = readPublicAccount(oracle_id);
-        const json clock = readPublicAccount(jsonString(info, "clockIdHex"));
-
-        if (jsonString(redemption, "status") == "not_found") {
-            return publicError("not_initialized");
-        }
-        // An oracle that does not exist yet (spec §3.2) reaches the planner, which
-        // reports it as the `oracle_unavailable` blocker.
-        const std::string oracle_status = jsonString(oracle, "status");
-        if (jsonString(redemption, "status") != "ok"
-            || (oracle_status != "ok" && oracle_status != "not_found")
-            || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-
-        const FfiResult quoted = callStablecoin(
-            stablecoin_redemption_rate_update_quote,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"protocolParameters", parameters},
-                {"redemptionPriceState", redemption},
-                {"marketPriceOracle", oracle},
-                {"clock", clock},
-            });
-        if (!quoted.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(quoted.error));
-        }
-
-        LogosMap result = quoted.value;
-        result["status"] = "ok";
-        result["error"] = "";
-        return result;
-    });
-}
-
-LogosMap StablecoinModuleImpl::freeze(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        return freezeAuthorityPlanAndSubmit(stablecoin_freeze_plan, request);
-    });
-}
-
-LogosMap StablecoinModuleImpl::unfreeze(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        return freezeAuthorityPlanAndSubmit(stablecoin_unfreeze_plan, request);
-    });
-}
-
-LogosMap StablecoinModuleImpl::freezeAuthorityPlanAndSubmit(StablecoinOperation planner,
-                                                          const LogosMap& request) {
-    if (!request.is_object() || !hasString(request, "freezeAuthorityId")
-        || !hasString(request, "feePayerId")) return publicError("bad_request");
-    std::string error;
-    const json info = stablecoinProgramInfo(error);
-    if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-    const std::string authority = normalizeAccountId(jsonString(request, "freezeAuthorityId"));
-    if (authority.empty()) return publicError("invalid_account_id");
-    // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-    const std::string fee_payer = normalizeAccountId(jsonString(request, "feePayerId"));
-    if (fee_payer.empty()) return publicError("invalid_fee_payer");
-    if (!requireWalletCaller(authority, error)) return publicError(error);
-    const std::string parameters_id = jsonString(info, "protocolParametersIdHex");
-    const json parameters = readPublicAccount(parameters_id);
-    if (jsonString(parameters, "status") == "not_found") return publicError("not_initialized");
-    if (jsonString(parameters, "status") != "ok") return publicError("account_read_failed");
-    const FfiResult planned = callStablecoin(planner, {
-        {"stablecoinProgramId", info["programIdHex"]}, {"freezeAuthorityId", authority},
-        {"protocolParameters", parameters},
-    });
-    if (!planned.ok) return publicError(stablecoin_module::detail::stableFfiError(planned.error));
-    if (jsonString(planned.value, "programId") != jsonString(info, "programIdHex")) return publicError("backend_error");
-    const std::vector<std::string> expected = {authority, parameters_id};
-    const auto account_ids = planned.value.find("accountIds");
-    if (account_ids == planned.value.end() || !account_ids->is_array()
-        || account_ids->size() != expected.size()) return publicError("backend_error");
-    for (std::size_t index = 0; index < expected.size(); ++index) {
-        if (!(*account_ids)[index].is_string()
-            || (*account_ids)[index].get<std::string>() != expected[index]) return publicError("backend_error");
-    }
-    return submitPlan(planned.value, fee_payer, expected.size());
-}
-
-LogosMap StablecoinModuleImpl::setStabilityFeePerMillisecond(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || request.find("newRate") == request.end()) return publicError("bad_request");
-        return adminPlanAndSubmit(stablecoin_set_stability_fee_per_millisecond_plan, request, {}, true);
-    });
-}
-
-LogosMap StablecoinModuleImpl::setMinimumCollateralizationRatio(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || request.find("newRatio") == request.end()) return publicError("bad_request");
-        return adminPlanAndSubmit(stablecoin_set_minimum_collateralization_ratio_plan, request);
-    });
-}
-
-LogosMap StablecoinModuleImpl::setDebtLimits(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || request.find("minimumDebtAmount") == request.end()
-            || request.find("debtCeiling") == request.end()) return publicError("bad_request");
-        return adminPlanAndSubmit(stablecoin_set_debt_limits_plan, request);
-    });
-}
-
-LogosMap StablecoinModuleImpl::setControllerGains(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || request.find("newProportionalGain") == request.end()
-            || request.find("newIntegralGain") == request.end()) return publicError("bad_request");
-        return adminPlanAndSubmit(stablecoin_set_controller_gains_plan, request);
-    });
-}
-
-LogosMap StablecoinModuleImpl::setTimingParameters(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || request.find("newMinimumMillisecondsBetweenRateUpdates") == request.end()
-            || request.find("newMaximumOraclePriceAgeMilliseconds") == request.end()) return publicError("bad_request");
-        return adminPlanAndSubmit(stablecoin_set_timing_parameters_plan, request);
-    });
-}
-
-LogosMap StablecoinModuleImpl::setAdmin(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!hasString(request, "newAdminId")) return publicError("bad_request");
-        return adminPlanAndSubmit(stablecoin_set_admin_plan, request);
-    });
-}
-
-LogosMap StablecoinModuleImpl::setFreezeAuthority(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!hasString(request, "newFreezeAuthorityId")) return publicError("bad_request");
-        return adminPlanAndSubmit(stablecoin_set_freeze_authority_plan, request);
-    });
-}
-
-LogosMap StablecoinModuleImpl::setMarketPriceOracle(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!hasString(request, "newOracleId") || !hasString(request, "newOracleProgramId")) {
-            return publicError("bad_request");
-        }
-        const std::string oracle_id = normalizeAccountId(jsonString(request, "newOracleId"));
-        if (oracle_id.empty()) return publicError("invalid_account_id");
-        const std::string oracle_program_id = normalizeAccountId(jsonString(request, "newOracleProgramId"));
-        if (oracle_program_id.empty()) return publicError("invalid_account_id");
-        LogosMap normalized = request;
-        normalized["newOracleProgramId"] = oracle_program_id;
-        return adminPlanAndSubmit(stablecoin_set_market_price_oracle_plan, normalized, oracle_id);
-    });
-}
-
-LogosMap StablecoinModuleImpl::adminPlanAndSubmit(StablecoinOperation planner,
-                                                 const LogosMap& request,
-                                                 const std::string& new_oracle_id,
-                                                 bool accrue_fee) {
-    if (!request.is_object() || !hasString(request, "adminId")
-        || !hasString(request, "feePayerId")) return publicError("bad_request");
-    std::string error;
-    const json info = stablecoinProgramInfo(error);
-    if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-    const std::string admin = normalizeAccountId(jsonString(request, "adminId"));
-    if (admin.empty()) return publicError("invalid_account_id");
-    // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-    const std::string fee_payer = normalizeAccountId(jsonString(request, "feePayerId"));
-    if (fee_payer.empty()) return publicError("invalid_fee_payer");
-    if (!requireWalletCaller(admin, error)) return publicError(error);
-    const std::string parameters_id = jsonString(info, "protocolParametersIdHex");
-    const json parameters = readPublicAccount(parameters_id);
-    if (jsonString(parameters, "status") == "not_found") return publicError("not_initialized");
-    if (jsonString(parameters, "status") != "ok") return publicError("account_read_failed");
-    const FfiResult decoded = callStablecoin(stablecoin_decode_protocol_parameters, {
-        {"stablecoinProgramId", info["programIdHex"]}, {"protocolParameters", parameters},
-    });
-    if (!decoded.ok) return publicError(stablecoin_module::detail::stableFfiError(decoded.error));
-    if (!hasString(decoded.value, "adminIdHex")) return publicError("backend_error");
-    if (jsonString(decoded.value, "adminIdHex") != admin) return publicError("admin_mismatch");
-
-    json planner_request = request;
-    planner_request["stablecoinProgramId"] = info["programIdHex"];
-    planner_request["adminId"] = admin;
-    planner_request["protocolParameters"] = parameters;
-    std::vector<std::string> expected = {admin, parameters_id};
-    if (accrue_fee) {
-        const std::string accumulator_id = jsonString(info, "stabilityFeeAccumulatorIdHex");
-        const std::string clock_id = jsonString(info, "clockIdHex");
-        const json accumulator = readPublicAccount(accumulator_id);
-        const json clock = readPublicAccount(clock_id);
-        if (jsonString(accumulator, "status") == "not_found") return publicError("not_initialized");
-        if (jsonString(accumulator, "status") != "ok" || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-        planner_request["stabilityFeeAccumulator"] = accumulator;
-        planner_request["clock"] = clock;
-        // The accrual mints into the surplus holding (stablecoin definition + master holding).
-        expected.push_back(accumulator_id);
-        expected.push_back(jsonString(decoded.value, "stablecoinDefinitionIdHex"));
-        expected.push_back(jsonString(info, "stablecoinMasterHoldingIdHex"));
-        expected.push_back(clock_id);
-    }
-    if (!new_oracle_id.empty()) {
-        const json oracle = readPublicAccount(new_oracle_id);
-        // The new oracle may not exist yet (spec §3.2); the planner checks one that does.
-        const std::string oracle_status = jsonString(oracle, "status");
-        if (oracle_status != "ok" && oracle_status != "not_found") {
-            return publicError("account_read_failed");
-        }
-        planner_request["newOracleId"] = new_oracle_id;
-        planner_request["newOracle"] = oracle;
-        expected.push_back(new_oracle_id);
-    }
-    const FfiResult planned = callStablecoin(planner, planner_request);
-    if (!planned.ok) return publicError(stablecoin_module::detail::stableFfiError(planned.error));
-    if (jsonString(planned.value, "programId") != jsonString(info, "programIdHex")) return publicError("backend_error");
-    const auto account_ids = planned.value.find("accountIds");
-    if (account_ids == planned.value.end() || !account_ids->is_array()
-        || account_ids->size() != expected.size()) return publicError("backend_error");
-    for (std::size_t index = 0; index < expected.size(); ++index) {
-        if (!(*account_ids)[index].is_string()
-            || (*account_ids)[index].get<std::string>() != expected[index]) return publicError("backend_error");
-    }
-    return submitPlan(planned.value, fee_payer, expected.size());
-}
-
-LogosMap StablecoinModuleImpl::closePosition(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || !hasString(request, "ownerId")
-            || !hasString(request, "positionNonce") || !hasString(request, "feePayerId")) {
-            return publicError("bad_request");
-        }
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-        const std::string owner = normalizeAccountId(jsonString(request, "ownerId"));
-        if (owner.empty()) return publicError("invalid_account_id");
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(jsonString(request, "feePayerId"));
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-        if (!requireWalletCaller(owner, error)) return publicError(error);
-        const FfiResult addresses = callStablecoin(stablecoin_position_addresses, {
-            {"stablecoinProgramId", info["programIdHex"]}, {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")},
-        });
-        if (!addresses.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(addresses.error));
-        }
-        const std::string position_id = jsonString(addresses.value, "positionIdHex");
-        const std::string vault_id = jsonString(addresses.value, "vaultIdHex");
-        const std::string parameters_id = jsonString(info, "protocolParametersIdHex");
-        for (const auto& account_id : {position_id, vault_id, parameters_id}) {
-            if (!stablecoin_module::detail::isValidAccountIdHex(account_id)) {
-                return publicError("backend_error");
-            }
-        }
-        const json parameters = readPublicAccount(parameters_id);
-        if (jsonString(parameters, "status") == "not_found") return publicError("not_initialized");
-        if (jsonString(parameters, "status") != "ok") return publicError("account_read_failed");
-        const json position = readPublicAccount(position_id);
-        const json vault = readPublicAccount(vault_id);
-        if (jsonString(position, "status") != "ok" || jsonString(vault, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-        const FfiResult planned = callStablecoin(stablecoin_close_position_plan, {
-            {"stablecoinProgramId", info["programIdHex"]}, {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")},
-            {"position", position}, {"vault", vault}, {"protocolParameters", parameters},
-        });
-        if (!planned.ok) return publicError(stablecoin_module::detail::stableFfiError(planned.error));
-        if (jsonString(planned.value, "programId") != jsonString(info, "programIdHex")) {
-            return publicError("backend_error");
-        }
-        const std::vector<std::string> expected = {owner, position_id, vault_id, parameters_id};
-        const auto account_ids = planned.value.find("accountIds");
-        if (account_ids == planned.value.end() || !account_ids->is_array()
-            || account_ids->size() != expected.size()) {
-            return publicError("backend_error");
-        }
-        for (std::size_t index = 0; index < expected.size(); ++index) {
-            if (!(*account_ids)[index].is_string()
-                || (*account_ids)[index].get<std::string>() != expected[index]) {
-                return publicError("backend_error");
-            }
-        }
-        return submitPlan(planned.value, fee_payer, expected.size());
-    });
-}
-
-LogosMap StablecoinModuleImpl::generateDebt(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || !hasString(request, "ownerId")
-            || !hasString(request, "positionNonce") || !hasString(request, "userStablecoinHoldingId")
-            || !hasString(request, "feePayerId")
-            || request.find("amount") == request.end()) return publicError("bad_request");
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-        const std::string owner = normalizeAccountId(jsonString(request, "ownerId"));
-        const std::string destination_id = normalizeAccountId(jsonString(request, "userStablecoinHoldingId"));
-        if (owner.empty() || destination_id.empty()) return publicError("invalid_account_id");
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(jsonString(request, "feePayerId"));
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-        if (!requireWalletCaller(owner, error)) return publicError(error);
-        const FfiResult addresses = callStablecoin(stablecoin_position_addresses, {
-            {"stablecoinProgramId", info["programIdHex"]}, {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")},
-        });
-        if (!addresses.ok) return publicError(stablecoin_module::detail::stableFfiError(addresses.error));
-        const std::string position_id = jsonString(addresses.value, "positionIdHex");
-        const std::string parameters_id = jsonString(info, "protocolParametersIdHex");
-        const std::string accumulator_id = jsonString(info, "stabilityFeeAccumulatorIdHex");
-        const std::string redemption_id = jsonString(info, "redemptionPriceStateIdHex");
-        const std::string clock_id = jsonString(info, "clockIdHex");
-        const std::string master_holding_id = jsonString(info, "stablecoinMasterHoldingIdHex");
-        for (const auto& account_id : {position_id, parameters_id, accumulator_id, redemption_id, clock_id,
-                 master_holding_id}) {
-            if (!stablecoin_module::detail::isValidAccountIdHex(account_id)) return publicError("backend_error");
-        }
-        const json parameters = readPublicAccount(parameters_id);
-        if (jsonString(parameters, "status") == "not_found") return publicError("not_initialized");
-        if (jsonString(parameters, "status") != "ok") return publicError("account_read_failed");
-        const FfiResult decoded = callStablecoin(stablecoin_decode_protocol_parameters,
-            {{"stablecoinProgramId", info["programIdHex"]}, {"protocolParameters", parameters}});
-        if (!decoded.ok) return publicError(stablecoin_module::detail::stableFfiError(decoded.error));
-        const std::string definition_id = jsonString(decoded.value, "stablecoinDefinitionIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(definition_id)) return publicError("backend_error");
-        const json position = readPublicAccount(position_id);
-        const json definition = readPublicAccount(definition_id);
-        const json destination = readPublicAccount(destination_id);
-        const json accumulator = readPublicAccount(accumulator_id);
-        const json redemption = readPublicAccount(redemption_id);
-        const json clock = readPublicAccount(clock_id);
-        // The market price oracle is not read: borrowing values collateral at the
-        // redemption price only, so it works before the oracle exists (spec §3.2).
-        if (jsonString(position, "status") != "ok" || jsonString(definition, "status") != "ok"
-            || jsonString(destination, "status") != "ok" || jsonString(accumulator, "status") != "ok"
-            || jsonString(redemption, "status") != "ok"
-            || jsonString(clock, "status") != "ok") return publicError("account_read_failed");
-        const FfiResult planned = callStablecoin(stablecoin_generate_debt_plan, {
-            {"stablecoinProgramId", info["programIdHex"]}, {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")}, {"amount", request["amount"]},
-            {"userStablecoinHoldingId", destination_id}, {"position", position},
-            {"stablecoinDefinition", definition}, {"userStablecoinHolding", destination},
-            {"stabilityFeeAccumulator", accumulator}, {"redemptionPriceState", redemption},
-            {"protocolParameters", parameters}, {"clock", clock},
-        });
-        if (!planned.ok) return publicError(stablecoin_module::detail::stableFfiError(planned.error));
-        if (jsonString(planned.value, "programId") != jsonString(info, "programIdHex")) return publicError("backend_error");
-        const std::vector<std::string> expected = {owner, position_id, definition_id, destination_id,
-            master_holding_id, accumulator_id, redemption_id, parameters_id, clock_id};
-        const auto account_ids = planned.value.find("accountIds");
-        if (account_ids == planned.value.end() || !account_ids->is_array() || account_ids->size() != expected.size()) {
-            return publicError("backend_error");
-        }
-        for (std::size_t index = 0; index < expected.size(); ++index) {
-            if (!(*account_ids)[index].is_string() || (*account_ids)[index].get<std::string>() != expected[index]) return publicError("backend_error");
-        }
-        return submitPlan(planned.value, fee_payer, expected.size());
-    });
-}
-
-LogosMap StablecoinModuleImpl::withdrawCollateral(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object() || !hasString(request, "ownerId")
-            || !hasString(request, "positionNonce")
-            || !hasString(request, "userCollateralHoldingId")
-            || !hasString(request, "feePayerId")
-            || request.find("amount") == request.end()) {
-            return publicError("bad_request");
-        }
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-        const std::string owner = normalizeAccountId(jsonString(request, "ownerId"));
-        const std::string destination_id = normalizeAccountId(jsonString(request, "userCollateralHoldingId"));
-        if (owner.empty() || destination_id.empty()) return publicError("invalid_account_id");
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(jsonString(request, "feePayerId"));
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-        if (!requireWalletCaller(owner, error)) return publicError(error);
-        const FfiResult addresses = callStablecoin(stablecoin_position_addresses, {
-            {"stablecoinProgramId", info["programIdHex"]}, {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")},
-        });
-        if (!addresses.ok) return publicError(stablecoin_module::detail::stableFfiError(addresses.error));
-        const std::string position_id = jsonString(addresses.value, "positionIdHex");
-        const std::string vault_id = jsonString(addresses.value, "vaultIdHex");
-        const std::string parameters_id = jsonString(info, "protocolParametersIdHex");
-        const std::string accumulator_id = jsonString(info, "stabilityFeeAccumulatorIdHex");
-        const std::string redemption_id = jsonString(info, "redemptionPriceStateIdHex");
-        const std::string clock_id = jsonString(info, "clockIdHex");
-        for (const auto& account_id : {position_id, vault_id, parameters_id, accumulator_id, redemption_id, clock_id}) {
-            if (!stablecoin_module::detail::isValidAccountIdHex(account_id)) return publicError("backend_error");
-        }
-        const json parameters = readPublicAccount(parameters_id);
-        if (jsonString(parameters, "status") == "not_found") return publicError("not_initialized");
-        if (jsonString(parameters, "status") != "ok") return publicError("account_read_failed");
-        const json position = readPublicAccount(position_id);
-        const json vault = readPublicAccount(vault_id);
-        const json destination = readPublicAccount(destination_id);
-        const json accumulator = readPublicAccount(accumulator_id);
-        const json redemption = readPublicAccount(redemption_id);
-        const json clock = readPublicAccount(clock_id);
-        if (jsonString(position, "status") != "ok" || jsonString(vault, "status") != "ok"
-            || jsonString(destination, "status") != "ok" || jsonString(accumulator, "status") != "ok"
-            || jsonString(redemption, "status") != "ok" || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-        const FfiResult planned = callStablecoin(stablecoin_withdraw_collateral_plan, {
-            {"stablecoinProgramId", info["programIdHex"]}, {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")}, {"amount", request["amount"]},
-            {"userCollateralHoldingId", destination_id}, {"position", position}, {"vault", vault},
-            {"userCollateralHolding", destination}, {"stabilityFeeAccumulator", accumulator},
-            {"redemptionPriceState", redemption}, {"protocolParameters", parameters}, {"clock", clock},
-        });
-        if (!planned.ok) return publicError(stablecoin_module::detail::stableFfiError(planned.error));
-        if (jsonString(planned.value, "programId") != jsonString(info, "programIdHex")) return publicError("backend_error");
-        const auto account_ids = planned.value.find("accountIds");
-        const std::vector<std::string> expected = {
-            owner, position_id, vault_id, destination_id, accumulator_id, redemption_id, parameters_id, clock_id,
-        };
-        if (account_ids == planned.value.end() || !account_ids->is_array() || account_ids->size() != expected.size()) {
-            return publicError("backend_error");
-        }
-        for (std::size_t index = 0; index < expected.size(); ++index) {
-            if (!(*account_ids)[index].is_string() || (*account_ids)[index].get<std::string>() != expected[index]) {
-                return publicError("backend_error");
-            }
-        }
-        return submitPlan(planned.value, fee_payer, expected.size());
-    });
-}
-
-LogosMap StablecoinModuleImpl::repayDebt(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object()
-            || !hasString(request, "ownerId")
-            || !hasString(request, "positionNonce")
-            || !hasString(request, "userStablecoinHoldingId")
-            || !hasString(request, "feePayerId")
-            || request.find("amount") == request.end()) {
-            return publicError("bad_request");
-        }
-
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const std::string owner = normalizeAccountId(jsonString(request, "ownerId"));
-        const std::string holding_id =
-            normalizeAccountId(jsonString(request, "userStablecoinHoldingId"));
-        if (owner.empty() || holding_id.empty()) return publicError("invalid_account_id");
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(jsonString(request, "feePayerId"));
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-        if (!requireWalletSigners({owner, holding_id}, error)) return publicError(error);
-
-        const FfiResult addresses = callStablecoin(stablecoin_position_addresses, {
-            {"stablecoinProgramId", info["programIdHex"]},
-            {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")},
-        });
-        if (!addresses.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(addresses.error));
-        }
-        const std::string position_id = jsonString(addresses.value, "positionIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(position_id)) {
-            return publicError("backend_error");
-        }
-
-        const std::string parameters_id = jsonString(info, "protocolParametersIdHex");
-        const std::string accumulator_id = jsonString(info, "stabilityFeeAccumulatorIdHex");
-        const std::string clock_id = jsonString(info, "clockIdHex");
-        const std::string master_holding_id = jsonString(info, "stablecoinMasterHoldingIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(parameters_id)
-            || !stablecoin_module::detail::isValidAccountIdHex(accumulator_id)
-            || !stablecoin_module::detail::isValidAccountIdHex(clock_id)
-            || !stablecoin_module::detail::isValidAccountIdHex(master_holding_id)) {
-            return publicError("backend_error");
-        }
-        const json parameters = readPublicAccount(parameters_id);
-        const std::string parameters_status = jsonString(parameters, "status");
-        if (parameters_status == "not_found") return publicError("not_initialized");
-        if (parameters_status != "ok") return publicError("account_read_failed");
-
-        const FfiResult decoded_parameters = callStablecoin(
-            stablecoin_decode_protocol_parameters,
-            {{"stablecoinProgramId", info["programIdHex"]},
-             {"protocolParameters", parameters}});
-        if (!decoded_parameters.ok) {
-            return publicError(
-                stablecoin_module::detail::stableFfiError(decoded_parameters.error));
-        }
-        const std::string definition_id =
-            jsonString(decoded_parameters.value, "stablecoinDefinitionIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(definition_id)) {
-            return publicError("backend_error");
-        }
-
-        const json position = readPublicAccount(position_id);
-        const json definition = readPublicAccount(definition_id);
-        const json holding = readPublicAccount(holding_id);
-        const json accumulator = readPublicAccount(accumulator_id);
-        const json clock = readPublicAccount(clock_id);
-        if (jsonString(position, "status") != "ok"
-            || jsonString(definition, "status") != "ok"
-            || jsonString(holding, "status") != "ok"
-            || jsonString(accumulator, "status") != "ok"
-            || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-
-        const FfiResult planned = callStablecoin(stablecoin_repay_debt_plan, {
-            {"stablecoinProgramId", info["programIdHex"]},
-            {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")},
-            {"amount", request["amount"]},
-            {"userStablecoinHoldingId", holding_id},
-            {"position", position},
-            {"stablecoinDefinition", definition},
-            {"userStablecoinHolding", holding},
-            {"stabilityFeeAccumulator", accumulator},
-            {"protocolParameters", parameters},
-            {"clock", clock},
-        });
-        if (!planned.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(planned.error));
-        }
-        if (jsonString(planned.value, "programId") != jsonString(info, "programIdHex")) {
-            return publicError("backend_error");
-        }
-
-        const auto account_ids = planned.value.find("accountIds");
-        const std::vector<std::string> expected_account_ids = {
-            owner, position_id, definition_id, holding_id, master_holding_id, accumulator_id,
-            parameters_id, clock_id,
-        };
-        if (account_ids == planned.value.end() || !account_ids->is_array()
-            || account_ids->size() != expected_account_ids.size()) {
-            return publicError("backend_error");
-        }
-        for (std::size_t index = 0; index < expected_account_ids.size(); ++index) {
-            if (!(*account_ids)[index].is_string()
-                || (*account_ids)[index].get<std::string>() != expected_account_ids[index]) {
-                return publicError("backend_error");
-            }
-        }
-        return submitPlan(planned.value, fee_payer, expected_account_ids.size(), {0, 3});
-    });
-}
-
-LogosMap StablecoinModuleImpl::accrueStabilityFee(const std::string& caller_id,
-                                                  const std::string& fee_payer_id) {
-    return guarded([&]() -> LogosMap {
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const std::string caller = normalizeAccountId(caller_id);
-        if (caller.empty()) return publicError("invalid_account_id");
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(fee_payer_id);
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-        if (!requireWalletCaller(caller, error)) return publicError(error);
-
-        const json parameters = readPublicAccount(jsonString(info, "protocolParametersIdHex"));
-        const json accumulator =
-            readPublicAccount(jsonString(info, "stabilityFeeAccumulatorIdHex"));
-        const json clock = readPublicAccount(jsonString(info, "clockIdHex"));
-        if (jsonString(parameters, "status") == "not_found"
-            || jsonString(accumulator, "status") == "not_found") {
-            return publicError("not_initialized");
-        }
-        if (jsonString(parameters, "status") != "ok"
-            || jsonString(accumulator, "status") != "ok"
-            || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-
-        return planAndSubmit(
-            stablecoin_accrue_stability_fee_plan,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"callerId", caller},
-                {"protocolParameters", parameters},
-                {"stabilityFeeAccumulator", accumulator},
-                {"clock", clock},
-            },
-            jsonString(info, "programIdHex"),
-            fee_payer,
-            6);
-    });
-}
-
-LogosMap StablecoinModuleImpl::updateRedemptionRate(const std::string& caller_id,
-                                                    const std::string& fee_payer_id) {
-    return guarded([&]() -> LogosMap {
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const std::string caller = normalizeAccountId(caller_id);
-        if (caller.empty()) return publicError("invalid_account_id");
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(fee_payer_id);
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-        if (!requireWalletCaller(caller, error)) return publicError(error);
-
-        const json parameters = readPublicAccount(jsonString(info, "protocolParametersIdHex"));
-        const std::string parameters_status = jsonString(parameters, "status");
-        if (parameters_status == "not_found") return publicError("not_initialized");
-        if (parameters_status != "ok") return publicError("account_read_failed");
-
-        const FfiResult decoded_parameters = callStablecoin(
-            stablecoin_decode_protocol_parameters,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"protocolParameters", parameters},
-            });
-        if (!decoded_parameters.ok) {
-            return publicError(
-                stablecoin_module::detail::stableFfiError(decoded_parameters.error));
-        }
-        const std::string oracle_id =
-            jsonString(decoded_parameters.value, "marketPriceOracleIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(oracle_id)) {
-            return publicError("backend_error");
-        }
-
-        const json redemption = readPublicAccount(jsonString(info, "redemptionPriceStateIdHex"));
-        const json oracle = readPublicAccount(oracle_id);
-        const json clock = readPublicAccount(jsonString(info, "clockIdHex"));
-        if (jsonString(redemption, "status") == "not_found") {
-            return publicError("not_initialized");
-        }
-        // An oracle that does not exist yet (spec §3.2) reaches the planner, which
-        // reports it as the `oracle_unavailable` blocker.
-        const std::string oracle_status = jsonString(oracle, "status");
-        if (jsonString(redemption, "status") != "ok"
-            || (oracle_status != "ok" && oracle_status != "not_found")
-            || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-
-        return planAndSubmit(
-            stablecoin_update_redemption_rate_plan,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"callerId", caller},
-                {"protocolParameters", parameters},
-                {"redemptionPriceState", redemption},
-                {"marketPriceOracle", oracle},
-                {"clock", clock},
-            },
-            jsonString(info, "programIdHex"),
-            fee_payer,
-            5);
-    });
-}
-
-LogosMap StablecoinModuleImpl::refreshGlobals(const std::string& caller_id,
-                                              const std::string& fee_payer_id) {
-    return guarded([&]() -> LogosMap {
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const std::string caller = normalizeAccountId(caller_id);
-        if (caller.empty()) return publicError("invalid_account_id");
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(fee_payer_id);
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-        if (!requireWalletCaller(caller, error)) return publicError(error);
-
-        const json parameters = readPublicAccount(jsonString(info, "protocolParametersIdHex"));
-        const std::string parameters_status = jsonString(parameters, "status");
-        if (parameters_status == "not_found") return publicError("not_initialized");
-        if (parameters_status != "ok") return publicError("account_read_failed");
-
-        const FfiResult decoded_parameters = callStablecoin(
-            stablecoin_decode_protocol_parameters,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"protocolParameters", parameters},
-            });
-        if (!decoded_parameters.ok) {
-            return publicError(
-                stablecoin_module::detail::stableFfiError(decoded_parameters.error));
-        }
-        const std::string oracle_id =
-            jsonString(decoded_parameters.value, "marketPriceOracleIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(oracle_id)) {
-            return publicError("backend_error");
-        }
-
-        const json accumulator =
-            readPublicAccount(jsonString(info, "stabilityFeeAccumulatorIdHex"));
-        const json redemption = readPublicAccount(jsonString(info, "redemptionPriceStateIdHex"));
-        const json oracle = readPublicAccount(oracle_id);
-        const json clock = readPublicAccount(jsonString(info, "clockIdHex"));
-        if (jsonString(accumulator, "status") == "not_found"
-            || jsonString(redemption, "status") == "not_found") {
-            return publicError("not_initialized");
-        }
-        // An oracle that does not exist yet (spec §3.2) only skips the
-        // redemption half of the refresh.
-        const std::string oracle_status = jsonString(oracle, "status");
-        if (jsonString(accumulator, "status") != "ok"
-            || jsonString(redemption, "status") != "ok"
-            || (oracle_status != "ok" && oracle_status != "not_found")
-            || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-
-        return planAndSubmit(
-            stablecoin_refresh_globals_plan,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"callerId", caller},
-                {"protocolParameters", parameters},
-                {"stabilityFeeAccumulator", accumulator},
-                {"redemptionPriceState", redemption},
-                {"marketPriceOracle", oracle},
-                {"clock", clock},
-            },
-            jsonString(info, "programIdHex"),
-            fee_payer,
-            8);
-    });
-}
-
-LogosMap StablecoinModuleImpl::planAndSubmit(
-    StablecoinOperation planner,
-    const nlohmann::json& request,
-    const std::string& expected_program_id,
-    const std::string& fee_payer,
-    std::size_t expected_account_count,
-    std::vector<std::size_t> expected_signer_indices) {
-    const FfiResult planned = callStablecoin(planner, request);
-    if (!planned.ok) {
-        return publicError(stablecoin_module::detail::stableFfiError(planned.error));
-    }
-    if (jsonString(planned.value, "programId") != expected_program_id) {
-        return publicError("backend_error");
-    }
-    return submitPlan(planned.value, fee_payer, expected_account_count, expected_signer_indices);
-}
-
-LogosMap StablecoinModuleImpl::submitPlan(const nlohmann::json& plan,
-                                          const std::string& fee_payer,
-                                          std::size_t expected_account_count,
-                                          const std::vector<std::size_t>& expected_signer_indices) {
-    const auto accounts_field = plan.find("accountIds");
-    const auto signers_field = plan.find("signingRequirements");
-    const auto instruction_field = plan.find("instruction");
-    const std::string program_id = jsonString(plan, "programId");
-    if (accounts_field == plan.end() || !accounts_field->is_array()
-        || signers_field == plan.end() || !signers_field->is_array()
-        || instruction_field == plan.end()
-        || !stablecoin_module::detail::isValidAccountIdHex(program_id)) {
-        return publicError("backend_error");
-    }
-
-    const std::vector<std::string> account_ids =
-        accounts_field->get<std::vector<std::string>>();
-    const std::vector<bool> signing_requirements =
-        signers_field->get<std::vector<bool>>();
-    const std::vector<std::uint8_t> instruction =
-        stablecoin_module::detail::jsonInstructionLeBytes(*instruction_field);
-    std::vector<bool> expected_signing_requirements(expected_account_count, false);
-    for (const std::size_t signer_index : expected_signer_indices) {
-        if (signer_index >= expected_account_count
-            || expected_signing_requirements[signer_index]) {
-            return publicError("backend_error");
-        }
-        expected_signing_requirements[signer_index] = true;
-    }
-    if (expected_account_count == 0 || account_ids.size() != expected_account_count
-        || signing_requirements.size() != expected_account_count
-        || !std::all_of(account_ids.begin(), account_ids.end(),
-                        stablecoin_module::detail::isValidAccountIdHex)
-        || signing_requirements != expected_signing_requirements
-        || instruction.empty()) {
-        return publicError("backend_error");
-    }
-    // The wallet rejects a payer that takes part in the transaction without signing.
-    if (fee_payer.empty()) return publicError("invalid_fee_payer");
-    for (std::size_t i = 0; i < account_ids.size(); ++i) {
-        if (account_ids[i] == fee_payer && !signing_requirements[i]) {
-            return publicError("invalid_fee_payer");
-        }
-    }
-
-    logos::CallError call_error;
-    const std::string raw = modules().lez_core.send_generic_public_transaction(
-        account_ids,
-        signing_requirements,
-        instruction,
-        program_id,
-        fee_payer,
-        &call_error);
-    if (!call_error.ok()) {
-        STABLECOIN_TRACE(
-            "lez_core submission transport failure: " << call_error.code);
-        return publicError("wallet_submission_failed");
-    }
-
-    const std::string transaction_id = stablecoin_module::detail::transactionId(raw);
-    if (transaction_id.empty()) return publicError("wallet_submission_failed");
-    LogosMap result = publicOk();
-    result["transactionId"] = transaction_id;
-    return result;
+    return invoke(stablecoin_redemption_rate_update_quote, json::object(),
+                  {Read::Engine, Read::ConfiguredOracle, Read::Clock}, nullptr, false);
 }
 
 LogosMap StablecoinModuleImpl::initializeProgram(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object()) return publicError("bad_request");
-        for (const char* key : {
-                 "adminId",
-                 "freezeAuthorityId",
-                 "collateralDefinitionId",
-                 "marketPriceOracleId",
-                 "marketPriceOracleProgramId",
-                 "stablecoinName",
-                 "feePayerId",
-             }) {
-            if (!hasString(request, key)) return publicError("bad_request");
-        }
-        for (const char* key : {
-                 "initialStabilityFeePerMillisecond",
-                 "initialControllerProportionalGain",
-                 "initialControllerIntegralGain",
-                 "initialMinimumCollateralizationRatio",
-                 "minimumMillisecondsBetweenRateUpdates",
-                 "maximumOraclePriceAgeMilliseconds",
-                 "initialRedemptionPrice",
-                 "minimumDebtAmount",
-                 "debtCeiling",
-             }) {
-            if (request.find(key) == request.end()) return publicError("bad_request");
-        }
-
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const std::string admin = normalizeAccountId(jsonString(request, "adminId"));
-        const std::string freeze_authority =
-            normalizeAccountId(jsonString(request, "freezeAuthorityId"));
-        const std::string collateral =
-            normalizeAccountId(jsonString(request, "collateralDefinitionId"));
-        const std::string oracle =
-            normalizeAccountId(jsonString(request, "marketPriceOracleId"));
-        const std::string oracle_program =
-            normalizeAccountId(jsonString(request, "marketPriceOracleProgramId"));
-        if (admin.empty() || freeze_authority.empty() || collateral.empty() || oracle.empty()
-            || oracle_program.empty()) {
-            return publicError("invalid_account_id");
-        }
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(jsonString(request, "feePayerId"));
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-
-        for (const char* key : {
-                 "protocolParametersIdHex",
-                 "stabilityFeeAccumulatorIdHex",
-                 "redemptionPriceStateIdHex",
-                 "stablecoinDefinitionIdHex",
-                 "stablecoinMasterHoldingIdHex",
-             }) {
-            if (!requireUninitialized(jsonString(info, key), error)) return publicError(error);
-        }
-
-        const json collateral_read = readPublicAccount(collateral);
-        const json oracle_read = readPublicAccount(oracle);
-        const json clock_read = readPublicAccount(jsonString(info, "clockIdHex"));
-        // The oracle may not exist yet (spec §3.2): the stablecoin launches before
-        // its market does. The planner checks the shape of one that exists.
-        const std::string oracle_status = jsonString(oracle_read, "status");
-        if (jsonString(collateral_read, "status") != "ok"
-            || (oracle_status != "ok" && oracle_status != "not_found")
-            || jsonString(clock_read, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-
-        return planAndSubmit(stablecoin_initialize_program_plan, {
-            {"stablecoinProgramId", info["programIdHex"]},
-            {"adminId", admin},
-            {"freezeAuthorityId", freeze_authority},
-            {"collateralDefinition", collateral_read},
-            {"marketPriceOracle", oracle_read},
-            {"marketPriceOracleProgramId", oracle_program},
-            {"clock", clock_read},
-            {"initialStabilityFeePerMillisecond",
-             request["initialStabilityFeePerMillisecond"]},
-            {"initialControllerProportionalGain",
-             request["initialControllerProportionalGain"]},
-            {"initialControllerIntegralGain", request["initialControllerIntegralGain"]},
-            {"initialMinimumCollateralizationRatio",
-             request["initialMinimumCollateralizationRatio"]},
-            {"minimumMillisecondsBetweenRateUpdates",
-             request["minimumMillisecondsBetweenRateUpdates"]},
-            {"maximumOraclePriceAgeMilliseconds",
-             request["maximumOraclePriceAgeMilliseconds"]},
-            {"initialRedemptionPrice", request["initialRedemptionPrice"]},
-            {"stablecoinName", request["stablecoinName"]},
-            {"minimumDebtAmount", request["minimumDebtAmount"]},
-            {"debtCeiling", request["debtCeiling"]},
-        }, jsonString(info, "programIdHex"), fee_payer, 9);
-    });
+    return invoke(stablecoin_initialize_program_plan, request,
+                  {Read::Engine, Read::CollateralDefinition, Read::InitialOracle});
 }
 
 LogosMap StablecoinModuleImpl::openPosition(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object()
-            || !hasString(request, "ownerId")
-            || !hasString(request, "positionNonce")
-            || !hasString(request, "initialCollateralAmount")
-            || !hasString(request, "userCollateralHoldingId")
-            || !hasString(request, "feePayerId")) {
-            return publicError("bad_request");
-        }
-
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
-
-        const std::string owner = normalizeAccountId(jsonString(request, "ownerId"));
-        const std::string holding_id =
-            normalizeAccountId(jsonString(request, "userCollateralHoldingId"));
-        if (owner.empty() || holding_id.empty()) return publicError("invalid_account_id");
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(jsonString(request, "feePayerId"));
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-        if (!requireWalletSigners({owner, holding_id}, error)) return publicError(error);
-
-        const json parameters = readPublicAccount(jsonString(info, "protocolParametersIdHex"));
-        const std::string parameters_status = jsonString(parameters, "status");
-        if (parameters_status == "not_found") return publicError("not_initialized");
-        if (parameters_status != "ok") return publicError("account_read_failed");
-
-        const FfiResult decoded_parameters = callStablecoin(
-            stablecoin_decode_protocol_parameters,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"protocolParameters", parameters},
-            });
-        if (!decoded_parameters.ok) {
-            return publicError(
-                stablecoin_module::detail::stableFfiError(decoded_parameters.error));
-        }
-        const std::string collateral_id =
-            jsonString(decoded_parameters.value, "collateralDefinitionIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(collateral_id)) {
-            return publicError("backend_error");
-        }
-
-        const json holding = readPublicAccount(holding_id);
-        const json collateral = readPublicAccount(collateral_id);
-        const json clock = readPublicAccount(jsonString(info, "clockIdHex"));
-        if (jsonString(holding, "status") != "ok"
-            || jsonString(collateral, "status") != "ok"
-            || jsonString(clock, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
-
-        const FfiResult planned = callStablecoin(
-            stablecoin_open_position_plan,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"ownerId", owner},
-                {"positionNonce", jsonString(request, "positionNonce")},
-                {"initialCollateralAmount", jsonString(request, "initialCollateralAmount")},
-                {"userCollateralHoldingId", holding_id},
-                {"userCollateralHolding", holding},
-                {"collateralDefinition", collateral},
-                {"protocolParameters", parameters},
-                {"clock", clock},
-            });
-        if (!planned.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(planned.error));
-        }
-        if (jsonString(planned.value, "programId") != jsonString(info, "programIdHex")) {
-            return publicError("backend_error");
-        }
-
-        const auto account_ids = planned.value.find("accountIds");
-        if (account_ids == planned.value.end() || !account_ids->is_array()
-            || account_ids->size() != 7) {
-            return publicError("backend_error");
-        }
-        for (const auto& account_id : *account_ids) {
-            if (!account_id.is_string()
-                || !stablecoin_module::detail::isValidAccountIdHex(
-                    account_id.get<std::string>())) {
-                return publicError("backend_error");
-            }
-        }
-        if (!requireUninitialized((*account_ids)[1].get<std::string>(), error)
-            || !requireUninitialized((*account_ids)[2].get<std::string>(), error)) {
-            return publicError(error);
-        }
-
-        return submitPlan(planned.value, fee_payer, 7, {0, 3});
-    });
+    return invoke(stablecoin_open_position_plan, request,
+                  {Read::Engine, Read::Position, Read::CollateralHolding});
 }
 
 LogosMap StablecoinModuleImpl::depositCollateral(const LogosMap& request) {
-    return guarded([&]() -> LogosMap {
-        if (!request.is_object()
-            || !hasString(request, "ownerId")
-            || !hasString(request, "positionNonce")
-            || !hasString(request, "userCollateralHoldingId")
-            || !hasString(request, "feePayerId")
-            || request.find("amount") == request.end()) {
-            return publicError("bad_request");
-        }
+    return invoke(stablecoin_deposit_collateral_plan, request,
+                  {Read::Position, Read::CollateralHolding});
+}
 
-        std::string error;
-        const json info = stablecoinProgramInfo(error);
-        if (!info.is_object()) return publicError(error.empty() ? "backend_error" : error);
+LogosMap StablecoinModuleImpl::closePosition(const LogosMap& request) {
+    return invoke(stablecoin_close_position_plan, request,
+                  {Read::Position});
+}
 
-        const std::string owner = normalizeAccountId(jsonString(request, "ownerId"));
-        const std::string holding_id =
-            normalizeAccountId(jsonString(request, "userCollateralHoldingId"));
-        if (owner.empty() || holding_id.empty()) return publicError("invalid_account_id");
-        // LEZ v0.2.5 charges public transactions; the payer is always explicit.
-        const std::string fee_payer = normalizeAccountId(jsonString(request, "feePayerId"));
-        if (fee_payer.empty()) return publicError("invalid_fee_payer");
-        if (!requireWalletSigners({owner, holding_id}, error)) return publicError(error);
+LogosMap StablecoinModuleImpl::withdrawCollateral(const LogosMap& request) {
+    return invoke(stablecoin_withdraw_collateral_plan, request,
+                  {Read::Engine, Read::Position, Read::Vault, Read::CollateralHolding, Read::Clock});
+}
 
-        const FfiResult addresses = callStablecoin(stablecoin_position_addresses, {
-            {"stablecoinProgramId", info["programIdHex"]},
-            {"ownerId", owner},
-            {"positionNonce", jsonString(request, "positionNonce")},
-        });
-        if (!addresses.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(addresses.error));
-        }
-        const std::string position_id = jsonString(addresses.value, "positionIdHex");
-        const std::string vault_id = jsonString(addresses.value, "vaultIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(position_id)
-            || !stablecoin_module::detail::isValidAccountIdHex(vault_id)) {
-            return publicError("backend_error");
-        }
+LogosMap StablecoinModuleImpl::generateDebt(const LogosMap& request) {
+    return invoke(stablecoin_generate_debt_plan, request,
+                  {Read::Engine, Read::Position, Read::StablecoinHolding, Read::StablecoinDefinition, Read::Clock});
+}
 
-        const std::string parameters_id = jsonString(info, "protocolParametersIdHex");
-        if (!stablecoin_module::detail::isValidAccountIdHex(parameters_id)) {
-            return publicError("backend_error");
-        }
-        const json parameters = readPublicAccount(parameters_id);
-        const std::string parameters_status = jsonString(parameters, "status");
-        if (parameters_status == "not_found") return publicError("not_initialized");
-        if (parameters_status != "ok") return publicError("account_read_failed");
+LogosMap StablecoinModuleImpl::repayDebt(const LogosMap& request) {
+    return invoke(stablecoin_repay_debt_plan, request,
+                  {Read::Engine, Read::Position, Read::StablecoinHolding, Read::Clock});
+}
 
-        const json position = readPublicAccount(position_id);
-        const json vault = readPublicAccount(vault_id);
-        const json holding = readPublicAccount(holding_id);
-        if (jsonString(position, "status") != "ok"
-            || jsonString(vault, "status") != "ok"
-            || jsonString(holding, "status") != "ok") {
-            return publicError("account_read_failed");
-        }
+LogosMap StablecoinModuleImpl::accrueStabilityFee(const std::string&, const std::string& fee_payer_id) {
+    return invoke(stablecoin_accrue_stability_fee_plan, {{"feePayerId", fee_payer_id}},
+                  {Read::Engine});
+}
 
-        const FfiResult planned = callStablecoin(
-            stablecoin_deposit_collateral_plan,
-            {
-                {"stablecoinProgramId", info["programIdHex"]},
-                {"ownerId", owner},
-                {"positionNonce", jsonString(request, "positionNonce")},
-                {"amount", request["amount"]},
-                {"userCollateralHoldingId", holding_id},
-                {"position", position},
-                {"vault", vault},
-                {"userCollateralHolding", holding},
-                {"protocolParameters", parameters},
-            });
-        if (!planned.ok) {
-            return publicError(stablecoin_module::detail::stableFfiError(planned.error));
-        }
-        if (jsonString(planned.value, "programId") != jsonString(info, "programIdHex")) {
-            return publicError("backend_error");
-        }
+LogosMap StablecoinModuleImpl::updateRedemptionRate(const std::string&, const std::string& fee_payer_id) {
+    return invoke(stablecoin_update_redemption_rate_plan, {{"feePayerId", fee_payer_id}},
+                  {Read::Engine, Read::ConfiguredOracle, Read::Clock});
+}
 
-        const auto account_ids = planned.value.find("accountIds");
-        const std::vector<std::string> expected_account_ids = {
-            owner,
-            position_id,
-            vault_id,
-            holding_id,
-            parameters_id,
-        };
-        if (account_ids == planned.value.end() || !account_ids->is_array()
-            || account_ids->size() != expected_account_ids.size()) {
-            return publicError("backend_error");
-        }
-        for (std::size_t index = 0; index < expected_account_ids.size(); ++index) {
-            if (!(*account_ids)[index].is_string()
-                || (*account_ids)[index].get<std::string>() != expected_account_ids[index]) {
-                return publicError("backend_error");
-            }
-        }
+LogosMap StablecoinModuleImpl::refreshGlobals(const std::string&, const std::string& fee_payer_id) {
+    return invoke(stablecoin_refresh_globals_plan, {{"feePayerId", fee_payer_id}},
+                  {Read::Engine, Read::ConfiguredOracle});
+}
 
-        return submitPlan(planned.value, fee_payer, expected_account_ids.size(), {0, 3});
-    });
+LogosMap StablecoinModuleImpl::setStabilityFeePerMillisecond(const LogosMap& request) {
+    return invoke(stablecoin_set_stability_fee_per_millisecond_plan, request,
+                  {Read::Engine, Read::Clock});
+}
+
+LogosMap StablecoinModuleImpl::setMinimumCollateralizationRatio(const LogosMap& request) {
+    return invoke(stablecoin_set_minimum_collateralization_ratio_plan, request,
+                  {Read::Engine});
+}
+
+LogosMap StablecoinModuleImpl::setDebtLimits(const LogosMap& request) {
+    return invoke(stablecoin_set_debt_limits_plan, request,
+                  {Read::Engine});
+}
+
+LogosMap StablecoinModuleImpl::setControllerGains(const LogosMap& request) {
+    return invoke(stablecoin_set_controller_gains_plan, request,
+                  {Read::Engine});
+}
+
+LogosMap StablecoinModuleImpl::setTimingParameters(const LogosMap& request) {
+    return invoke(stablecoin_set_timing_parameters_plan, request,
+                  {Read::Engine});
+}
+
+LogosMap StablecoinModuleImpl::setAdmin(const LogosMap& request) {
+    return invoke(stablecoin_set_admin_plan, request,
+                  {Read::Engine});
+}
+
+LogosMap StablecoinModuleImpl::setFreezeAuthority(const LogosMap& request) {
+    return invoke(stablecoin_set_freeze_authority_plan, request,
+                  {Read::Engine});
+}
+
+LogosMap StablecoinModuleImpl::setMarketPriceOracle(const LogosMap& request) {
+    return invoke(stablecoin_set_market_price_oracle_plan, request,
+                  {Read::Engine, Read::ReplacementOracle});
+}
+
+LogosMap StablecoinModuleImpl::freeze(const LogosMap& request) {
+    return invoke(stablecoin_freeze_plan, request,
+                  {Read::Engine});
+}
+
+LogosMap StablecoinModuleImpl::unfreeze(const LogosMap& request) {
+    return invoke(stablecoin_unfreeze_plan, request,
+                  {Read::Engine});
 }

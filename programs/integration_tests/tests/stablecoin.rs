@@ -6,6 +6,8 @@
 
 #[path = "stablecoin/harness.rs"]
 mod harness;
+#[path = "stablecoin/module.rs"]
+mod module;
 
 use clock_core::clock_actor;
 use harness::*;

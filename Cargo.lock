@@ -2398,10 +2398,12 @@ dependencies = [
  "nft_core",
  "nft_ffi",
  "programs",
+ "serde",
  "serde_json",
  "spel-framework-core",
  "stablecoin-methods",
  "stablecoin_core",
+ "stablecoin_ffi",
  "token-methods",
  "token-mint-authority-methods",
  "token_core",
@@ -4336,6 +4338,26 @@ dependencies = [
  "risc0-zkvm",
  "serde",
  "spel-attrs",
+ "twap_oracle_core",
+]
+
+[[package]]
+name = "stablecoin_ffi"
+version = "0.1.0"
+dependencies = [
+ "alloy-primitives",
+ "borsh",
+ "cbindgen",
+ "clock_core",
+ "hex",
+ "lee_core",
+ "program_loader_core",
+ "reqwest",
+ "risc0-binfmt",
+ "serde",
+ "serde_json",
+ "stablecoin_core",
+ "token_core",
  "twap_oracle_core",
 ]
 

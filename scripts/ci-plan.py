@@ -145,9 +145,7 @@ COMPONENTS = [
     program("token_mint_authority", "token"),
     module("amm", "programs/amm/core/", "programs/token/core/", "programs/twap_oracle/core/"),
     module("oracle", "programs/twap_oracle/core/"),
-    # stablecoin_ffi also links token_program and stablecoin_program and tests
-    # against the stablecoin guest.
-    module("stablecoin", "programs/stablecoin/", "programs/token/", "programs/twap_oracle/core/"),
+    module("stablecoin", "programs/stablecoin/core/", "programs/token/core/", "programs/twap_oracle/core/"),
     module("token", "programs/token/core/"),
     module("nft", "programs/nft/core/"),
     # Its contract tests run WalletControl against each app's QtRO backend contract.
@@ -178,8 +176,9 @@ COMPONENTS = [
     {
         "kind": "single",
         "name": "integration",
-        # token_ffi.rs and nft_ffi.rs run the modules' FFI plans through the guests.
-        "paths": ["programs/", "modules/token/ffi/", "modules/nft/ffi/"],
+        # token_ffi.rs, nft_ffi.rs and the stablecoin tests run the modules' FFI plans through
+        # the guests.
+        "paths": ["programs/", "modules/token/ffi/", "modules/nft/ffi/", "modules/stablecoin/ffi/"],
     },
     {
         "kind": "single",
