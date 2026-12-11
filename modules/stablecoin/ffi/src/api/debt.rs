@@ -1,97 +1,61 @@
 use alloy_primitives::{U256, U512};
-use clock_core::CLOCK_01_PROGRAM_ACCOUNT_ID;
+use lee_core::account::Actor;
 use stablecoin_core::{
     collateralization::collateralization_values,
-    compute_stablecoin_definition_pda, compute_stablecoin_master_holding_pda,
     debt_limits::{meets_debt_floor, within_debt_ceiling},
     math::{
         compute_current_redemption_price_wide, FIXED_POINT_ONE,
         MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS,
     },
-    Instruction,
+    Engine, Message,
 };
-use token_core::{TokenDefinition, TokenHolding};
 
 use super::{
-    decode::{
-        validated_protocol_parameters, validated_redemption_price_state,
-        validated_stability_fee_accumulator,
-    },
+    actors::{definition, holding_balance, Plan},
+    decode::engine,
     parse_stablecoin_program_id,
-    plan::{parse_account_id, parse_decimal_u64, parse_u128, plan_response, required_account},
+    plan::{parse_account_id, parse_u128},
     position::validated_position,
     projection::clock_timestamp,
     GenerateDebtPlanRequest, StablecoinApiError, StablecoinResult,
 };
-
 /// Validate borrowing with narrow debt pricing and wide post-mint health.
 pub fn generate_debt_plan(request: GenerateDebtPlanRequest) -> StablecoinResult {
     let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
     let owner = parse_account_id(&request.owner_id)?;
-    let nonce = parse_decimal_u64(&request.position_nonce)?;
     let amount = parse_u128(&request.amount)?;
     let destination_id = parse_account_id(&request.user_stablecoin_holding_id)?;
-    let (position_id, position) = validated_position(program_id, owner, nonce, &request.position)?;
-    let (parameters_id, parameters) =
-        validated_protocol_parameters(program_id, &request.protocol_parameters)?;
+    let position = validated_position(program_id, owner, &request.position)?;
+    let Engine {
+        parameters,
+        fee: accumulator,
+        redemption,
+        ..
+    } = engine(program_id, &request.engine)?;
     if parameters.is_frozen {
         return Err(StablecoinApiError::new("protocol_frozen"));
     }
-    let (accumulator_id, accumulator) =
-        validated_stability_fee_accumulator(program_id, &request.stability_fee_accumulator)?;
-    let (redemption_id, redemption) =
-        validated_redemption_price_state(program_id, &request.redemption_price_state)?;
     let now = clock_timestamp(&request.clock)?;
 
-    let (definition_id, definition_account) = required_account(&request.stablecoin_definition)?;
-    if definition_id != parameters.stablecoin_definition_id
-        || definition_id != compute_stablecoin_definition_pda(program_id)
-    {
-        return Err(StablecoinApiError::new("stablecoin_definition_mismatch"));
+    let definition_id = parameters.stablecoin_definition_id;
+    let token = parameters.token_program_id;
+    let definition = definition(
+        &request.stablecoin_definition,
+        Actor::new(definition_id, token),
+        "invalid_stablecoin_definition",
+    )?;
+    if definition.authority != Some(definition_id) {
+        return Err(StablecoinApiError::new("invalid_stablecoin_mint_authority"));
     }
-    let definition = TokenDefinition::try_from(&definition_account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_stablecoin_definition"))?;
-    let total_supply = match definition {
-        TokenDefinition::Fungible {
-            total_supply,
-            authority,
-            ..
-        } => {
-            if authority != Some(definition_id) {
-                return Err(StablecoinApiError::new("invalid_stablecoin_mint_authority"));
-            }
-            total_supply
-        }
-        TokenDefinition::NonFungible { .. } => {
-            return Err(StablecoinApiError::new("invalid_stablecoin_definition"))
-        }
-    };
-    if destination_id == owner || destination_id == definition_id {
-        return Err(StablecoinApiError::new("invalid_user_stablecoin_holding"));
-    }
-    let (read_destination, destination_account) =
-        required_account(&request.user_stablecoin_holding)?;
-    if read_destination != destination_id {
-        return Err(StablecoinApiError::new("invalid_user_stablecoin_holding"));
-    }
-    if destination_account.program_owner != definition_account.program_owner {
-        return Err(StablecoinApiError::new("token_program_mismatch"));
-    }
-    let destination = TokenHolding::try_from(&destination_account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_user_stablecoin_holding"))?;
-    let balance = match destination {
-        TokenHolding::Fungible {
-            definition_id: holding_definition,
-            balance,
-        } if holding_definition == definition_id => balance,
-        TokenHolding::Fungible { .. } => {
-            return Err(StablecoinApiError::new("stablecoin_definition_mismatch"))
-        }
-        TokenHolding::NftMaster { .. } | TokenHolding::NftPrintedCopy { .. } => {
-            return Err(StablecoinApiError::new("invalid_user_stablecoin_holding"))
-        }
-    };
-    total_supply
+    let destination = Actor::new(destination_id, token);
+    let balance = holding_balance(
+        &request.user_stablecoin_holding,
+        destination,
+        definition_id,
+        "invalid_user_stablecoin_holding",
+    )?;
+    definition
+        .total_supply
         .checked_add(amount)
         .ok_or_else(|| StablecoinApiError::new("stablecoin_supply_overflow"))?;
     balance
@@ -148,22 +112,14 @@ pub fn generate_debt_plan(request: GenerateDebtPlanRequest) -> StablecoinResult 
     {
         return Err(StablecoinApiError::new("position_undercollateralized"));
     }
-    plan_response(
-        program_id,
-        [
-            owner,
-            position_id,
-            definition_id,
-            destination_id,
-            compute_stablecoin_master_holding_pda(program_id),
-            accumulator_id,
-            redemption_id,
-            parameters_id,
-            CLOCK_01_PROGRAM_ACCOUNT_ID,
-        ],
-        [true, false, false, false, false, false, false, false, false],
-        Instruction::GenerateDebt { amount },
-    )
+    let mut plan = Plan::new(owner, program_id, true);
+    plan.engine(program_id);
+    plan.accrual(program_id, &parameters);
+    plan.add(destination, false);
+    plan.message(Message::GenerateDebt {
+        to: destination_id,
+        amount,
+    })
 }
 
 fn checked_mul_div(a: u128, b: u128, divisor: u128) -> Option<u128> {

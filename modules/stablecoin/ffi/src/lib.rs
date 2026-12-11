@@ -2,10 +2,11 @@
 
 mod account;
 mod ffi;
+mod public_account;
 
 pub mod api;
 
-pub use account::{AccountRead, WalletAccount};
+pub use account::{AccountRead, WalletAccount, WalletActorState};
 pub use api::{
     accrue_stability_fee_plan, close_position_plan, current_global_state, decode_position,
     decode_protocol_parameters, decode_redemption_price_state, decode_stability_fee_accumulator,

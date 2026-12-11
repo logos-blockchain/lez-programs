@@ -104,9 +104,7 @@ COMPONENTS = [
     program("token_mint_authority", "token"),
     module("amm", "programs/amm/core/", "programs/token/core/", "programs/twap_oracle/core/"),
     module("oracle", "programs/twap_oracle/core/"),
-    # stablecoin_ffi also links token_program and stablecoin_program and tests
-    # against the stablecoin guest.
-    module("stablecoin", "programs/stablecoin/", "programs/token/", "programs/twap_oracle/core/"),
+    module("stablecoin", "programs/stablecoin/core/", "programs/token/core/", "programs/twap_oracle/core/"),
     module("token", "programs/token/core/"),
     app("wallet", "apps/shared/wallet/"),
     app("amm", "apps/amm/", "apps/shared/wallet/"),
@@ -120,7 +118,7 @@ COMPONENTS = [
     {
         "kind": "single",
         "name": "integration",
-        "paths": ["programs/"],
+        "paths": ["programs/", "modules/stablecoin/ffi/"],
     },
     {
         "kind": "single",

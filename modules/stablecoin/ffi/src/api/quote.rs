@@ -1,25 +1,24 @@
+use lee_core::account::Actor;
 use serde_json::{json, Value};
 use stablecoin_core::{
     bound_redemption_price,
     math::{compute_current_redemption_price_wide, oracle_price_to_fixed_point},
     run_controller_tick, INTEGRAL_CLAMP, RATE_DELTA_CLAMP,
 };
-use twap_oracle_core::OraclePriceAccount;
+use twap_oracle_core::{OraclePrice, OracleState};
 
 use super::{
-    decode::{validated_protocol_parameters, validated_redemption_price_state},
-    parse_stablecoin_program_id,
-    plan::optional_account,
-    projection::clock_timestamp,
+    decode::engine, parse_stablecoin_program_id, projection::clock_timestamp,
     RedemptionRateUpdateQuoteRequest, StablecoinApiError, StablecoinResult,
 };
 
 pub fn redemption_rate_update_quote(request: RedemptionRateUpdateQuoteRequest) -> StablecoinResult {
     let stablecoin_program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
-    let (_, parameters) =
-        validated_protocol_parameters(stablecoin_program_id, &request.protocol_parameters)?;
-    let (_, redemption) =
-        validated_redemption_price_state(stablecoin_program_id, &request.redemption_price_state)?;
+    let stablecoin_core::Engine {
+        parameters,
+        redemption,
+        ..
+    } = engine(stablecoin_program_id, &request.engine)?;
     let oracle = usable_market_price_oracle(&request.market_price_oracle, &parameters)?;
     let now = clock_timestamp(&request.clock)?;
 
@@ -124,22 +123,40 @@ pub fn redemption_rate_update_quote(request: RedemptionRateUpdateQuoteRequest) -
 pub(super) fn usable_market_price_oracle(
     read: &crate::AccountRead,
     parameters: &stablecoin_core::ProtocolParameters,
-) -> Result<Option<OraclePriceAccount>, StablecoinApiError> {
-    let (account_id, account) = optional_account(read)?;
-    if account_id != parameters.market_price_oracle_id {
-        return Err(StablecoinApiError::new("market_price_oracle_mismatch"));
+) -> Result<Option<OraclePrice>, StablecoinApiError> {
+    let bytes = read.state(Actor::new(
+        parameters.market_price_oracle_id,
+        parameters.market_price_oracle_program_id,
+    ))?;
+    Ok(match borsh::from_slice(&bytes) {
+        Ok(OracleState::Price(price))
+            if price.base_asset == parameters.stablecoin_definition_id
+                && price.quote_asset == parameters.collateral_definition_id =>
+        {
+            Some(price)
+        }
+        _ => None,
+    })
+}
+
+/// An oracle may be bound before launch. Check an existing TWAP price against the intended pair.
+pub(super) fn check_oracle(
+    read: &crate::AccountRead,
+    actor: Actor,
+    base: lee_core::account::AccountId,
+    quote: lee_core::account::AccountId,
+) -> Result<(), StablecoinApiError> {
+    let bytes = read.state(actor)?;
+    if bytes.is_empty() {
+        return Ok(());
     }
-    if account == lee_core::account::Account::default()
-        || account.program_owner != parameters.market_price_oracle_program_id
-    {
-        return Ok(None);
+    match borsh::from_slice(&bytes) {
+        Ok(OracleState::Price(price)) if price.base_asset == base && price.quote_asset == quote => {
+            Ok(())
+        }
+        Ok(OracleState::Price(_)) => Err(StablecoinApiError::new("oracle_asset_mismatch")),
+        _ => Err(StablecoinApiError::new("invalid_market_price_oracle")),
     }
-    Ok(OraclePriceAccount::try_from(&account.data)
-        .ok()
-        .filter(|oracle| {
-            oracle.base_asset == parameters.stablecoin_definition_id
-                && oracle.quote_asset == parameters.collateral_definition_id
-        }))
 }
 
 fn blocker(code: &'static str, details: Value) -> Value {
@@ -153,37 +170,21 @@ fn blocker(code: &'static str, details: Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use clock_core::{ClockAccountData, CLOCK_01_PROGRAM_ACCOUNT_ID};
-    use lee_core::account::{Account, AccountId, Data, Nonce};
+    use lee_core::account::AccountId;
     use stablecoin_core::{
-        compute_protocol_parameters_pda, compute_redemption_price_state_pda,
         math::{FIXED_POINT_ONE, MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS},
         ProtocolParameters, RedemptionPriceState,
     };
 
     use super::*;
-    use crate::account::{account_id_hex, account_read};
-
-    const STABLECOIN_PROGRAM_ID: AccountId = AccountId::new([0x11_u8; 32]);
-    const ORACLE_PROGRAM_ID: AccountId = AccountId::new([0x22_u8; 32]);
-    const CLOCK_PROGRAM_ID: AccountId = AccountId::new([0x33_u8; 32]);
-
-    fn id(seed: u8) -> AccountId {
-        AccountId::new([seed; 32])
-    }
-
-    fn account(owner: AccountId, data: Data) -> Account {
-        Account {
-            program_owner: owner,
-            balance: 0,
-            data,
-            nonce: Nonce(0),
-        }
-    }
-
+    use crate::{
+        account::account_id_hex,
+        api::test_support::{clock, engine, engine_read, id, read, ORACLE, PROGRAM, TOKEN},
+        AccountRead,
+    };
     fn parameters(oracle_id: AccountId) -> ProtocolParameters {
         ProtocolParameters {
-            schema_version: stablecoin_core::GLOBAL_SCHEMA_VERSION,
+            token_program_id: TOKEN,
             minimum_debt_amount: 1,
             debt_ceiling: u128::MAX,
             admin_account_id: id(1),
@@ -191,7 +192,7 @@ mod tests {
             stablecoin_definition_id: id(3),
             collateral_definition_id: id(4),
             market_price_oracle_id: oracle_id,
-            market_price_oracle_program_id: ORACLE_PROGRAM_ID,
+            market_price_oracle_program_id: ORACLE,
             stability_fee_per_millisecond: FIXED_POINT_ONE,
             controller_proportional_gain: FIXED_POINT_ONE as i128,
             controller_integral_gain: 0,
@@ -211,62 +212,38 @@ mod tests {
         }
     }
 
-    fn oracle(oracle_id: AccountId, price: u128, timestamp: u64) -> (AccountId, Account) {
-        (
-            oracle_id,
-            account(
-                ORACLE_PROGRAM_ID,
-                Data::from(&OraclePriceAccount {
-                    // The stablecoin and collateral bound in `parameters`.
-                    base_asset: id(3),
-                    quote_asset: id(4),
-                    price,
-                    timestamp,
-                    source_id: id(10),
-                    confidence_interval: 0,
-                }),
-            ),
+    fn oracle(oracle_id: AccountId, price: u128, timestamp: u64) -> AccountRead {
+        read(
+            Actor::new(oracle_id, ORACLE),
+            OracleState::Price(OraclePrice {
+                base_asset: id(3),
+                quote_asset: id(4),
+                price,
+                timestamp,
+                source_id: id(10),
+                confidence_interval: 0,
+            })
+            .encode(),
         )
     }
-
     fn request(
-        parameters: &ProtocolParameters,
+        params: &ProtocolParameters,
         redemption: &RedemptionPriceState,
-        oracle: &(AccountId, Account),
+        oracle: &AccountRead,
         now: u64,
     ) -> RedemptionRateUpdateQuoteRequest {
-        let clock = ClockAccountData {
-            block_id: 1,
-            timestamp: now,
-        };
+        let mut e = engine();
+        e.parameters = params.clone();
+        e.redemption = redemption.clone();
         RedemptionRateUpdateQuoteRequest {
-            stablecoin_program_id: account_id_hex(STABLECOIN_PROGRAM_ID),
-            protocol_parameters: account_read(
-                compute_protocol_parameters_pda(STABLECOIN_PROGRAM_ID),
-                &account(STABLECOIN_PROGRAM_ID, Data::from(parameters)),
-            ),
-            redemption_price_state: account_read(
-                compute_redemption_price_state_pda(STABLECOIN_PROGRAM_ID),
-                &account(STABLECOIN_PROGRAM_ID, Data::from(redemption)),
-            ),
-            market_price_oracle: account_read(oracle.0, &oracle.1),
-            clock: account_read(
-                CLOCK_01_PROGRAM_ACCOUNT_ID,
-                &account(
-                    CLOCK_PROGRAM_ID,
-                    Data::try_from(clock.to_bytes()).expect("clock data fits"),
-                ),
-            ),
+            stablecoin_program_id: account_id_hex(PROGRAM),
+            engine: engine_read(e),
+            market_price_oracle: oracle.clone(),
+            clock: clock(now),
         }
     }
-
     fn value(request: RedemptionRateUpdateQuoteRequest) -> Value {
         redemption_rate_update_quote(request).expect("quote succeeds")
-    }
-
-    fn assert_error(request: RedemptionRateUpdateQuoteRequest, expected: &str) {
-        let error = redemption_rate_update_quote(request).expect_err("quote must fail");
-        assert_eq!(error.code(), expected);
     }
 
     #[test]
@@ -647,147 +624,5 @@ mod tests {
         ] {
             assert!(quoted[key].is_string(), "{key} must remain an exact string");
         }
-    }
-
-    #[test]
-    fn quote_validates_global_oracle_and_clock_inputs() {
-        let oracle_id = id(5);
-        let params = parameters(oracle_id);
-        let state = redemption(FIXED_POINT_ONE, 0, 0);
-        let observation = oracle(oracle_id, FIXED_POINT_ONE, 1);
-        let base = request(&params, &state, &observation, 1);
-
-        let mut invalid_program = base.clone();
-        invalid_program.stablecoin_program_id = String::from("not-a-program-id");
-        assert_error(invalid_program, "invalid_program_id");
-
-        let mut wrong_parameters_pda = base.clone();
-        wrong_parameters_pda.protocol_parameters.id = account_id_hex(id(20));
-        assert_error(wrong_parameters_pda, "protocol_parameters_pda_mismatch");
-
-        let mut wrong_parameters_owner = base.clone();
-        wrong_parameters_owner
-            .protocol_parameters
-            .account
-            .as_mut()
-            .expect("account exists")
-            .program_owner = account_id_hex(ORACLE_PROGRAM_ID);
-        assert_error(wrong_parameters_owner, "stablecoin_program_mismatch");
-
-        let mut malformed_parameters = base.clone();
-        malformed_parameters
-            .protocol_parameters
-            .account
-            .as_mut()
-            .expect("account exists")
-            .data = String::from("00");
-        assert_error(malformed_parameters, "invalid_protocol_parameters_data");
-
-        let mut wrong_redemption_pda = base.clone();
-        wrong_redemption_pda.redemption_price_state.id = account_id_hex(id(21));
-        assert_error(wrong_redemption_pda, "redemption_price_state_pda_mismatch");
-
-        let mut wrong_redemption_owner = base.clone();
-        wrong_redemption_owner
-            .redemption_price_state
-            .account
-            .as_mut()
-            .expect("account exists")
-            .program_owner = account_id_hex(ORACLE_PROGRAM_ID);
-        assert_error(wrong_redemption_owner, "stablecoin_program_mismatch");
-
-        let mut malformed_redemption = base.clone();
-        malformed_redemption
-            .redemption_price_state
-            .account
-            .as_mut()
-            .expect("account exists")
-            .data = String::from("00");
-        assert_error(malformed_redemption, "invalid_redemption_price_state_data");
-
-        let mut wrong_oracle_id = base.clone();
-        wrong_oracle_id.market_price_oracle.id = account_id_hex(id(22));
-        assert_error(wrong_oracle_id, "market_price_oracle_mismatch");
-
-        let mut malformed_oracle = base.clone();
-        malformed_oracle
-            .market_price_oracle
-            .account
-            .as_mut()
-            .expect("account exists")
-            .data = String::from("00");
-        // Like the program's `read_oracle`, an oracle that does not decode is just
-        // unusable: the quote is blocked, not rejected.
-        let blocked = value(malformed_oracle);
-        assert_eq!(blocked["canSubmit"], false);
-        assert_eq!(blocked["errors"][0]["code"], "oracle_unavailable");
-
-        let mut failed_read = base.clone();
-        failed_read.market_price_oracle.status = String::from("backend_error");
-        failed_read.market_price_oracle.account = None;
-        assert_error(failed_read, "account_read_failed");
-
-        let mut missing_with_wrong_id = base.clone();
-        missing_with_wrong_id.market_price_oracle.id = account_id_hex(id(22));
-        missing_with_wrong_id.market_price_oracle.status = String::from("not_found");
-        missing_with_wrong_id.market_price_oracle.account = None;
-        assert_error(missing_with_wrong_id, "market_price_oracle_mismatch");
-
-        let mut wrong_clock_id = base.clone();
-        wrong_clock_id.clock.id = account_id_hex(id(23));
-        assert_error(wrong_clock_id, "invalid_clock");
-
-        let mut malformed_clock = base;
-        malformed_clock
-            .clock
-            .account
-            .as_mut()
-            .expect("account exists")
-            .data = String::from("00");
-        assert_error(malformed_clock, "invalid_clock");
-    }
-
-    #[test]
-    fn oracle_from_an_untrusted_program_blocks_the_quote() {
-        let oracle_id = id(5);
-        let params = parameters(oracle_id);
-        let state = redemption(FIXED_POINT_ONE, 0, 0);
-        let mut observation = oracle(oracle_id, FIXED_POINT_ONE, 1);
-        observation.1.program_owner = AccountId::new([0xFF; 32]);
-
-        let quoted = value(request(&params, &state, &observation, 1));
-        assert_eq!(quoted["canSubmit"], false);
-        assert_eq!(quoted["errors"][0]["code"], "oracle_unavailable");
-        assert!(quoted["marketPrice"].is_null());
-        assert!(quoted["nextRedemptionRatePerMillisecond"].is_null());
-    }
-
-    #[test]
-    fn an_oracle_that_does_not_exist_yet_or_quotes_another_pair_blocks_the_quote() {
-        let oracle_id = id(5);
-        let params = parameters(oracle_id);
-        let state = redemption(FIXED_POINT_ONE, 0, 0);
-
-        // Bound before the market exists (spec §3.2).
-        let missing = (oracle_id, Account::default());
-        let quoted = value(request(&params, &state, &missing, 1));
-        assert_eq!(quoted["canSubmit"], false);
-        assert_eq!(quoted["errors"][0]["code"], "oracle_unavailable");
-        assert_eq!(quoted["marketPrice"], Value::Null);
-
-        // The module reports an all-zero account as `not_found` with no account.
-        let mut not_found = request(&params, &state, &missing, 1);
-        not_found.market_price_oracle.status = String::from("not_found");
-        not_found.market_price_oracle.account = None;
-        let quoted = value(not_found);
-        assert_eq!(quoted["canSubmit"], false);
-        assert_eq!(quoted["errors"][0]["code"], "oracle_unavailable");
-
-        let mut other_pair = oracle(oracle_id, FIXED_POINT_ONE, 1);
-        let mut decoded = OraclePriceAccount::try_from(&other_pair.1.data).expect("oracle");
-        decoded.base_asset = id(8);
-        other_pair.1.data = Data::from(&decoded);
-        let quoted = value(request(&params, &state, &other_pair, 1));
-        assert_eq!(quoted["errors"][0]["code"], "oracle_unavailable");
     }
 }

@@ -15,6 +15,14 @@ extern "C" {
 #endif // __cplusplus
 
 /**
+ * Resolves an ambiguous empty wallet reply against the wallet's sequencer.
+ *
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *stablecoin_read_public_account(const char *request_json);
+
+/**
  * Resolves the stablecoin program ID and derives all singleton account IDs.
  *
  * # Safety
@@ -23,7 +31,7 @@ extern "C" {
 char *stablecoin_program_info(const char *request_json);
 
 /**
- * Decodes and validates the singleton `ProtocolParameters` account.
+ * Reads protocol parameters from the engine actor.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
@@ -31,7 +39,7 @@ char *stablecoin_program_info(const char *request_json);
 char *stablecoin_decode_protocol_parameters(const char *request_json);
 
 /**
- * Decodes and validates the singleton `StabilityFeeAccumulator` account.
+ * Reads the stored stability fee accumulator from the engine actor.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
@@ -39,7 +47,7 @@ char *stablecoin_decode_protocol_parameters(const char *request_json);
 char *stablecoin_decode_stability_fee_accumulator(const char *request_json);
 
 /**
- * Derives the position and collateral-vault account IDs for an owner and nonce.
+ * Resolves the owner's position actor and collateral vault.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
@@ -47,7 +55,7 @@ char *stablecoin_decode_stability_fee_accumulator(const char *request_json);
 char *stablecoin_position_info(const char *request_json);
 
 /**
- * Decodes and validates a stablecoin `Position` account.
+ * Decodes the owner's stablecoin position actor.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
@@ -55,7 +63,7 @@ char *stablecoin_position_info(const char *request_json);
 char *stablecoin_decode_position(const char *request_json);
 
 /**
- * Decodes and validates the singleton `RedemptionPriceState` account.
+ * Reads stored redemption prices and controller state from the engine actor.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
@@ -63,7 +71,7 @@ char *stablecoin_decode_position(const char *request_json);
 char *stablecoin_decode_redemption_price_state(const char *request_json);
 
 /**
- * Validates stablecoin global accounts and projects their current values at `CLOCK_01`.
+ * Projects the engine state at the current LEZ clock timestamp.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
@@ -103,7 +111,7 @@ char *stablecoin_update_redemption_rate_plan(const char *request_json);
 char *stablecoin_refresh_globals_plan(const char *request_json);
 
 /**
- * Builds the exact wallet submission plan for `InitializeProgram`.
+ * Builds the exact wallet submission plan for `Initialize`.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
@@ -119,7 +127,7 @@ char *stablecoin_initialize_program_plan(const char *request_json);
 char *stablecoin_open_position_plan(const char *request_json);
 
 /**
- * Derives a position and its collateral vault from owner and nonce.
+ * Resolves the owner's position and derives its collateral vault.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
@@ -231,7 +239,7 @@ char *stablecoin_set_freeze_authority_plan(const char *request_json);
 char *stablecoin_set_market_price_oracle_plan(const char *request_json);
 
 /**
- * Builds the idempotent, current-authority plan for the unit `Freeze` instruction.
+ * Builds the idempotent, current-authority plan for the `Freeze` message.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
@@ -239,7 +247,7 @@ char *stablecoin_set_market_price_oracle_plan(const char *request_json);
 char *stablecoin_freeze_plan(const char *request_json);
 
 /**
- * Builds the idempotent, current-authority plan for the unit `Unfreeze` instruction.
+ * Builds the idempotent, current-authority plan for the `Unfreeze` message.
  *
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.

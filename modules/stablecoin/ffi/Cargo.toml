@@ -9,21 +9,17 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 alloy-primitives = { version = "1", default-features = false }
 borsh = { workspace = true }
-clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.2.5-rc2" }
+clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 hex = "0.4"
 lee_core = { workspace = true }
-risc0-binfmt = { version = "=3.0.4", default-features = false }
-risc0-zkvm = { workspace = true }
+program_loader_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+risc0-binfmt = { version = "=3.0.6", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 stablecoin_core = { workspace = true }
 token_core = { workspace = true }
 twap_oracle_core = { workspace = true }
 
 [build-dependencies]
 cbindgen = "0.28"
-
-[dev-dependencies]
-stablecoin-methods = { path = "../../../programs/stablecoin/methods" }
-stablecoin_program = { workspace = true }
-token_program = { workspace = true }
