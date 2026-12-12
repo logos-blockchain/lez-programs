@@ -19,6 +19,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, revert, INVALID_INPUT};
 use stablecoin_core::{
     compute_position_vault_pda, compute_position_vault_pda_seed,
     event::{PositionOpened, StablecoinEvent as _},
@@ -35,7 +36,7 @@ use crate::{checks, engine_actor, engine_state, position_state, program_id, save
 /// another program than this one; this run holds the token's when the transaction marks the
 /// holding as a signer.
 ///
-/// # Panics
+/// # Failures
 /// - `"this actor is the engine"` when the receiver holds engine state.
 /// - `"this account already has a position"` when it holds a position.
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
@@ -77,7 +78,7 @@ pub(crate) fn open_position(
 /// to the sender with the token program and the collateral definition. Any actor of this
 /// program may ask: only the program's own code, after its owner check, sends `OpenRequest`.
 ///
-/// # Panics
+/// # Failures
 /// - `"this actor is not the engine"` when the receiver holds no engine state.
 /// - `"Protocol is frozen"` while the protocol is frozen.
 pub(crate) fn approve(
@@ -86,7 +87,7 @@ pub(crate) fn approve(
     initial_collateral_amount: u128,
 ) -> Response {
     let parameters = engine_state(input).parameters;
-    assert!(!parameters.is_frozen, "Protocol is frozen");
+    require!(INVALID_INPUT, !parameters.is_frozen, "Protocol is frozen");
     Response::keep_state().send_sync(
         from,
         &Internal::OpenApproved {
@@ -106,7 +107,7 @@ pub(crate) fn approve(
 /// transaction, where a holding of another token is refused. A deposit relies on the same pin
 /// (see `deposit_collateral`).
 ///
-/// # Panics
+/// # Failures
 /// - `"this actor is the engine"` / `"this account already has a position"` when the receiver holds
 ///   state.
 /// - `"only the engine may send this"` when the sender is anyone else.
@@ -149,11 +150,12 @@ pub(crate) fn opened(
 /// At the owner's actor, from itself: pull `amount` from `collateral_holding` at the position's
 /// token program into the vault, lending the grant over that actor if the root run lent it.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the position itself may send this"` when the sender is any other actor.
 /// - `"this account has no position"` when the receiver holds no position.
 pub(crate) fn fund(input: &ReceiveInput, collateral_holding: AccountId, amount: u128) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.from == Some(input.receiver),
         "only the position itself may send this"
     );
@@ -171,8 +173,10 @@ pub(crate) fn fund(input: &ReceiveInput, collateral_holding: AccountId, amount: 
 /// The receiver has no position yet.
 fn assert_no_state(input: &ReceiveInput) {
     match StablecoinState::decode(&input.pre_state) {
-        Some(StablecoinState::Engine(_)) => panic!("this actor is the engine"),
-        Some(StablecoinState::Position(_)) => panic!("this account already has a position"),
+        Some(StablecoinState::Engine(_)) => revert!(INVALID_INPUT, "this actor is the engine"),
+        Some(StablecoinState::Position(_)) => {
+            revert!(INVALID_INPUT, "this account already has a position")
+        }
         None => {}
     }
 }

@@ -31,6 +31,7 @@ GLOBAL = [
     ".github/",
     "Cargo.toml",
     "Cargo.lock",
+    "programs/common/revert/",
     "rust-toolchain.toml",
     ".cargo/",
     "clippy.toml",

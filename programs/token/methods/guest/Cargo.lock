@@ -1269,6 +1269,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "program-revert"
+version = "0.1.0"
+dependencies = [
+ "risc0-zkvm",
+]
+
+[[package]]
 name = "proptest"
 version = "1.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1914,6 +1921,7 @@ version = "0.1.0"
 dependencies = [
  "borsh",
  "lee_core",
+ "program-revert",
  "token_core",
 ]
 

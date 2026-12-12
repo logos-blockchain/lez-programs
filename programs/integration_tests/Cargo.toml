@@ -10,6 +10,10 @@ autotests = false
 workspace = true
 
 [[test]]
+name = "metered_reverts"
+path = "tests/metered_reverts.rs"
+
+[[test]]
 name = "token"
 path = "tests/token.rs"
 
@@ -50,6 +54,7 @@ name = "stablecoin_cycles"
 path = "tests/stablecoin_cycles.rs"
 
 [dependencies]
+program-revert = { path = "../common/revert" }
 amm_core = { workspace = true }
 amm-methods = { path = "../amm/methods" }
 ata_core = { workspace = true }

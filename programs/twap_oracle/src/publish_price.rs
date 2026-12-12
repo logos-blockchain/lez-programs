@@ -12,6 +12,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response},
 };
+use program_revert::{require, UnwrapOrRevert as _, ARITHMETIC, INVALID_INPUT};
 use twap_oracle_core::{
     compute_oracle_price_account_pda, compute_price_observations_pda,
     event::{OracleEvent as _, Published},
@@ -59,7 +60,8 @@ pub(crate) fn compute_price(
     now: u64,
 ) -> Response {
     let observations = observations_state(input);
-    assert!(
+    require!(
+        INVALID_INPUT,
         from.account_id == observations.current_tick,
         "sender is not this window's current-tick actor"
     );
@@ -111,12 +113,14 @@ pub(crate) fn twap(
         .get(newest_index(observations))
         .expect("newest index is within bounds");
 
-    assert!(
+    require!(
+        INVALID_INPUT,
         now >= t2.timestamp,
         "clock is behind the newest observation"
     );
     let max_tail_ms = min_interval(observations.window_duration).saturating_mul(MAX_TAIL_INTERVALS);
-    assert!(
+    require!(
+        INVALID_INPUT,
         now.saturating_sub(t2.timestamp) <= max_tail_ms,
         "observations are stale; call RecordTick before publishing"
     );
@@ -128,21 +132,23 @@ pub(crate) fn twap(
             .clamp(-MAX_TICK_DELTA, MAX_TICK_DELTA),
     );
     let boundary = last_updated.clamp(t2.timestamp, now);
-    let before_ms = i64::try_from(boundary.saturating_sub(t2.timestamp)).expect("tail fits in i64");
-    let after_ms = i64::try_from(now.saturating_sub(boundary)).expect("tail fits in i64");
+    let before_ms = i64::try_from(boundary.saturating_sub(t2.timestamp))
+        .unwrap_or_revert(ARITHMETIC, "tail fits in i64");
+    let after_ms = i64::try_from(now.saturating_sub(boundary))
+        .unwrap_or_revert(ARITHMETIC, "tail fits in i64");
     let cumulative_now = i64::from(observations.last_recorded_tick)
         .checked_mul(before_ms)
         .zip(i64::from(live_tick).checked_mul(after_ms))
         .and_then(|(before, after)| t2.tick_cumulative.checked_add(before)?.checked_add(after))
-        .expect("extrapolated tick_cumulative fits in i64");
+        .unwrap_or_revert(ARITHMETIC, "extrapolated tick_cumulative fits in i64");
 
     // Stored timestamps strictly increase, so now >= t2 > t1 and the divisor is positive. Floor
     // division (toward −∞), as Uniswap's `OracleLibrary.consult`.
     let elapsed_ms = i64::try_from(now.checked_sub(t1.timestamp).expect("now >= t1"))
-        .expect("elapsed_ms fits in i64");
+        .unwrap_or_revert(ARITHMETIC, "elapsed_ms fits in i64");
     let twap_tick = cumulative_now
         .checked_sub(t1.tick_cumulative)
-        .expect("cumulative difference fits in i64")
+        .unwrap_or_revert(ARITHMETIC, "cumulative difference fits in i64")
         .checked_div_euclid(elapsed_ms)
         .expect("elapsed_ms is non-zero");
     Some(i32::try_from(twap_tick).expect("TWAP tick fits in i32"))
@@ -160,16 +166,19 @@ pub(crate) fn set_price(
 ) -> Response {
     let mut state = price_state(input);
     let oracle = input.receiver.program_account_id;
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.receiver.account_id
             == compute_oracle_price_account_pda(oracle, current_tick, window_duration),
         "receiver is not this window's price actor"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         from.account_id == compute_price_observations_pda(oracle, current_tick, window_duration),
         "sender is not this window's observations actor"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         now >= state.timestamp,
         "a price can't be older than the one it replaces"
     );

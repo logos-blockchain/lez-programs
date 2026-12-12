@@ -15,6 +15,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{UnwrapOrRevert as _, ARITHMETIC};
 use stablecoin_core::{
     compute_position_vault_pda, compute_position_vault_pda_seed,
     event::{CollateralDeposited, StablecoinEvent as _},
@@ -27,7 +28,7 @@ use crate::{checks, position_state, program_id, save_position};
 /// `collateral_holding` into the vault, lending the transfer the grant over the holding that
 /// this run holds when the holding signs. A deposit of zero changes nothing and sends nothing.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
 /// - `"this account has no position"` when the receiver holds no position.
 /// - `"Position collateral_amount overflow"` when the sum exceeds `u128`.
@@ -44,7 +45,7 @@ pub(crate) fn deposit_collateral(
     position.collateral_amount = position
         .collateral_amount
         .checked_add(amount)
-        .expect("Position collateral_amount overflow");
+        .unwrap_or_revert(ARITHMETIC, "Position collateral_amount overflow");
     let owner = input.receiver.account_id;
     let vault = compute_position_vault_pda(program_id(input), owner);
     let token_program_id = position.token_program_id;

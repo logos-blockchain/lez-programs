@@ -84,6 +84,7 @@ dependencies = [
  "alloy-primitives",
  "borsh",
  "lee_core",
+ "program-revert",
  "risc0-zkvm",
  "ruint",
  "serde",
@@ -98,6 +99,7 @@ dependencies = [
  "amm_core",
  "borsh",
  "lee_core",
+ "program-revert",
  "token_core",
  "twap_oracle_core",
 ]
@@ -586,6 +588,7 @@ dependencies = [
  "borsh",
  "lee_core",
  "nft_core",
+ "program-revert",
  "token_core",
 ]
 
@@ -2258,6 +2261,7 @@ dependencies = [
  "lee_core",
  "nft-methods",
  "nft_core",
+ "program-revert",
  "programs",
  "stablecoin-methods",
  "stablecoin_core",
@@ -2676,6 +2680,7 @@ dependencies = [
  "borsh",
  "lee_core",
  "nft_core",
+ "program-revert",
 ]
 
 [[package]]
@@ -2993,6 +2998,13 @@ dependencies = [
  "quote",
  "syn 2.0.119",
  "version_check",
+]
+
+[[package]]
+name = "program-revert"
+version = "0.1.0"
+dependencies = [
+ "risc0-zkvm",
 ]
 
 [[package]]
@@ -4155,6 +4167,7 @@ dependencies = [
  "alloy-primitives",
  "borsh",
  "lee_core",
+ "program-revert",
  "risc0-zkvm",
  "serde",
  "spel-attrs",
@@ -4169,6 +4182,7 @@ dependencies = [
  "borsh",
  "clock_core",
  "lee_core",
+ "program-revert",
  "stablecoin_core",
  "token_core",
  "twap_oracle_core",
@@ -4452,6 +4466,7 @@ dependencies = [
  "clock_core",
  "hex",
  "lee_core",
+ "program-revert",
  "token_core",
  "token_mint_authority_core",
 ]
@@ -4462,6 +4477,7 @@ version = "0.1.0"
 dependencies = [
  "borsh",
  "lee_core",
+ "program-revert",
  "token_core",
 ]
 
@@ -4701,6 +4717,7 @@ dependencies = [
  "borsh",
  "clock_core",
  "lee_core",
+ "program-revert",
  "twap_oracle_core",
 ]
 

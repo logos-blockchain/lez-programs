@@ -2,6 +2,7 @@
 //! works while the protocol is frozen.
 
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, INVALID_INPUT};
 use stablecoin_core::event::{PositionClosed, StablecoinEvent as _};
 
 use crate::{checks, position_state};
@@ -9,18 +10,20 @@ use crate::{checks, position_state};
 /// At the owner's actor, signed as a root message: an empty actor state means "no position".
 /// The vault's empty token holding stays; opening again initializes it idempotently.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
 /// - `"this account has no position"` when the receiver holds no position.
 /// - `"Position still has debt"` / `"Position still holds collateral"` when it is not settled.
 pub(crate) fn close_position(input: &ReceiveInput) -> Response {
     checks::assert_owner(input);
     let position = position_state(input);
-    assert!(
+    require!(
+        INVALID_INPUT,
         position.normalized_debt_amount == 0,
         "Position still has debt"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         position.collateral_amount == 0,
         "Position still holds collateral"
     );

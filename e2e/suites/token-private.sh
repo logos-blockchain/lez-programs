@@ -94,10 +94,13 @@ expect "bob holds 150" "$bob@token" .Holding.balance 150
 expect "supply is 950" "$usdc@token" .Definition.total_supply 950
 
 echo "# Token: refusals"
-send_private "REFUSED: private transfer without bob's --signer" 2 "${T[@]}" --root "$bob" \
+# SPEL v0.8.1 reports a typed guest exit during private simulation as a build error (status 1).
+send_private "REFUSED: private transfer without bob's --signer" 1 "${T[@]}" --root "$bob" \
   --seal "$carol" -- transfer --to "$carol" --amount 1
-send_private "REFUSED: private transfer over the balance" 2 "${T[@]}" --root "$bob" \
+because "Program exited with non-zero code 1 after "
+send_private "REFUSED: private transfer over the balance" 1 "${T[@]}" --root "$bob" \
   --signer "$bob" --seal "$carol" -- transfer --to "$carol" --amount 5000
+because "Program exited with non-zero code 2 after "
 expect "bob still holds 150" "$bob@token" .Holding.balance 150
 
 echo "# Token: a credit waits for its recipient's holding"

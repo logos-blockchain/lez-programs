@@ -21,6 +21,7 @@ use lee_core::{
     account::Actor,
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, INVALID_INPUT};
 use stablecoin_core::{
     compute_engine_pda_seed, compute_stablecoin_definition_pda,
     compute_stablecoin_definition_pda_seed, compute_surplus_holding_pda,
@@ -38,11 +39,12 @@ use crate::{checks, clock, engine_actor, program_id, save_engine};
 /// with the program account as its empty initial holding, initialize the surplus holding, then
 /// the engine.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the program's own account may initialize it"` when the receiver is not the program
 ///   account, the message is unsigned, or it is nested.
 pub(crate) fn initialize(input: &ReceiveInput, args: InitializeArgs) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.receiver.account_id == input.receiver.program_account_id
             && input.is_authorized()
             && input.from.is_none(),
@@ -81,7 +83,7 @@ pub(crate) fn initialize(input: &ReceiveInput, args: InitializeArgs) -> Response
 
 /// At the engine, from the program account: validate, write the engine and ask the clock.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the program account may send this"` when the sender is anyone else.
 /// - `"the engine is already initialized"` when the engine has state.
 /// - The band and name messages of the individual checks.
@@ -91,7 +93,8 @@ pub(crate) fn initialize_engine(
     args: InitializeArgs,
 ) -> Response {
     assert_from_program_account(input, from);
-    assert!(
+    require!(
+        INVALID_INPUT,
         StablecoinState::decode(&input.pre_state).is_none(),
         "the engine is already initialized"
     );
@@ -146,7 +149,8 @@ pub(crate) fn finish(input: &ReceiveInput, mut engine: Engine, now: u64) -> Resp
 
 fn assert_from_program_account(input: &ReceiveInput, from: Actor) {
     let program = program_id(input);
-    assert!(
+    require!(
+        INVALID_INPUT,
         from == Actor::new(program, program),
         "only the program account may send this"
     );
@@ -173,17 +177,20 @@ fn assert_args_in_bands(args: &InitializeArgs) {
         args.maximum_oracle_price_age_milliseconds,
         "maximum_oracle_price_age_milliseconds",
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         (MINIMUM_REDEMPTION_PRICE..=MAXIMUM_REDEMPTION_PRICE)
             .contains(&args.initial_redemption_price),
         "initial_redemption_price must be within the §8 redemption-price bounds"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         (1..=MAX_NAME_LEN).contains(&args.stablecoin_name.len()),
         "stablecoin_name must be 1 to 64 bytes"
     );
     checks::assert_oracle_program_is_set(args.market_price_oracle_program_id);
-    assert!(
+    require!(
+        INVALID_INPUT,
         stablecoin_core::debt_limits::valid_debt_limits(
             args.minimum_debt_amount,
             args.debt_ceiling

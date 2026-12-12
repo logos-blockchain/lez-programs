@@ -4,11 +4,12 @@
 
 use ata_core::Message;
 use integration_tests::{
-    account, key,
+    account, assert_refused, key,
     private::{Pending, PrivateAccount, PrivateCall},
 };
 use lee::error::LeeError;
 use lee_core::account::{AccountId, Actor};
+use program_revert::INVALID_INPUT;
 use token_core::{TokenHolding, TokenState};
 
 use super::Chain;
@@ -77,10 +78,7 @@ fn a_private_owner_spends_from_its_public_ata() {
         .private_transfer(&owner, definition, account(&issuer), 30)
         .witnessed(&owner);
     let refused = chain.send(witnessed_only);
-    assert!(
-        matches!(&refused, Err(error) if format!("{error:?}").contains("ATA owner must authorize spending")),
-        "{refused:?}"
-    );
+    assert_refused(&refused, INVALID_INPUT, "ATA owner must authorize spending");
     assert!(chain.state == before, "a refused spend changes nothing");
 
     let authorized = chain

@@ -1980,6 +1980,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "program-revert"
+version = "0.1.0"
+dependencies = [
+ "risc0-zkvm",
+]
+
+[[package]]
 name = "proptest"
 version = "1.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2726,6 +2733,7 @@ dependencies = [
  "alloy-primitives",
  "borsh",
  "lee_core",
+ "program-revert",
  "risc0-zkvm",
  "serde",
  "twap_oracle_core",
@@ -2739,6 +2747,7 @@ dependencies = [
  "borsh",
  "clock_core",
  "lee_core",
+ "program-revert",
  "stablecoin_core",
  "token_core",
  "twap_oracle_core",

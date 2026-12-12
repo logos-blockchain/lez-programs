@@ -9,18 +9,24 @@ use nft_core::{
     event::{NftEvent as _, Transferred},
     Internal, NftCopy, NftMaster, NftState, NftValue,
 };
+use program_revert::{require, revert, INSUFFICIENT_BALANCE, INVALID_INPUT};
 
 use crate::{assert_holds_nothing_of, nft_actor};
 
 /// At the sender's holding: a master moves its whole print balance, a copy itself.
 pub(crate) fn transfer(input: &ReceiveInput, to: AccountId) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "sender holding must authorize the transfer"
     );
     let (definition, value, emptied) = match NftState::decode(&input.pre_state) {
         Some(NftState::Master(master)) => {
-            assert!(master.print_balance > 0, "sender holds no NFT");
+            require!(
+                INSUFFICIENT_BALANCE,
+                master.print_balance > 0,
+                "sender holds no NFT"
+            );
             let emptied = NftState::Master(NftMaster {
                 print_balance: 0,
                 ..master
@@ -32,14 +38,16 @@ pub(crate) fn transfer(input: &ReceiveInput, to: AccountId) -> Response {
             )
         }
         Some(NftState::Copy(copy)) => {
-            assert!(copy.owned, "sender holds no NFT");
+            require!(INSUFFICIENT_BALANCE, copy.owned, "sender holds no NFT");
             let emptied = NftState::Copy(NftCopy {
                 owned: false,
                 ..copy
             });
             (copy.definition_id, NftValue::Copy, emptied)
         }
-        Some(NftState::Definition(_)) | None => panic!("receiver is not an NFT holding"),
+        Some(NftState::Definition(_)) | None => {
+            revert!(INVALID_INPUT, "receiver is not an NFT holding")
+        }
     };
     Response::set_state(emptied.encode()).send_async(
         nft_actor(input, to),

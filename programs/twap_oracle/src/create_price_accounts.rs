@@ -6,6 +6,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, INVALID_INPUT};
 use twap_oracle_core::{
     compute_oracle_price_account_pda, compute_oracle_price_account_pda_seed,
     compute_price_observations_pda, compute_price_observations_pda_seed,
@@ -25,7 +26,7 @@ pub(crate) fn create_price_accounts(
 ) -> Response {
     let state = current_tick_state(input);
     assert_source(input, &state.source);
-    assert!(
+    require!(INVALID_INPUT,
         window_duration >= u64::from(OBSERVATIONS_CAPACITY),
         "window_duration must be at least OBSERVATIONS_CAPACITY, for a sampling interval of 1 ms or more"
     );
@@ -108,11 +109,13 @@ pub(crate) fn init_observations(
     tick: i32,
     now: u64,
 ) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.pre_state.is_empty(),
         "observations actor already exists"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.receiver.account_id
             == compute_price_observations_pda(
                 input.receiver.program_account_id,
@@ -150,8 +153,13 @@ pub(crate) struct InitPrice {
 /// At the empty price actor, from its current-tick actor: the first price. Zero price and zero
 /// timestamp are what consumers reject as "no price", so the actor never starts in that state.
 pub(crate) fn init_price(input: &ReceiveInput, from: Actor, init: InitPrice) -> Response {
-    assert!(input.pre_state.is_empty(), "price actor already exists");
-    assert!(
+    require!(
+        INVALID_INPUT,
+        input.pre_state.is_empty(),
+        "price actor already exists"
+    );
+    require!(
+        INVALID_INPUT,
         input.receiver.account_id
             == compute_oracle_price_account_pda(
                 input.receiver.program_account_id,
@@ -160,7 +168,11 @@ pub(crate) fn init_price(input: &ReceiveInput, from: Actor, init: InitPrice) -> 
             ),
         "receiver is not the sender's price account"
     );
-    assert!(init.price != 0, "initial price must be non-zero");
+    require!(
+        INVALID_INPUT,
+        init.price != 0,
+        "initial price must be non-zero"
+    );
     assert!(init.now != 0, "clock timestamp must be non-zero");
     write(OracleState::Price(OraclePrice {
         base_asset: init.base_asset,

@@ -4,6 +4,7 @@
 
 use clock_core::Reply;
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, revert, UnwrapOrRevert as _, INVALID_INPUT};
 use stablecoin_core::{Engine, Pending};
 
 use crate::{
@@ -16,7 +17,7 @@ const GRANULARITY: u64 = 1;
 
 /// Parks `operation` in the engine's state and asks the clock for the time.
 ///
-/// # Panics
+/// # Failures
 /// - `"the engine is already waiting for a reply"` when another operation is parked.
 pub(crate) fn read_clock(mut engine: Engine, operation: Pending) -> Response {
     park(&mut engine, operation);
@@ -31,10 +32,11 @@ pub(crate) fn read_clock(mut engine: Engine, operation: Pending) -> Response {
 /// Parks `operation` in the engine's state while it waits for a reply (the clock's or the
 /// oracle's).
 ///
-/// # Panics
+/// # Failures
 /// - `"the engine is already waiting for a reply"` when another operation is parked.
 pub(crate) fn park(engine: &mut Engine, operation: Pending) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         engine.pending.is_none(),
         "the engine is already waiting for a reply"
     );
@@ -43,7 +45,7 @@ pub(crate) fn park(engine: &mut Engine, operation: Pending) {
 
 /// At the engine, from the clock: finish the parked operation at `now`.
 ///
-/// # Panics
+/// # Failures
 /// - `"the stablecoin reads only the clock's timestamp"` for any other reply.
 /// - `"this actor is not the engine"` when the receiver holds no engine state.
 /// - `"the engine is not waiting for the clock"` when nothing, or the oracle's price, is parked.
@@ -55,7 +57,7 @@ pub(crate) fn on_reply(input: &ReceiveInput) -> Response {
     let operation = engine
         .pending
         .take()
-        .expect("the engine is not waiting for the clock");
+        .unwrap_or_revert(INVALID_INPUT, "the engine is not waiting for the clock");
     match operation {
         Pending::AccrueStabilityFee => accrue_stability_fee::finish(input, engine, now),
         Pending::Initialize => initialize::finish(input, engine, now),
@@ -112,7 +114,7 @@ pub(crate) fn on_reply(input: &ReceiveInput) -> Response {
             now,
         ),
         Pending::OraclePrice { now: _, hard: _ } => {
-            panic!("the engine is not waiting for the clock")
+            revert!(INVALID_INPUT, "the engine is not waiting for the clock")
         }
     }
 }

@@ -10,6 +10,7 @@ workspace = true
 idl = ["dep:spel-attrs"]
 
 [dependencies]
+program-revert = { path = "../../common/revert" }
 spel-attrs = { workspace = true, optional = true }
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 token_core = { path = "../../token/core" }

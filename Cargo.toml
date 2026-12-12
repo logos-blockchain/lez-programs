@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "programs/common/revert",
     "programs/token/core",
     "programs/token",
     "programs/token/methods",

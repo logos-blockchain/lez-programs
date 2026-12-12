@@ -5,6 +5,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response},
 };
+use program_revert::{require, UnwrapOrRevert as _, ARITHMETIC, INVALID_INPUT};
 use token_core::{
     event::{Minted, TokenEvent as _},
     Internal, TokenDefinition, TokenState,
@@ -20,7 +21,8 @@ pub(crate) fn mint(
     amount: u128,
 ) -> Response {
     if definition == input.receiver.account_id {
-        assert!(
+        require!(
+            INVALID_INPUT,
             input.is_authorized(),
             "definition must authorize minting as its own authority"
         );
@@ -53,7 +55,7 @@ fn raise_supply(
     definition.total_supply = definition
         .total_supply
         .checked_add(amount)
-        .expect("total supply overflow");
+        .unwrap_or_revert(ARITHMETIC, "total supply overflow");
     let definition_id = input.receiver.account_id;
     Response::set_state(TokenState::Definition(definition).encode())
         .send_async(

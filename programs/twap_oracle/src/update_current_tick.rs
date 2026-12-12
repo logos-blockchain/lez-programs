@@ -2,6 +2,7 @@
 //! tick with the clock, which bounds the live tick's share of `PublishPrice`'s tail.
 
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, INVALID_INPUT};
 use twap_oracle_core::{price_to_tick, CurrentTickState, OracleState, Pending};
 
 use crate::{assert_source, clock::read_clock, current_tick_state, write};
@@ -15,7 +16,8 @@ pub(crate) fn update_current_tick(input: &ReceiveInput, price: u128) -> Response
 
 /// After the clock's reply.
 pub(crate) fn finish(mut state: CurrentTickState, price: u128, now: u64) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         now >= state.last_updated,
         "clock is behind the current tick's last update"
     );

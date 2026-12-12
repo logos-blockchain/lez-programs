@@ -10,6 +10,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, UnwrapOrRevert as _, INSUFFICIENT_BALANCE, INVALID_INPUT};
 use stablecoin_core::{
     compute_position_vault_pda_seed,
     event::{CollateralWithdrawn, StablecoinEvent as _},
@@ -24,7 +25,7 @@ use crate::{
 /// At the owner's actor, signed as a root message: work out the collateral left after the
 /// withdrawal and ask the engine to approve. The position is not changed in this run.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
 /// - `"this account has no position"` when the receiver holds no position.
 /// - `"Withdrawal amount exceeds position collateral"` when `amount` exceeds the collateral.
@@ -37,7 +38,10 @@ pub(crate) fn withdraw_collateral(input: &ReceiveInput, to: AccountId, amount: u
     let collateral_after = position
         .collateral_amount
         .checked_sub(amount)
-        .expect("Withdrawal amount exceeds position collateral");
+        .unwrap_or_revert(
+            INSUFFICIENT_BALANCE,
+            "Withdrawal amount exceeds position collateral",
+        );
     Response::keep_state().send_sync(
         engine_actor(input),
         &Internal::WithdrawRequest {
@@ -54,7 +58,7 @@ pub(crate) fn withdraw_collateral(input: &ReceiveInput, to: AccountId, amount: u
 /// request is parked and the clock asked for the time. Only the program's own code, after the
 /// owner check, sends `WithdrawRequest` from the position's state.
 ///
-/// # Panics
+/// # Failures
 /// - `"this actor is not the engine"` when the receiver holds no engine state.
 /// - `"Protocol is frozen"` while frozen and the position has debt.
 /// - `"the engine is already waiting for a reply"` when another operation is parked.
@@ -67,7 +71,8 @@ pub(crate) fn request(
     normalized_debt_amount: u128,
 ) -> Response {
     let engine = engine_state(input);
-    assert!(
+    require!(
+        INVALID_INPUT,
         !engine.parameters.is_frozen || normalized_debt_amount == 0,
         "Protocol is frozen"
     );
@@ -90,7 +95,7 @@ pub(crate) fn request(
 /// the fee accumulator and the redemption price projected to `now`, and approve. Nothing
 /// accrues, so `fee` and `redemption` are saved as they were.
 ///
-/// # Panics
+/// # Failures
 /// - `"Redemption price projected to zero"` when the projected price is zero.
 /// - `"Position is undercollateralized"` when the position would fall under the ratio.
 #[expect(
@@ -115,7 +120,8 @@ pub(crate) fn finish(
     );
     // A rate below 1.0 can decay the projected price to zero, which would zero the required
     // collateral and let an indebted position be drained.
-    assert!(
+    require!(
+        INVALID_INPUT,
         !redemption_price.is_zero(),
         "Redemption price projected to zero"
     );
@@ -140,7 +146,7 @@ pub(crate) fn finish(
 /// At the owner's actor, from the engine: decrement the collateral and transfer `amount` from
 /// the vault to `to` (no transfer when it is zero).
 ///
-/// # Panics
+/// # Failures
 /// - `"only the engine may send this"` when the sender is anyone else.
 /// - `"this account has no position"` when the receiver holds no position.
 /// - `"Withdrawal amount exceeds position collateral"` when `amount` exceeds the collateral.
@@ -153,7 +159,10 @@ pub(crate) fn approved(input: &ReceiveInput, amount: u128, to: AccountId) -> Res
     position.collateral_amount = position
         .collateral_amount
         .checked_sub(amount)
-        .expect("Withdrawal amount exceeds position collateral");
+        .unwrap_or_revert(
+            INSUFFICIENT_BALANCE,
+            "Withdrawal amount exceeds position collateral",
+        );
     if amount == 0 {
         return Response::keep_state();
     }
@@ -177,7 +186,8 @@ fn assert_leaves_the_vault(input: &ReceiveInput, to: AccountId, amount: u128) {
         crate::program_id(input),
         input.receiver.account_id,
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         amount == 0 || to != vault,
         "Collateral cannot be withdrawn to the position's own vault"
     );

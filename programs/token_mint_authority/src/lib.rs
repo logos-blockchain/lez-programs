@@ -5,6 +5,7 @@
 //! Both calls settle in the same transaction.
 
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, UnwrapOrRevert as _, INVALID_INPUT};
 pub use token_mint_authority_core as core;
 use token_mint_authority_core::{FaucetState, Internal, Message};
 
@@ -28,7 +29,8 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
             Internal::AssertSettled => {
                 // Fund schedules this check on its own actor. A private sender can
                 // present a different address even on that final self-call.
-                assert!(
+                require!(
+                    INVALID_INPUT,
                     matches!(state, None | Some(FaucetState::Allowance { .. })),
                     "faucet mint did not settle"
                 );
@@ -59,8 +61,8 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
             last_mint_ms,
         ),
         None | Some(FaucetState::Allowance { .. }) => {
-            let message: Message =
-                borsh::from_slice(&input.message).expect("faucet message must decode");
+            let message: Message = borsh::from_slice(&input.message)
+                .unwrap_or_revert(INVALID_INPUT, "faucet message must decode");
             match message {
                 Message::FaucetMint {
                     token_program_id,

@@ -6,7 +6,7 @@
 //! receives it.
 
 use integration_tests::{
-    account, deploy, key,
+    account, assert_refused, deploy, key,
     private::{Pending, PrivateAccount, PrivateCall},
     submit,
 };
@@ -16,6 +16,7 @@ use lee_core::{
     program::TransactionEvent,
 };
 use nft_core::{Message, MetadataStandard, NftCopy, NftMaster, NftMetadata, NftState};
+use program_revert::INVALID_INPUT;
 
 struct Chain {
     state: V03State,
@@ -159,14 +160,6 @@ fn new_definition(printable_supply: u128, master: AccountId) -> Message {
     }
 }
 
-/// Panics unless `result` failed with an error mentioning `reason`.
-fn assert_fails(result: &Result<(), LeeError>, reason: &str) {
-    assert!(
-        matches!(result, Err(error) if format!("{error:?}").contains(reason)),
-        "expected a failure mentioning {reason:?}, got {result:?}"
-    );
-}
-
 #[test]
 fn private_master_receives_a_new_nft() {
     let (definition, alice) = (key(1), key(2));
@@ -304,8 +297,9 @@ fn nft_for_a_private_holding_that_holds_one_waits_until_it_is_empty() {
         )
         .expect("the second print is published");
     let second = chain.pending_for(&bob);
-    assert_fails(
+    assert_refused(
         &chain.send(second.receive(&chain.state, &bob)),
+        INVALID_INPUT,
         "recipient already holds an NFT",
     );
 
