@@ -825,6 +825,19 @@ async function filterByType(app) {
   }
 }
 
+test("wallet: exposes account actions on the Token replica", async (app) => {
+  await openTokenApp(app);
+  const tokenApp = await idByObjectName(app, "tokenApp");
+  await waitForProperty(app, tokenApp, "ready", (value) => value === true, "Token replica");
+  const control = await idByObjectName(app, "tokenWalletControl");
+  const available = await evaluateJson(app, control,
+    'wallet && typeof wallet.setAccountAlias === "function" && typeof wallet.setPrimaryAccount === "function"'
+    + ' && typeof wallet.primaryAccountAddress === "string" && typeof wallet.primaryAccountName === "string"',
+    "Token wallet account actions");
+  if (!available)
+    throw new Error("Token wallet replica is missing its account actions or primary account properties");
+});
+
 test("token definition: fixed supply", (app) => createFungibleAndVerify(app, "fixed"));
 test("token definition: self authority", (app) => createFungibleAndVerify(app, "self"));
 test("token definition: external authority", (app) => createFungibleAndVerify(app, "external"));
