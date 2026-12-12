@@ -102,9 +102,11 @@ fn snapshot(response: AccountResponse) -> StablecoinResult {
     }
     // An explicit null is the sequencer's answer for an account that does not exist.
     // Keep u128 nonces intact by deserializing the raw result directly into Account.
-    let account = serde_json::from_str::<Option<Account>>(response.result.get())
-        .map_err(|_| READ_FAILED)?
-        .unwrap_or_default();
+    let Some(account) =
+        serde_json::from_str::<Option<Account>>(response.result.get()).map_err(|_| READ_FAILED)?
+    else {
+        return Ok(json!({"exists": false, "nonce": "0", "actor_states": []}));
+    };
     let actors: Vec<_> = account
         .data
         .actor_states
@@ -113,7 +115,7 @@ fn snapshot(response: AccountResponse) -> StablecoinResult {
             json!({"program": account_id_hex(*program), "data": hex::encode(data.as_ref())})
         })
         .collect();
-    Ok(json!({"nonce": account.nonce.0.to_string(), "actor_states": actors}))
+    Ok(json!({"exists": true, "nonce": account.nonce.0.to_string(), "actor_states": actors}))
 }
 
 /// Used only when the wallet's public-account call returns an ambiguous empty reply.
@@ -262,7 +264,7 @@ mod tests {
                 ).unwrap();
             }
         });
-        let empty = json!({"nonce":"0","actor_states":[]});
+        let empty = json!({"exists":false,"nonce":"0","actor_states":[]});
         assert_eq!(
             read_account(request(&endpoint), Some(config(&endpoint))).unwrap(),
             empty
@@ -292,8 +294,13 @@ mod tests {
         let response = serde_json::from_str(r#"{"jsonrpc":"2.0","id":1,"result":null}"#).unwrap();
         assert_eq!(
             snapshot(response).unwrap(),
-            json!({"nonce":"0","actor_states":[]})
+            json!({"exists":false,"nonce":"0","actor_states":[]})
         );
+        let present = serde_json::from_str(
+            r#"{"jsonrpc":"2.0","id":1,"result":{"nonce":0,"data":{"actor_states":{}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(snapshot(present).unwrap()["exists"], true);
         for failure in [
             r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"unavailable"}}"#,
             r#"{"jsonrpc":"2.0","id":1}"#,

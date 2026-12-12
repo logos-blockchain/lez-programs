@@ -134,7 +134,7 @@ pub(super) enum MarketPriceOracle {
     Absent,
     WrongPair,
     NonPrice,
-    // Custom producers can implement ReadPrice with their own storage format.
+    // Custom producers can answer ReadPrice with arbitrary storage or no state at all.
     Opaque,
     // Fixed-point collateral per stablecoin, in the controller's units.
     Price { price: u128, timestamp: u64 },
@@ -167,11 +167,15 @@ impl MarketPriceOracle {
     ) -> Result<Self, StablecoinApiError> {
         let twap_program = twap_program_id.map(parse_program_id).transpose()?;
         let bytes = read.state(actor)?;
-        if bytes.is_empty() {
+        // LEZ admits the public account even if the selected program has no actor state.
+        if !read.account_exists() {
             return Ok(Self::Absent);
         }
         if Some(actor.program_account_id) != twap_program {
             return Ok(Self::Opaque);
+        }
+        if bytes.is_empty() {
+            return Ok(Self::Absent);
         }
         Ok(match borsh::from_slice(&bytes) {
             Ok(OracleState::Price(quote)) => {
@@ -417,6 +421,25 @@ mod tests {
                 assert!(quoted["marketPrice"].is_null());
             }
         }
+    }
+
+    #[test]
+    fn an_existing_account_can_reply_without_producer_state() {
+        let e = engine();
+        let params = &e.parameters;
+        let actor = Actor::new(params.market_price_oracle_id, ORACLE);
+        let due = e.redemption.last_updated_at + params.minimum_milliseconds_between_rate_updates;
+        let mut observation = read(actor, vec![]);
+        let account = observation.account.as_mut().unwrap();
+        account.actor_states.clear();
+        account.exists = Some(true);
+
+        let mut req = request(params, &e.redemption, &observation, due);
+        req.twap_oracle_program_id = None;
+        let quoted = value(req);
+        assert_eq!(quoted["canSubmit"], true);
+        assert_eq!(quoted["warnings"][0]["code"], "oracle_quote_unavailable");
+        assert!(quoted["marketPrice"].is_null());
     }
 
     #[test]

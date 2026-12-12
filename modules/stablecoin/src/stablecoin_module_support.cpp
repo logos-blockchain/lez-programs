@@ -105,6 +105,9 @@ nlohmann::json publicAccountRead(const std::string& account_id,
     }
     read["status"] = "ok";
     read["account"] = account;
+    // A structured wallet reply always represents an existing account. The RPC
+    // fallback marks an explicit null separately from a present, empty account.
+    if (!account.contains("exists")) read["account"]["exists"] = true;
     return read;
 }
 

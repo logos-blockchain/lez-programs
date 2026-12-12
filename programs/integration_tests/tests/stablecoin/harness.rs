@@ -74,16 +74,24 @@ pub fn collateral_holder() -> TestSigner {
     key(5)
 }
 
+pub fn collateral_definition_key() -> TestSigner {
+    key(4)
+}
+
 /// The token, the TWAP oracle, the price source and the stablecoin deployed, the clock at `T0`,
 /// and a collateral token whose supply is held by [`collateral_holder`]. Not initialized.
 pub fn world() -> World {
+    world_with_source_at(SOURCE)
+}
+
+pub fn world_with_source_at(header: AccountId) -> World {
     let program_key = key(1);
     let stablecoin = account(&program_key);
     let state = deploy_at(&[
         (stablecoin, STABLECOIN_ELF),
         (TOKEN, TOKEN_ELF),
         (ORACLE, TWAP_ORACLE_ELF),
-        (SOURCE, PRICE_SOURCE_ELF),
+        (header, PRICE_SOURCE_ELF),
     ]);
     let state = with_clock(state, T0);
     let mut world = World {
@@ -94,12 +102,12 @@ pub fn world() -> World {
         program_key,
         admin: key(2),
         freeze_authority: key(3),
-        collateral_definition: account(&key(4)),
+        collateral_definition: account(&collateral_definition_key()),
         observer: None,
     };
     create_token(
         &mut world,
-        &key(4),
+        &collateral_definition_key(),
         "Collateral",
         COLLATERAL_SUPPLY,
         &collateral_holder(),

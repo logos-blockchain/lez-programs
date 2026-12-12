@@ -18,6 +18,7 @@ pub fn read(actor: Actor, data: Vec<u8>) -> AccountRead {
         id: account_id_hex(actor.account_id),
         status: "ok".into(),
         account: Some(WalletAccount {
+            exists: None,
             nonce: "0".into(),
             actor_states: vec![WalletActorState {
                 program: account_id_hex(actor.program_account_id),
