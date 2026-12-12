@@ -2,12 +2,14 @@
 
 #include <memory>
 
+#include <QObject>
+
 #include "WalletProvider.h"
 
 class LogosAPI;
 struct LogosModules;
 
-class LogosWalletProvider final : public WalletProvider {
+class LogosWalletProvider final : public QObject, public WalletProvider {
 public:
     explicit LogosWalletProvider(LogosAPI* api);
     explicit LogosWalletProvider(LogosModules* logos);
@@ -46,12 +48,13 @@ private:
                                   quint64 generation,
                                   const std::shared_ptr<SessionCallback>& callback,
                                   const std::shared_ptr<ProgressCallback>& progress);
-    bool save() const;
+    bool save();
 
     struct Impl;
     std::unique_ptr<Impl> m_impl;
     WalletSnapshot m_snapshot;
     bool m_snapshotReady = false;
+    bool m_savePending = false;
     bool m_connected = false;
     quint64 m_generation = 0;
 };

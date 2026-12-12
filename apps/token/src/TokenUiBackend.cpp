@@ -91,6 +91,16 @@ QString TokenUiBackend::createAccountPrivate()
     return m_walletController->createAccount(false);
 }
 
+bool TokenUiBackend::setAccountAlias(QString accountId, QString alias)
+{
+    return m_walletController->setAccountAlias(accountId, alias);
+}
+
+bool TokenUiBackend::setPrimaryAccount(QString accountId)
+{
+    return m_walletController->setPrimaryAccount(accountId);
+}
+
 void TokenUiBackend::refreshAccounts()
 {
     m_walletController->refresh();
@@ -159,6 +169,8 @@ void TokenUiBackend::syncWalletState()
     setSequencerAddr(state.sequencerAddress);
     setSequencerReachable(state.sequencerReachable);
     setFeePayerId(state.feePayerId);
+    setPrimaryAccountAddress(state.primaryAccountAddress);
+    setPrimaryAccountName(state.primaryAccountName);
     setSyncError(state.syncError);
     setSyncStatus(state.syncStatus);
     setInitialSync(state.initialSync);

@@ -33,6 +33,8 @@ public:
 public slots:
     QString createAccountPublic() override;
     QString createAccountPrivate() override;
+    bool setAccountAlias(QString accountId, QString alias) override;
+    bool setPrimaryAccount(QString accountId) override;
     void refreshAccounts() override;
     void refreshBalances() override;
     QString getBalance(QString accountIdHex, bool isPublic) override;
