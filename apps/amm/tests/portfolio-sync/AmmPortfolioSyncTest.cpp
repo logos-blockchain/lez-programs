@@ -132,6 +132,20 @@ private slots:
         QCOMPARE(backend.assets.first().toMap().value(QStringLiteral("balance")).toString(),
                  QStringLiteral("25"));
 
+        const auto* model = backend.m_walletController->accountModel();
+        const auto holdingRole = [model](WalletAccountModel::Role role) {
+            return model->data(model->index(model->indexOf(HOLDING)), role).toString();
+        };
+        QCOMPARE(holdingRole(WalletAccountModel::AccountTypeRole), QStringLiteral("TokenHolding"));
+        backend.m_networkProbe->result.status = QStringLiteral("network_mismatch");
+        backend.refreshPortfolio();
+        QVERIFY(backend.assets.isEmpty());
+        QVERIFY(holdingRole(WalletAccountModel::DecodedDataRole).isEmpty());
+        QCOMPARE(holdingRole(WalletAccountModel::SectionRole), QStringLiteral("advanced"));
+        backend.m_networkProbe->result.status = QStringLiteral("ready");
+        backend.refreshPortfolio();
+        QVERIFY(!holdingRole(WalletAccountModel::DecodedDataRole).isEmpty());
+
         provider.deferAsync = true;
         backend.m_walletController->refresh();
         QCOMPARE(backend.assetStatus, QStringLiteral("ready"));
@@ -149,6 +163,7 @@ private slots:
         QCOMPARE(backend.assetStatus, QStringLiteral("error"));
         QCOMPARE(backend.assetError, QStringLiteral("read_failed"));
         QVERIFY(backend.assets.isEmpty());
+        QVERIFY(holdingRole(WalletAccountModel::AccountTypeRole).isEmpty());
         QCOMPARE(backend.resolveTokenCalls, resolved);
 
         // Registry changes and identity-probe signals reenter this same method.

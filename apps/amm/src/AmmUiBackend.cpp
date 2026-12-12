@@ -357,19 +357,21 @@ void AmmUiBackend::refreshPortfolio()
 {
     if (!m_portfolio)
         return;
+    const auto clearPortfolio = [this](const QString& status, const QString& error = {}) {
+        WalletPortfolioResult result;
+        result.status = status;
+        result.error = error;
+        applyPortfolio(std::move(result));
+    };
     const WalletUiState& walletState = m_walletController->state();
     if (!walletState.isWalletOpen) {
-        setAssets({});
-        setAssetStatus(QStringLiteral("idle"));
-        setAssetError({});
+        clearPortfolio(QStringLiteral("idle"));
         return;
     }
     if (walletState.syncStatus == QStringLiteral("error")) {
         // The controller retains its last successful snapshot after a failed
         // sync. Do not publish those cached balances as current holdings.
-        setAssets({});
-        setAssetStatus(QStringLiteral("error"));
-        setAssetError(walletState.syncError);
+        clearPortfolio(QStringLiteral("error"), walletState.syncError);
         return;
     }
 
@@ -381,14 +383,11 @@ void AmmUiBackend::refreshPortfolio()
              || networkStatus == QStringLiteral("config_missing"))
         networkStatus = QStringLiteral("config_missing");
     if (networkStatus != QStringLiteral("ready")) {
-        setAssets({});
-        setAssetStatus(QStringLiteral("blocked"));
-        setAssetError(networkStatus);
+        clearPortfolio(QStringLiteral("blocked"), networkStatus);
         return;
     }
     if (m_tokenIdl.isEmpty()) {
-        setAssetStatus(QStringLiteral("error"));
-        setAssetError(QStringLiteral("token_idl_missing"));
+        clearPortfolio(QStringLiteral("error"), QStringLiteral("token_idl_missing"));
         return;
     }
 
@@ -680,6 +679,7 @@ QVariantMap AmmUiBackend::addCustomToken(QString tokenId)
         if (!saveCustomTokenIds(custom))
             return QVariantMap{{QStringLiteral("ok"), false},
                                {QStringLiteral("error"), QStringLiteral("backend_error")}};
+        refreshPortfolio();
     }
     return QVariantMap{{QStringLiteral("ok"), true}, {QStringLiteral("token"), token}};
 }

@@ -215,9 +215,9 @@ display labels alone do not establish which asset an account represents.
 
 ### Network identity
 
-The shared wallet verifies the sequencer before it enables network-dependent
-portfolio data or AMM quotes. Testnet uses the bundled checkpoint identity. For
-devnet, provide the channel identity emitted by the local sequencer:
+The shared wallet verifies the sequencer before it displays portfolio data.
+Testnet uses the bundled checkpoint identity. For devnet, use the channel
+identity from the local sequencer.
 
 ```bash
 LOGOS_WALLET_NETWORK=devnet \
