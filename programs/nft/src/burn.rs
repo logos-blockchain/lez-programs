@@ -8,19 +8,24 @@ use nft_core::{
     event::{Burned, NftEvent as _},
     Internal, NftCopy, NftMaster, NftState,
 };
+use program_revert::{require, revert, UnwrapOrRevert as _, INSUFFICIENT_BALANCE, INVALID_INPUT};
 
 use crate::{definition_state, nft_actor};
 
 /// At the holding: up to the print balance of a master (down to 0, as in v0.2.5), exactly 1
 /// of an owned copy.
 pub(crate) fn burn(input: &ReceiveInput, amount: u128) -> Response {
-    assert!(input.is_authorized(), "holding must authorize the burn");
+    require!(
+        INVALID_INPUT,
+        input.is_authorized(),
+        "holding must authorize the burn"
+    );
     let (definition, burned) = match NftState::decode(&input.pre_state) {
         Some(NftState::Master(master)) => {
             let print_balance = master
                 .print_balance
                 .checked_sub(amount)
-                .expect("insufficient print balance");
+                .unwrap_or_revert(INSUFFICIENT_BALANCE, "insufficient print balance");
             let burned = NftState::Master(NftMaster {
                 print_balance,
                 ..master
@@ -28,15 +33,17 @@ pub(crate) fn burn(input: &ReceiveInput, amount: u128) -> Response {
             (master.definition_id, burned)
         }
         Some(NftState::Copy(copy)) => {
-            assert!(copy.owned, "holding holds no NFT");
-            assert!(amount == 1, "a copy burns exactly 1");
+            require!(INSUFFICIENT_BALANCE, copy.owned, "holding holds no NFT");
+            require!(INVALID_INPUT, amount == 1, "a copy burns exactly 1");
             let burned = NftState::Copy(NftCopy {
                 owned: false,
                 ..copy
             });
             (copy.definition_id, burned)
         }
-        Some(NftState::Definition(_)) | None => panic!("receiver is not an NFT holding"),
+        Some(NftState::Definition(_)) | None => {
+            revert!(INVALID_INPUT, "receiver is not an NFT holding")
+        }
     };
     Response::set_state(burned.encode()).send_sync(
         nft_actor(input, definition),

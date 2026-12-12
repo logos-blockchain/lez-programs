@@ -6,6 +6,9 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response},
 };
+use program_revert::{
+    require, revert, UnwrapOrRevert as _, ARITHMETIC, INSUFFICIENT_BALANCE, INVALID_INPUT,
+};
 use token_core::{
     event::{TokenEvent as _, Transferred},
     Internal, TokenState,
@@ -15,7 +18,8 @@ use crate::{holding_state, token_actor};
 
 /// At the sender's holding.
 pub(crate) fn transfer(input: &ReceiveInput, to: AccountId, amount: u128) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "sender holding must authorize the transfer"
     );
@@ -23,7 +27,7 @@ pub(crate) fn transfer(input: &ReceiveInput, to: AccountId, amount: u128) -> Res
     holding.balance = holding
         .balance
         .checked_sub(amount)
-        .expect("insufficient balance");
+        .unwrap_or_revert(INSUFFICIENT_BALANCE, "insufficient balance");
     let definition = holding.definition_id;
     Response::set_state(TokenState::Holding(holding).encode()).send_async(
         token_actor(input, to),
@@ -42,17 +46,23 @@ pub(crate) fn increase_balance(
 ) -> Response {
     let mut holding = match TokenState::decode(&input.pre_state) {
         Some(TokenState::Holding(holding)) => holding,
-        None => panic!("recipient has no token holding; initialize it first"),
-        Some(TokenState::Definition(_)) => panic!("recipient is a token definition"),
+        None => revert!(
+            INVALID_INPUT,
+            "recipient has no token holding; initialize it first"
+        ),
+        Some(TokenState::Definition(_)) => {
+            revert!(INVALID_INPUT, "recipient is a token definition")
+        }
     };
-    assert!(
+    require!(
+        INVALID_INPUT,
         holding.definition_id == definition,
         "recipient holds another token"
     );
     holding.balance = holding
         .balance
         .checked_add(amount)
-        .expect("balance overflow");
+        .unwrap_or_revert(ARITHMETIC, "balance overflow");
 
     let response = Response::set_state(TokenState::Holding(holding).encode());
     // A credit from the definition is a mint, which the definition announced as `Minted`.

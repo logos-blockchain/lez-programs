@@ -16,6 +16,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response},
 };
+use program_revert::{require, revert, UnwrapOrRevert as _, INVALID_INPUT};
 pub use twap_oracle_core as core;
 use twap_oracle_core::{
     compute_price_observations_pda, CurrentTickState, Internal, Message, OraclePrice, OracleState,
@@ -92,7 +93,8 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
     if ReadPrice::matches(&input.message) {
         return read_price::read_price(input);
     }
-    let message: Message = borsh::from_slice(&input.message).expect("oracle message must decode");
+    let message: Message = borsh::from_slice(&input.message)
+        .unwrap_or_revert(INVALID_INPUT, "oracle message must decode");
     match message {
         Message::CreateCurrentTickAccount { initial_price } => {
             create_current_tick_account::create_current_tick_account(input, initial_price)
@@ -142,7 +144,7 @@ fn current_tick_state(input: &ReceiveInput) -> CurrentTickState {
     match OracleState::decode(&input.pre_state) {
         Some(OracleState::CurrentTick(state)) => state,
         Some(OracleState::PriceObservations(_) | OracleState::Price(_)) | None => {
-            panic!("receiver is not a current-tick actor")
+            revert!(INVALID_INPUT, "receiver is not a current-tick actor")
         }
     }
 }
@@ -151,7 +153,7 @@ fn observations_state(input: &ReceiveInput) -> PriceObservations {
     match OracleState::decode(&input.pre_state) {
         Some(OracleState::PriceObservations(state)) => state,
         Some(OracleState::CurrentTick(_) | OracleState::Price(_)) | None => {
-            panic!("receiver is not an observations actor")
+            revert!(INVALID_INPUT, "receiver is not an observations actor")
         }
     }
 }
@@ -160,17 +162,22 @@ fn price_state(input: &ReceiveInput) -> OraclePrice {
     match OracleState::decode(&input.pre_state) {
         Some(OracleState::Price(state)) => state,
         Some(OracleState::CurrentTick(_) | OracleState::PriceObservations(_)) | None => {
-            panic!("receiver is not a price actor")
+            revert!(INVALID_INPUT, "receiver is not a price actor")
         }
     }
 }
 
-/// Panics unless the sender is `source`: its actor for a program, or a root message signed for
-/// the key's own account. A key's signature reaching a nested call doesn't count.
+/// A program source must send from its actor. A key source must sign a root message to its own
+/// account. A key's signature reaching a nested call doesn't count.
 fn assert_source(input: &ReceiveInput, source: &PriceSource) {
     match source.program_actor() {
-        Some(actor) => assert!(input.from == Some(actor), "sender is not the price source"),
-        None => assert!(
+        Some(actor) => require!(
+            INVALID_INPUT,
+            input.from == Some(actor),
+            "sender is not the price source"
+        ),
+        None => require!(
+            INVALID_INPUT,
             input.from.is_none()
                 && input.is_authorized()
                 && input.receiver.account_id == source.account_id(),
@@ -181,7 +188,8 @@ fn assert_source(input: &ReceiveInput, source: &PriceSource) {
 
 /// `RecordTick` and `PublishPrice` run only as the transaction's root message.
 fn assert_root(input: &ReceiveInput, operation: &str) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.from.is_none(),
         "{operation} must be the transaction's root message"
     );

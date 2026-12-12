@@ -12,6 +12,7 @@ use lee_core::{
     account::{Account, AccountId, Actor},
     program::{PdaSeed, TransactionEvent},
 };
+use program_revert::INVALID_INPUT;
 use twap_oracle_core::{
     compute_current_tick_account_pda_seed, compute_oracle_price_account_pda,
     compute_price_observations_pda,
@@ -357,7 +358,7 @@ fn opening_a_window_twice_is_refused() {
 
     let result = chain.open_window(&source);
 
-    assert_refused(&result, "observations actor already exists");
+    assert_refused(&result, INVALID_INPUT, "observations actor already exists");
 }
 
 // ── Recording and publishing ─────────────────────────────────────────────────────
@@ -469,6 +470,7 @@ fn a_stale_feed_is_refused() {
 
     assert_refused(
         &result,
+        INVALID_INPUT,
         "observations are stale; call RecordTick before publishing",
     );
 }
@@ -493,7 +495,11 @@ fn recording_from_a_program_is_refused() {
         &[oracle(t), clock_actor(), oracle(observations_id(t))],
     );
 
-    assert_refused(&result, "RecordTick must be the transaction's root message");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "RecordTick must be the transaction's root message",
+    );
 }
 
 #[test]
@@ -512,7 +518,7 @@ fn another_programs_actor_on_the_source_account_cannot_update() {
         &[oracle(t), clock_actor()],
     );
 
-    assert_refused(&result, "sender is not the price source");
+    assert_refused(&result, INVALID_INPUT, "sender is not the price source");
 }
 
 #[test]
@@ -572,7 +578,11 @@ fn an_unsigned_key_creation_is_refused() {
         &Message::CreateCurrentTickAccount { initial_price: ONE },
     );
 
-    assert_refused(&result, "a key source must sign for its own account");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "a key source must sign for its own account",
+    );
 }
 
 #[test]
@@ -605,6 +615,7 @@ fn a_key_signature_reaching_the_oracle_through_a_program_is_refused() {
 
     assert_refused(
         &result,
+        INVALID_INPUT,
         "the price source must sign the transaction's root message",
     );
 }
@@ -653,5 +664,5 @@ fn read_price_at_the_current_tick_actor_is_refused() {
         &[oracle(t)],
     );
 
-    assert_refused(&result, "receiver is not a price actor");
+    assert_refused(&result, INVALID_INPUT, "receiver is not a price actor");
 }

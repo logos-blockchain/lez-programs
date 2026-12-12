@@ -161,7 +161,7 @@ fn a_public_recipient_can_claim_to_a_private_holding() {
         &[&recipient],
         false,
     );
-    assert_refused(&unpromoted, "faucet credit did not settle");
+    assert_refused(&unpromoted, INVALID_INPUT, "faucet credit did not settle");
     assert_eq!(chain.supply(definition), 0);
     assert_eq!(chain.last_mint(account(&recipient), definition), None);
 
@@ -231,6 +231,6 @@ fn a_private_recipient_claims_without_a_public_signer() {
     next.signer_programs = [FAUCET].into();
     next.address_openings.insert([9; 32]);
     let retry = private_claim(&mut chain, recipient, definition, holding, next, &[], false);
-    assert_refused(&retry, "cooldown");
+    assert_refused(&retry, INVALID_INPUT, "cooldown");
     assert_eq!(chain.balance(holding), FAUCET_MINT_AMOUNT);
 }

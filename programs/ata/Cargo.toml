@@ -7,6 +7,7 @@ edition = "2021"
 workspace = true
 
 [dependencies]
+program-revert = { path = "../common/revert" }
 # Not `workspace = true`: that would inherit the `host` feature into the guest build.
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 ata_core = { path = "core" }

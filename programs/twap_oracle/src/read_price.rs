@@ -1,13 +1,16 @@
 //! `ReadPrice`: other programs can't read the price actor, so they ask.
 
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{UnwrapOrRevert as _, INVALID_INPUT};
 use twap_oracle_core::PriceReply;
 
 use crate::price_state;
 
 /// At a price actor: reply with the price to the sender.
 pub(crate) fn read_price(input: &ReceiveInput) -> Response {
-    let reader = input.from.expect("ReadPrice needs a sender to reply to");
+    let reader = input
+        .from
+        .unwrap_or_revert(INVALID_INPUT, "ReadPrice needs a sender to reply to");
     let price = price_state(input);
     Response::keep_state().send_sync(reader, &PriceReply { price })
 }

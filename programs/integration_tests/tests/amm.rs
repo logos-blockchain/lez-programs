@@ -19,6 +19,7 @@ use lee_core::{
     execution_state::ExecutionError,
     program::TransactionEvent,
 };
+use program_revert::INVALID_INPUT;
 use token_core::{Message as TokenMessage, TokenState};
 use twap_oracle_core::{
     compute_oracle_price_account_pda, compute_price_observations_pda, price_to_tick,
@@ -569,6 +570,7 @@ fn creation_initializes_vaults_lp_lock_and_authenticated_oracle() {
             &[],
             &OracleMessage::UpdateCurrentTick { price: 1 << 64 },
         ),
+        INVALID_INPUT,
         "sender is not the price source",
     );
     assert!(events.iter().any(|event| event.account_id == chain.amm
@@ -578,7 +580,7 @@ fn creation_initializes_vaults_lp_lock_and_authenticated_oracle() {
         )));
     chain.assert_reserves();
     let before = chain.snapshot();
-    assert_refused(&chain.create(), "pool already exists");
+    assert_refused(&chain.create(), INVALID_INPUT, "pool already exists");
     assert_eq!(chain.snapshot(), before);
 }
 
@@ -798,6 +800,7 @@ fn swaps_refuse_missing_signatures_slippage_wrong_tokens_and_undeclared_vaults_a
     let before = chain.snapshot();
     assert_refused(
         &chain.call(chain.pool, &[], &chain.swap_in(true, 10_000)),
+        INVALID_INPUT,
         "sender holding must authorize the transfer",
     );
     let mut excessive_min = chain.swap_in(true, 10_000);
@@ -806,6 +809,7 @@ fn swaps_refuse_missing_signatures_slippage_wrong_tokens_and_undeclared_vaults_a
     }
     assert_refused(
         &chain.call(chain.pool, &[&key(4)], &excessive_min),
+        INVALID_INPUT,
         "output below minimum",
     );
     let mut wrong_target = chain.swap_in(true, 10_000);
@@ -818,6 +822,7 @@ fn swaps_refuse_missing_signatures_slippage_wrong_tokens_and_undeclared_vaults_a
     }
     assert_refused(
         &chain.call(chain.pool, &[&key(4)], &wrong_target),
+        INVALID_INPUT,
         "recipient holds another token",
     );
     let mut actors = chain.actors();
@@ -844,6 +849,7 @@ fn failed_creation_rolls_back_earlier_token_initialization_and_namespace_is_sign
     // A and LP sign, B does not. The guest reaches B only after creating the LP and vaults.
     assert_refused(
         &chain.call(chain.config, &[&key(4), &key(6)], &chain.create_message()),
+        INVALID_INPUT,
         "sender holding must authorize the transfer",
     );
     assert_eq!(chain.snapshot(), before);
@@ -861,7 +867,11 @@ fn failed_creation_rolls_back_earlier_token_initialization_and_namespace_is_sign
             },
         },
     );
-    assert_refused(&result, "AMM owner or authority must authorize");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "AMM owner or authority must authorize",
+    );
     chain
         .create()
         .expect("failed creation left no pending state");
@@ -930,6 +940,7 @@ fn donations_are_synchronized_and_oracle_feeds_use_pool_prices() {
                 window_duration: WINDOW,
             },
         ),
+        INVALID_INPUT,
         "observations actor already exists",
     );
     assert_eq!(chain.snapshot(), before);
@@ -975,6 +986,7 @@ fn protocol_fee_withdrawal_follows_rotated_authority() {
     };
     assert_refused(
         &chain.call(account(&key(7)), &[&key(7)], &withdraw),
+        INVALID_INPUT,
         "sender is not the AMM admin authority",
     );
     chain
@@ -989,6 +1001,7 @@ fn protocol_fee_withdrawal_follows_rotated_authority() {
         .expect("rotate");
     assert_refused(
         &chain.call(account(&key(1)), &[&key(1)], &withdraw),
+        INVALID_INPUT,
         "sender is not the AMM admin authority",
     );
     let before = chain.balance(chain.user_a);
@@ -1063,6 +1076,7 @@ fn permanent_lock_cannot_be_spent_by_removal_or_direct_token_messages() {
     };
     assert_refused(
         &chain.call(chain.pool, &[&key(1)], &remove),
+        INVALID_INPUT,
         "holding must authorize the burn",
     );
     assert_refused(
@@ -1075,6 +1089,7 @@ fn permanent_lock_cannot_be_spent_by_removal_or_direct_token_messages() {
                 amount: 1,
             },
         ),
+        INVALID_INPUT,
         "sender holding must authorize the transfer",
     );
     assert_eq!(chain.snapshot(), before);
@@ -1154,6 +1169,7 @@ fn namespaces_keep_distinct_pools_and_reject_cross_config_creation() {
     }
     assert_refused(
         &chain.call(chain.config, &[&key(4), &key(5), &key(8)], &wrong_config),
+        INVALID_INPUT,
         "pool config does not match receiver",
     );
     chain
@@ -1203,6 +1219,7 @@ fn creation_checks_token_id_arguments_and_the_initial_lp_signature() {
     }
     assert_refused(
         &chain.call(chain.config, &[&key(4), &key(5), &key(6)], &wrong_pair),
+        INVALID_INPUT,
         "recipient holds another token",
     );
     assert_eq!(chain.snapshot(), before);

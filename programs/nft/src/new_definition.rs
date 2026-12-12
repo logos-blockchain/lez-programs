@@ -9,6 +9,7 @@ use nft_core::{
     Internal, NftDefinition, NftMaster, NftMetadata, NftState, MAX_CREATORS_LEN, MAX_NAME_LEN,
     MAX_URI_LEN,
 };
+use program_revert::{require, INVALID_INPUT};
 
 use crate::nft_actor;
 
@@ -20,29 +21,39 @@ pub(crate) fn new_definition(
     metadata: NftMetadata,
     master: AccountId,
 ) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.pre_state.is_empty(),
         "definition account must be empty"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "definition account must authorize its creation"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         !name.is_empty() && name.len() <= MAX_NAME_LEN,
         "nft name must be 1 to {MAX_NAME_LEN} bytes"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         metadata.uri.len() <= MAX_URI_LEN,
         "metadata uri must be at most {MAX_URI_LEN} bytes"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         metadata.creators.len() <= MAX_CREATORS_LEN,
         "metadata creators must be at most {MAX_CREATORS_LEN} bytes"
     );
-    assert!(printable_supply >= 1, "printable supply must be at least 1");
+    require!(
+        INVALID_INPUT,
+        printable_supply >= 1,
+        "printable supply must be at least 1"
+    );
     let definition = input.receiver.account_id;
-    assert!(
+    require!(
+        INVALID_INPUT,
         master != definition,
         "the master must be another account than the definition"
     );
@@ -81,12 +92,18 @@ pub(crate) fn init_master(
     definition: AccountId,
     print_balance: u128,
 ) -> Response {
-    assert!(input.pre_state.is_empty(), "master account must be empty");
-    assert!(
+    require!(
+        INVALID_INPUT,
+        input.pre_state.is_empty(),
+        "master account must be empty"
+    );
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "master account must authorize its creation"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         from.account_id == definition,
         "only the definition initializes its master"
     );

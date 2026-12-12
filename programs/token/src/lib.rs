@@ -20,6 +20,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response},
 };
+use program_revert::{require, revert, UnwrapOrRevert as _, INVALID_INPUT};
 pub use token_core as core;
 use token_core::{Internal, Message, TokenDefinition, TokenHolding, TokenState};
 
@@ -56,8 +57,8 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
             }
         }
     } else {
-        let message: Message =
-            borsh::from_slice(&input.message).expect("token message must decode");
+        let message: Message = borsh::from_slice(&input.message)
+            .unwrap_or_revert(INVALID_INPUT, "token message must decode");
         match message {
             Message::NewDefinition {
                 name,
@@ -92,26 +93,37 @@ fn token_actor(input: &ReceiveInput, account_id: AccountId) -> Actor {
 fn definition_state(input: &ReceiveInput) -> TokenDefinition {
     match TokenState::decode(&input.pre_state) {
         Some(TokenState::Definition(definition)) => definition,
-        Some(TokenState::Holding(_)) | None => panic!("receiver is not a token definition"),
+        Some(TokenState::Holding(_)) | None => {
+            revert!(INVALID_INPUT, "receiver is not a token definition")
+        }
     }
 }
 
 fn holding_state(input: &ReceiveInput) -> TokenHolding {
     match TokenState::decode(&input.pre_state) {
         Some(TokenState::Holding(holding)) => holding,
-        Some(TokenState::Definition(_)) | None => panic!("receiver is not a token holding"),
+        Some(TokenState::Definition(_)) | None => {
+            revert!(INVALID_INPUT, "receiver is not a token holding")
+        }
     }
 }
 
-/// Panics unless `who` is the definition's current mint authority.
+/// Rejects the call unless `who` is the definition's current mint authority.
 fn assert_authority(definition: &TokenDefinition, who: AccountId) {
-    let authority = definition.authority.expect("mint authority is renounced");
-    assert!(authority == who, "sender is not the mint authority");
+    let authority = definition
+        .authority
+        .unwrap_or_revert(INVALID_INPUT, "mint authority is renounced");
+    require!(
+        INVALID_INPUT,
+        authority == who,
+        "sender is not the mint authority"
+    );
 }
 
-/// Panics if `authority` is the zero account id, which no one controls.
+/// Rejects the call if `authority` is the zero account id, which no one controls.
 fn assert_not_zero(authority: Option<AccountId>) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         authority != Some(AccountId::default()),
         "mint authority must not be the zero account id"
     );
@@ -124,6 +136,10 @@ fn forward_as_authority(
     definition: AccountId,
     message: &Internal,
 ) -> Response {
-    assert!(input.is_authorized(), "mint authority must authorize");
+    require!(
+        INVALID_INPUT,
+        input.is_authorized(),
+        "mint authority must authorize"
+    );
     Response::keep_state().send_sync(token_actor(input, definition), message)
 }

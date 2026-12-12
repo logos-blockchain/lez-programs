@@ -9,6 +9,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, StateReply},
 };
+use program_revert::{require_eq, UnwrapOrRevert as _, INVALID_INPUT};
 
 mod add;
 mod config;
@@ -31,7 +32,8 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
         return reads::lp_supply_reply(input, *pending);
     }
     if let Some(AmmState::Ready(pending)) = state {
-        assert_eq!(
+        require_eq!(
+            INVALID_INPUT,
             input.from,
             Some(input.receiver),
             "AMM continuation must be a self-message"
@@ -50,7 +52,8 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
                 let Message::NewDefinition { config, .. } = *request else {
                     panic!("expected pool creation")
                 };
-                assert_eq!(
+                require_eq!(
+                    INVALID_INPUT,
                     input.from,
                     Some(actor(input, config)),
                     "pool creation must come from its config"
@@ -62,7 +65,8 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
             | Internal::WithdrawProtocolFees { .. }) => config::internal(input, state, message),
         };
     }
-    let message: Message = borsh::from_slice(&input.message).expect("AMM message must decode");
+    let message: Message = borsh::from_slice(&input.message)
+        .unwrap_or_revert(INVALID_INPUT, "AMM message must decode");
     match message {
         Message::ReadState => read_state(input),
         message @ Message::NewDefinition { .. } => new_definition::forward(input, state, message),
@@ -83,6 +87,8 @@ fn actor(input: &ReceiveInput, account_id: AccountId) -> Actor {
 }
 
 fn read_state(input: &ReceiveInput) -> Response {
-    let reader = input.from.expect("ReadState needs a sender to reply to");
+    let reader = input
+        .from
+        .unwrap_or_revert(INVALID_INPUT, "ReadState needs a sender to reply to");
     Response::keep_state().send_sync(reader, &StateReply::from(input))
 }

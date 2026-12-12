@@ -9,6 +9,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::TransactionEvent,
 };
+use program_revert::{INSUFFICIENT_BALANCE, INVALID_INPUT};
 use token_core::{
     event::{self, TokenEvent},
     Message, TokenDefinition, TokenHolding, TokenState,
@@ -226,7 +227,7 @@ fn token_initializing_against_a_non_definition_fails_and_writes_nothing() {
     // Alice's account holds a holding, not a definition.
     let result = chain.initialize(&bob, account(&alice));
 
-    assert_refused(&result, "receiver is not a token definition");
+    assert_refused(&result, INVALID_INPUT, "receiver is not a token definition");
     assert_eq!(chain.token_state(account(&bob)), None);
 }
 
@@ -297,6 +298,7 @@ fn token_a_transfer_to_an_uninitialized_account_fails_and_debits_nothing() {
 
     assert_refused(
         &result,
+        INVALID_INPUT,
         "recipient has no token holding; initialize it first",
     );
     assert_eq!(chain.balance(account(&alice)), 1_000);
@@ -319,7 +321,7 @@ fn token_a_transfer_of_another_token_fails() {
         },
     );
 
-    assert_refused(&result, "recipient holds another token");
+    assert_refused(&result, INVALID_INPUT, "recipient holds another token");
     assert_eq!(chain.balance(account(&alice)), 1_000);
     assert_eq!(chain.balance(account(&mallory)), 1_000);
 }
@@ -340,7 +342,11 @@ fn token_a_transfer_needs_the_sender_signature() {
         },
     );
 
-    assert_refused(&result, "sender holding must authorize the transfer");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "sender holding must authorize the transfer",
+    );
     assert_eq!(chain.balance(account(&alice)), 1_000);
 }
 
@@ -444,7 +450,7 @@ fn token_only_the_authority_mints() {
         },
     );
 
-    assert_refused(&result, "sender is not the mint authority");
+    assert_refused(&result, INVALID_INPUT, "sender is not the mint authority");
     assert_eq!(chain.definition(account(&definition)).total_supply, 1_000);
 }
 
@@ -469,6 +475,7 @@ fn token_a_mint_to_an_uninitialized_account_fails_and_mints_nothing() {
 
     assert_refused(
         &result,
+        INVALID_INPUT,
         "recipient has no token holding; initialize it first",
     );
     assert_eq!(chain.definition(account(&definition)).total_supply, 1_000);
@@ -511,7 +518,7 @@ fn token_a_rotated_authority_replaces_the_old_one() {
             amount: 1,
         },
     );
-    assert_refused(&old, "sender is not the mint authority");
+    assert_refused(&old, INVALID_INPUT, "sender is not the mint authority");
 
     chain
         .submit(
@@ -565,7 +572,7 @@ fn token_a_renounced_authority_can_no_longer_mint() {
             amount: 1,
         },
     );
-    assert_refused(&result, "mint authority is renounced");
+    assert_refused(&result, INVALID_INPUT, "mint authority is renounced");
     assert_eq!(chain.definition(account(&definition)).total_supply, 1_000);
 }
 
@@ -585,7 +592,7 @@ fn token_a_failing_credit_rolls_back_the_debit() {
         },
     );
 
-    assert_refused(&result, "insufficient balance");
+    assert_refused(&result, INSUFFICIENT_BALANCE, "insufficient balance");
     assert_eq!(chain.balance(account(&alice)), 1_000);
     assert_eq!(chain.balance(account(&bob)), 0);
 }
@@ -613,7 +620,7 @@ fn token_a_definition_of_another_deployment_is_not_a_definition() {
 
     let result = chain.initialize(&bob, account(&definition));
 
-    assert_refused(&result, "receiver is not a token definition");
+    assert_refused(&result, INVALID_INPUT, "receiver is not a token definition");
     assert_eq!(chain.token_state(account(&bob)), None);
 }
 
@@ -650,6 +657,7 @@ fn token_a_holding_of_another_deployment_cannot_receive() {
 
     assert_refused(
         &result,
+        INVALID_INPUT,
         "recipient has no token holding; initialize it first",
     );
     assert_eq!(chain.balance(account(&alice)), 1_000);
@@ -672,5 +680,9 @@ fn token_read_state_as_a_root_call_fails() {
         &Message::ReadState,
     );
 
-    assert_refused(&result, "ReadState needs a sender to reply to");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "ReadState needs a sender to reply to",
+    );
 }

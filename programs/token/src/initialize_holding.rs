@@ -9,13 +9,15 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, revert, INVALID_INPUT};
 use token_core::{Internal, TokenHolding, TokenState};
 
 use crate::{definition_state, token_actor};
 
 /// At the holding: ask `definition` to initialize it.
 pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "holding account must authorize its initialization"
     );
@@ -30,7 +32,7 @@ pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) ->
             Response::keep_state()
         }
         Some(TokenState::Holding(_) | TokenState::Definition(_)) => {
-            panic!("account already holds another token state")
+            revert!(INVALID_INPUT, "account already holds another token state")
         }
     }
 }
@@ -58,12 +60,18 @@ pub(crate) fn init_holding(
     definition: AccountId,
     amount: u128,
 ) -> Response {
-    assert!(input.pre_state.is_empty(), "holding account must be empty");
-    assert!(
+    require!(
+        INVALID_INPUT,
+        input.pre_state.is_empty(),
+        "holding account must be empty"
+    );
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "holding account must authorize its initialization"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         from.account_id == definition,
         "only the definition initializes its holdings"
     );

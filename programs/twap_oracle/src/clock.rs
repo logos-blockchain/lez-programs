@@ -4,6 +4,7 @@
 
 use clock_core::Reply;
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, UnwrapOrRevert as _, INVALID_INPUT};
 use twap_oracle_core::{CurrentTickState, OracleState, Pending};
 
 use crate::{
@@ -15,7 +16,8 @@ const GRANULARITY: u64 = 1;
 
 /// Parks `operation` in the current-tick actor's state and asks the clock for the time.
 pub(crate) fn read_clock(mut state: CurrentTickState, operation: Pending) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         state.pending.is_none(),
         "an operation is already waiting for the clock"
     );
@@ -37,7 +39,7 @@ pub(crate) fn on_reply(input: &ReceiveInput) -> Response {
     let operation = state
         .pending
         .take()
-        .expect("no operation is waiting for the clock");
+        .unwrap_or_revert(INVALID_INPUT, "no operation is waiting for the clock");
     match operation {
         Pending::UpdateCurrentTick { price } => update_current_tick::finish(state, price, now),
         Pending::CreatePriceAccounts {

@@ -12,6 +12,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::TransactionEvent,
 };
+use program_revert::INVALID_INPUT;
 use token_core::{Message as TokenMessage, TokenState};
 use token_methods::TOKEN_ELF;
 use token_mint_authority_core::{
@@ -154,7 +155,7 @@ fn fixed_grant_to_an_existing_holding_reopens_at_exactly_one_day() {
 
     tick(&mut chain.state, T0 + MINT_COOLDOWN_MS - 1);
     let early = chain.claim(who, def, to, &[&recipient]);
-    assert_refused(&early, "cooldown");
+    assert_refused(&early, INVALID_INPUT, "cooldown");
     assert_eq!(chain.supply(def), FAUCET_MINT_AMOUNT);
     assert_eq!(chain.last_mint(who, def), Some(T0));
 
@@ -184,6 +185,7 @@ fn funding_a_fresh_holding_requires_its_consent_and_a_failed_claim_can_retry() {
     let unsigned = chain.claim(who, def, to, &[&recipient]);
     assert_refused(
         &unsigned,
+        INVALID_INPUT,
         "destination must be an initialized token holding",
     );
     assert_eq!(chain.token_state(to), None);
@@ -207,7 +209,7 @@ fn a_failed_authority_check_rolls_back_the_allowance_and_the_holding_initializat
 
     let rejected = chain.claim(who, def, to, &[&recipient, &fresh]);
 
-    assert_refused(&rejected, "sender is not the mint authority");
+    assert_refused(&rejected, INVALID_INPUT, "sender is not the mint authority");
     assert_eq!(chain.token_state(to), None);
     assert_eq!(chain.last_mint(who, def), None);
     assert_eq!(chain.supply(def), 0);
@@ -269,7 +271,11 @@ fn the_holding_owner_cannot_spend_another_recipients_allowance() {
 
     let rejected = chain.claim(who, def, to, &[&holder]);
 
-    assert_refused(&rejected, "recipient must authorize faucet mint");
+    assert_refused(
+        &rejected,
+        INVALID_INPUT,
+        "recipient must authorize faucet mint",
+    );
     assert_eq!(chain.last_mint(who, def), None);
     assert_eq!(chain.supply(def), 0);
 }
