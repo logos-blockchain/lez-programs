@@ -46,7 +46,9 @@ LOGOS_TEST(public_account_response_validation_distinguishes_state_and_corruption
     const std::string account_id = repeated('1', 64);
     const auto valid = stablecoin_module::detail::publicAccountRead(account_id, validAccount().dump());
     LOGOS_ASSERT_EQ(valid["status"].get<std::string>(), std::string("ok"));
-    LOGOS_ASSERT_EQ(valid.at("account"), validAccount());
+    auto expected = validAccount();
+    expected["exists"] = true;
+    LOGOS_ASSERT_EQ(valid.at("account"), expected);
     auto missing = validAccount();
     missing["actor_states"] = nlohmann::json::array();
     LOGOS_ASSERT_EQ(

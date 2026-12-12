@@ -127,6 +127,42 @@ LOGOS_TEST(close_signs_the_owner_and_keeps_the_fee_payer_separate) {
     LOGOS_ASSERT_EQ(f.module.closePosition(request).at("error"), json("wallet_submission_failed"));
 }
 
+LOGOS_TEST(an_embedded_wallet_never_retries_against_an_unrelated_configured_network) {
+    Fixture f;
+    ScopedEnvironment endpoint("STABLECOIN_SEQUENCER_RPC_URL", nullptr);
+    auto& wallet = f.modules.lez_core;
+    wallet.accounts[OWNER] = "";
+    wallet.local_sequencer = true;
+    LOGOS_ASSERT_EQ(f.module.positionAccount(f.position()).at("error"), json("account_read_failed"));
+    LOGOS_ASSERT_EQ(wallet.local_handle_checks, 1);
+    LOGOS_ASSERT_EQ(wallet.sequencer_address_reads, 0);
+
+    // No local handle exists during startup, after a failed start, or in RPC-only mode.
+    wallet.local_sequencer = false;
+    LOGOS_ASSERT_EQ(f.module.positionAccount(f.position()).at("error"), json("account_read_failed"));
+    LOGOS_ASSERT_EQ(wallet.sequencer_address_reads, 1);
+}
+
+LOGOS_TEST(only_a_zero_wallet_balance_allows_an_absence_check) {
+    Fixture f;
+    ScopedEnvironment endpoint("STABLECOIN_SEQUENCER_RPC_URL", nullptr);
+    auto& wallet = f.modules.lez_core;
+    wallet.accounts[OWNER] = "";
+    for (const auto* balance : {"", "1"}) {
+        wallet.balance = balance;
+        LOGOS_ASSERT_EQ(f.module.positionAccount(f.position()).at("error"), json("account_read_failed"));
+    }
+    LOGOS_ASSERT_EQ(wallet.local_handle_checks, 0);
+    LOGOS_ASSERT_EQ(wallet.sequencer_address_reads, 0);
+
+    // A configured endpoint takes priority even when both local status checks would fail.
+    ScopedEnvironment explicit_endpoint("STABLECOIN_SEQUENCER_RPC_URL", "invalid-url");
+    wallet.balance = "0";
+    LOGOS_ASSERT_EQ(f.module.positionAccount(f.position()).at("error"), json("account_read_failed"));
+    LOGOS_ASSERT_EQ(wallet.local_handle_checks, 0);
+    LOGOS_ASSERT_EQ(wallet.sequencer_address_reads, 0);
+}
+
 LOGOS_TEST(initialize_signs_both_header_actors_and_validates_the_bound_token) {
     Fixture f;
     // TokenState::Definition, empty name, zero supply, no authority.
@@ -239,4 +275,28 @@ LOGOS_TEST(zero_withdrawal_uses_only_the_owner_and_engine) {
     request["amount"] = "1";
     LOGOS_ASSERT_EQ(f.module.withdrawCollateral(request).at("error"), json("invalid_position_vault"));
     LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 2u);
+}
+
+LOGOS_TEST(unsigned_withdrawals_use_the_same_token_accounts_as_decimal_strings) {
+    Fixture f;
+    f.seedEngine();
+    const std::string destination(64, '8');
+    const std::string zero(32, '0');
+    const std::string balance = std::string(16, 'f') + std::string(16, '0');
+    f.state(OWNER, PROGRAM, "01" + TOKEN + COLLATERAL + balance + zero + "00");
+    const std::string vault = f.module.positionAccount(f.position()).at("position").at("vaultIdHex");
+    f.state(vault, TOKEN, "01" + COLLATERAL + balance);
+    f.state(destination, TOKEN, "01" + COLLATERAL + zero);
+    auto request = f.position();
+    request["userCollateralHoldingId"] = destination;
+    for (const auto amount : {std::uint64_t{1} << 63, UINT64_MAX}) {
+        request["amount"] = amount;
+        LOGOS_ASSERT_EQ(f.module.withdrawCollateral(request).at("transactionId"), json(TX));
+        const auto numeric = f.modules.lez_core.submissions.back();
+        request["amount"] = std::to_string(amount);
+        LOGOS_ASSERT_EQ(f.module.withdrawCollateral(request).at("transactionId"), json(TX));
+        const auto& decimal = f.modules.lez_core.submissions.back();
+        LOGOS_ASSERT(numeric.message == decimal.message);
+        LOGOS_ASSERT(numeric.accounts == decimal.accounts);
+    }
 }

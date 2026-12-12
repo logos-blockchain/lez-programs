@@ -31,6 +31,7 @@ fn read(world: &World, address: AccountId) -> Value {
         .map(|(program, data)| json!({"program": id(*program), "data": hex::encode(data)}))
         .collect();
     json!({"id": id(address), "status": "ok", "account": {
+        "exists": world.state.get_account_by_id_ref(address).is_some(),
         "nonce": account.nonce.0.to_string(), "actor_states": states
     }})
 }
@@ -375,6 +376,24 @@ fn custom_oracle_with_twap_shaped_storage_uses_its_live_reply() {
     check_custom_oracle(2, true);
 }
 
+#[test]
+fn stateless_oracle_on_an_existing_account_can_answer_both_keeper_plans() {
+    // Deploy the source at the collateral definition. Its stateless actor on the
+    // stablecoin definition can then quote the pair from its own address alone.
+    let mut world = world_with_source_at(account(&collateral_definition_key()));
+    initialize(&mut world);
+    let source = Actor::new(definition_id(&world), world.collateral_definition);
+    let account = world
+        .state
+        .get_account_by_id_ref(source.account_id)
+        .expect("token account");
+    assert!(account
+        .data
+        .actor_state(source.program_account_id)
+        .is_empty());
+    check_custom_oracle_plans(world, source);
+}
+
 fn check_custom_oracle(version: u8, collides: bool) {
     let mut world = world();
     initialize(&mut world);
@@ -401,6 +420,10 @@ fn check_custom_oracle(version: u8, collides: bool) {
     } else {
         assert!(decoded.is_err());
     }
+    check_custom_oracle_plans(world, source);
+}
+
+fn check_custom_oracle_plans(mut world: World, source: Actor) {
     let mut setter = global(&world);
     add_fields(
         &mut setter,

@@ -78,32 +78,53 @@ fn freeze_signs_only_the_current_authority_at_its_stablecoin_seat() {
 }
 
 #[test]
-fn permissionless_pokes_grant_no_authority_and_can_skip_an_absent_oracle() {
+fn missing_accounts_and_empty_twap_actors_only_allow_fee_refresh() {
     let e = test_support::engine();
     let oracle = e.parameters.market_price_oracle_id;
-    let plan = refresh_globals_plan(RefreshGlobalsPlanRequest {
-        stablecoin_program_id: account_id_hex(PROGRAM),
-        twap_oracle_program_id: None,
-        engine: engine_read(e),
-        market_price_oracle: read(Actor::new(oracle, ORACLE), vec![]),
-    })
-    .unwrap();
-    assert_eq!(
-        plan["message"],
-        json!(borsh::to_vec(&Message::RefreshGlobals {
-            consult_oracle: false
+    let due = e.redemption.last_updated_at + e.parameters.minimum_milliseconds_between_rate_updates;
+    for (exists, twap) in [
+        (None, None),
+        (Some(false), None),
+        (Some(false), Some(ORACLE)),
+        (Some(true), Some(ORACLE)),
+    ] {
+        let mut observation = read(Actor::new(oracle, ORACLE), vec![]);
+        let account = observation.account.as_mut().unwrap();
+        account.actor_states.clear();
+        account.exists = exists;
+        let strict = update_redemption_rate_plan(UpdateRedemptionRatePlanRequest {
+            stablecoin_program_id: account_id_hex(PROGRAM),
+            twap_oracle_program_id: twap.map(account_id_hex),
+            engine: engine_read(e.clone()),
+            market_price_oracle: observation.clone(),
+            clock: clock(due),
+        });
+        assert_eq!(strict.unwrap_err().code(), "oracle_unavailable");
+
+        let plan = refresh_globals_plan(RefreshGlobalsPlanRequest {
+            stablecoin_program_id: account_id_hex(PROGRAM),
+            twap_oracle_program_id: twap.map(account_id_hex),
+            engine: engine_read(e.clone()),
+            market_price_oracle: observation,
         })
-        .unwrap())
-    );
-    assert_eq!(
-        plan["accountIds"][0],
-        account_id_hex(compute_engine_pda(PROGRAM))
-    );
-    assert_eq!(
-        plan["actorProgramIds"][1],
-        account_id_hex(clock_actor().program_account_id)
-    );
-    assert_eq!(plan["signingRequirements"], json!(vec![false; 4]));
+        .unwrap();
+        assert_eq!(
+            plan["message"],
+            json!(borsh::to_vec(&Message::RefreshGlobals {
+                consult_oracle: false
+            })
+            .unwrap())
+        );
+        assert_eq!(
+            plan["accountIds"][0],
+            account_id_hex(compute_engine_pda(PROGRAM))
+        );
+        assert_eq!(
+            plan["actorProgramIds"][1],
+            account_id_hex(clock_actor().program_account_id)
+        );
+        assert_eq!(plan["signingRequirements"], json!(vec![false; 4]));
+    }
 }
 
 #[test]

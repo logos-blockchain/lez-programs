@@ -14,6 +14,8 @@ pub struct AccountRead {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct WalletAccount {
+    /// A public account can exist without any state for the selected program.
+    pub exists: Option<bool>,
     pub nonce: String,
     pub actor_states: Vec<WalletActorState>,
 }
@@ -25,6 +27,15 @@ pub struct WalletActorState {
 }
 
 impl AccountRead {
+    pub(crate) fn account_exists(&self) -> bool {
+        self.account.as_ref().is_some_and(|account| {
+            // Older snapshots represented missing accounts with the default account.
+            account.exists.unwrap_or_else(|| {
+                account.nonce != "0" || account.actor_states.iter().any(|s| !s.data.is_empty())
+            })
+        })
+    }
+
     pub(crate) fn state(&self, actor: Actor) -> Result<Vec<u8>, StablecoinApiError> {
         let failed = || StablecoinApiError::new("account_read_failed");
         if self.status != "ok" || self.id != account_id_hex(actor.account_id) {

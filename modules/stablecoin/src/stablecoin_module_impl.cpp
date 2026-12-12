@@ -131,6 +131,7 @@ bool mayWithdrawTokens(const json& request) {
     // Every positive decimal string contains a nonzero digit. Let the FFI validate its syntax.
     if (amount->is_string())
         return amount->get_ref<const std::string&>().find_first_of("123456789") != std::string::npos;
+    if (amount->is_number_unsigned()) return amount->get<std::uint64_t>() != 0;
     return amount->is_number_integer() && *amount > 0;
 }
 
@@ -276,16 +277,38 @@ nlohmann::json StablecoinModuleImpl::readPublicAccount(const std::string& accoun
             "lez_core account read transport failure: " << call_error.code);
         return {{"id", account_id}, {"status", "backend_error"}};
     }
-    if (raw.empty()) {
-        // The wallet uses the same empty reply for a missing account and an RPC failure.
-        const auto sequencer = modules().lez_core.get_sequencer_addr();
-        if (!sequencer.empty()) {
-            const auto reply = callStablecoin(stablecoin_read_public_account,
-                                               {{"id", account_id}, {"sequencer", sequencer}});
-            if (reply.ok) return stablecoin_module::detail::publicAccountRead(account_id, reply.value.dump());
-        }
+    if (!raw.empty()) return stablecoin_module::detail::publicAccountRead(account_id, raw);
+
+    // lez_core returns an empty string for both AccountNotFound and network errors.
+    // A missing public account has zero balance. An unopened wallet or unavailable
+    // executor returns an empty balance. Zero alone does not prove absence.
+    const json failed = {{"id", account_id}, {"status", "backend_error"}};
+    const auto balance = modules().lez_core.get_balance(account_id, true, &call_error);
+    if (!call_error.ok() || balance != "0") return failed;
+
+    std::string sequencer;
+    if (const auto* endpoint = std::getenv("STABLECOIN_SEQUENCER_RPC_URL")) {
+        sequencer = trim(endpoint);
+    } else {
+        // In lez_core 0.8 a zero limit returns "[]" for a local handle without
+        // querying the executor. Only a wallet without a local handle can rely
+        // on get_sequencer_addr, which always reports the configured RPC URL.
+        const auto local = modules().lez_core.getBlocks("", "0", &call_error);
+        if (!call_error.ok() || !local.empty()) return failed;
+        sequencer = modules().lez_core.get_sequencer_addr(&call_error);
     }
-    return stablecoin_module::detail::publicAccountRead(account_id, raw);
+    if (!call_error.ok() || sequencer.empty()) return failed;
+    const auto reply = callStablecoin(stablecoin_read_public_account,
+                                       {{"id", account_id}, {"sequencer", sequencer}});
+    if (!reply.ok) return failed;
+    if (!reply.value.at("exists").get<bool>())
+        return stablecoin_module::detail::publicAccountRead(account_id, reply.value.dump());
+
+    // A positive retry can race account creation. Take all balances and actor
+    // state from the connected wallet, even if the fallback endpoint disagrees.
+    const auto current = modules().lez_core.get_account_public(account_id, &call_error);
+    if (!call_error.ok()) return failed;
+    return stablecoin_module::detail::publicAccountRead(account_id, current);
 }
 
 LogosMap StablecoinModuleImpl::programInfo() {

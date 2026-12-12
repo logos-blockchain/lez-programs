@@ -31,9 +31,13 @@ All methods return a map with `status` and `error`. Success has `status: "ok"` a
 | `positionHealth({ownerId})` | Returns projected debt, collateral value, required collateral, `isCollateralized` and `requirementSaturated` at the top level. |
 | `redemptionRateUpdateQuote()` | Returns `canSubmit`, the current and market prices, prospective controller outputs and any blockers in `errors`. |
 
-A producer can answer `ReadPrice` while using its own storage format. For a populated actor outside the configured TWAP program, the quote includes an `oracle_quote_unavailable` warning. The market price, next redemption rate and next integral term are null. The current redemption price still comes from the engine and clock. When the update interval has elapsed, `canSubmit` is true and `code` is `oracle_quote_unavailable`. Before then, `canSubmit` is false and `code` is `blocked`.
+A custom producer can answer `ReadPrice` on an existing public account even if it stores no data there. For these producers, the quote includes an `oracle_quote_unavailable` warning. The market price, next redemption rate and next integral term are null. The current redemption price still comes from the engine and clock. When the update interval has elapsed, `canSubmit` is true and `code` is `oracle_quote_unavailable`. Before then, `canSubmit` is false and `code` is `blocked`.
 
-A public account can contain several actors. The module selects the configured program's state for each read. A confirmed empty actor and a failed wallet read have different meanings. The latter returns `account_read_failed`. If the wallet returns an empty reply, the module checks the account with the wallet's sequencer. If the sequencer requires Basic Auth, the module reads `wallet_config.json` from `LEE_WALLET_HOME_DIR` or the default `~/.lee/wallet`. If the wallet uses a custom config file, set `STABLECOIN_WALLET_CONFIG` on the module host to that file. The module sends the configured credentials only to the sequencer URL in that file.
+A public account can contain several actors. The module selects the configured program's state for each read. If the wallet returns an empty reply, the module asks the sequencer to confirm that the account is missing. A failed read returns `account_read_failed`. Direct FFI clients can set `account.exists` to distinguish a present account with zero nonce and no actor data from a missing account.
+
+When `lez_core` runs a local sequencer, set `STABLECOIN_SEQUENCER_RPC_URL` on the module host to the endpoint of the sequencer that the wallet uses. The default embedded endpoint is `http://127.0.0.1:3040`. A wallet opened with `force_rpc` uses its configured RPC endpoint instead. The setting takes priority for all retries. Without it, the module uses the wallet configuration only when there is no local sequencer. An unopened or unresponsive wallet returns `account_read_failed`.
+
+The module uses the system trust store for HTTPS. For Basic Auth, it reads `wallet_config.json` from `LEE_WALLET_HOME_DIR` or the default `~/.lee/wallet`. For a custom config file, set `STABLECOIN_WALLET_CONFIG` on the module host to that file. The module sends the configured credentials only to the sequencer URL in that file.
 
 ## Submit transactions
 
@@ -79,7 +83,9 @@ A withdrawal request can use these fields.
 
 ### Maintenance and administration
 
-`accrueStabilityFee(callerId, feePayerId)`, `updateRedemptionRate(callerId, feePayerId)` and `refreshGlobals(callerId, feePayerId)` use the engine as an unsigned root actor. The first argument remains for compatibility. A strict rate update requires `canSubmit`. The engine validates the producer's reply during execution. Refresh consults a bound producer with a readable TWAP price or a custom storage format. Refresh can accrue fees while the price actor is absent.
+`accrueStabilityFee(callerId, feePayerId)`, `updateRedemptionRate(callerId, feePayerId)` and `refreshGlobals(callerId, feePayerId)` use the engine as an unsigned root actor. The first argument remains for compatibility. A strict rate update requires `canSubmit`. The engine validates the producer's reply during execution.
+
+Refresh requests a price from a custom producer whenever its public account exists. For the configured TWAP program, refresh requires a stored price for the correct asset pair. If the account is missing or the configured TWAP has no such price, refresh accrues fees only.
 
 Admin requests include the current `adminId` and `feePayerId`. The admin's stablecoin actor authorizes each change.
 
