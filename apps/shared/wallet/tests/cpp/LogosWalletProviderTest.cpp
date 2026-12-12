@@ -1201,6 +1201,12 @@ void LogosWalletProviderTest::exposesStableAccountModelRoles()
     QSignalSpy redundantPresentation(&model, &QAbstractItemModel::dataChanged);
     QVERIFY(!model.applyPresentations(presentations));
     QCOMPARE(redundantPresentation.count(), 0);
+
+    WalletAccountPresentation unlisted = presentations.last();
+    unlisted.hiddenFromAccounts = false;
+    QVERIFY(model.applyPresentations({ unlisted }));
+    QCOMPARE(model.data(model.index(2), WalletAccountModel::SectionRole).toString(),
+             QStringLiteral("advanced"));
 }
 
 void LogosWalletProviderTest::clearsStaleAccountPresentationsWithoutInvalidatingPrimary()

@@ -211,7 +211,7 @@ WalletPortfolioResult WalletPortfolioService::refresh(
 
     QHash<QString, QString> tokenNames;
     for (const State::Token& token : tokens)
-        tokenNames.insert(token.id, token.name);
+        tokenNames.insert(token.id.toLower(), token.name);
 
     WalletPortfolioResult result;
     QHash<QString, QString> balances;
@@ -259,9 +259,16 @@ WalletPortfolioResult WalletPortfolioService::refresh(
             WalletAccountPresentation presentation;
             presentation.address = read.accountId;
             presentation.programName = program.value().name;
+            if (account.status != QStringLiteral("decoded")) {
+                programFailure = true;
+                if (program.key() == request.tokenProgramId)
+                    tokenHoldingFailure = true;
+                presentation.kind = QStringLiteral("program");
+                result.presentations.append(std::move(presentation));
+                continue;
+            }
             presentation.accountType = account.typeName;
-            if (account.status == QStringLiteral("decoded"))
-                presentation.decodedData = decodedDataText(account.value);
+            presentation.decodedData = decodedDataText(account.value);
 
             if (program.key() == request.tokenProgramId
                 && account.typeName == QStringLiteral("TokenHolding")) {
@@ -278,8 +285,7 @@ WalletPortfolioResult WalletPortfolioService::refresh(
                         ? !decimalAdd(QStringLiteral("0"),
                                       nft.value(QStringLiteral("print_balance")).toString()).isEmpty()
                         : nft.value(QStringLiteral("owned")).isBool();
-                    if (account.status != QStringLiteral("decoded")
-                        || definitionId.isEmpty() || !validState) {
+                    if (definitionId.isEmpty() || !validState) {
                         tokenHoldingFailure = true;
                     }
                     presentation.kind = QStringLiteral("nft_holding");
@@ -296,8 +302,7 @@ WalletPortfolioResult WalletPortfolioService::refresh(
                 const QString amount = fungible.value(QStringLiteral("balance")).toString();
                 const QString total = decimalAdd(
                     balances.value(definitionId, QStringLiteral("0")), amount);
-                if (account.status != QStringLiteral("decoded")
-                    || fungible.isEmpty()
+                if (fungible.isEmpty()
                     || definitionId.isEmpty()
                     || total.isEmpty()) {
                     tokenHoldingFailure = true;
@@ -306,10 +311,11 @@ WalletPortfolioResult WalletPortfolioService::refresh(
                 }
                 presentation.kind = QStringLiteral("token_holding");
                 presentation.definitionId = definitionId;
-                presentation.hiddenFromAccounts = true;
                 const QString tokenName = tokenNames.value(definitionId);
-                if (!tokenName.isEmpty())
+                if (!tokenName.isEmpty()) {
+                    presentation.hiddenFromAccounts = true;
                     presentation.semanticName = tokenName + QStringLiteral(" holding");
+                }
             } else if (program.key() == request.tokenProgramId
                        && account.typeName == QStringLiteral("TokenDefinition")) {
                 presentation.kind = QStringLiteral("token_definition");
@@ -360,7 +366,7 @@ WalletPortfolioResult WalletPortfolioService::refresh(
                     token.displayId,
                     token.name,
                     request.tokenProgramId,
-                    balances.value(token.id, QStringLiteral("0")),
+                    balances.value(token.id.toLower(), QStringLiteral("0")),
                     balancesUnavailable);
     }
 

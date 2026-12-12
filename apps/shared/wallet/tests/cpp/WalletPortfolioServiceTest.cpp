@@ -73,11 +73,11 @@ WalletDecodedAccount tokenDefinition()
     return account;
 }
 
-WalletDecodedAccount tokenHolding(bool decoded = true)
+WalletDecodedAccount tokenHolding()
 {
     WalletDecodedAccount account;
     account.id = HOLDING_ID;
-    account.status = decoded ? QStringLiteral("decoded") : QStringLiteral("error");
+    account.status = QStringLiteral("decoded");
     account.typeName = QStringLiteral("TokenHolding");
     account.value = QJsonObject {
         { QStringLiteral("Fungible"), QJsonObject {
@@ -113,23 +113,22 @@ WalletDecodedAccount nftHolding(const QString& variant, QJsonObject fields)
     return account;
 }
 
-WalletPortfolioService::Decoder decoder(int* calls, bool failHolding = false,
-                                        WalletDecodedAccount extraHolding = {})
+WalletPortfolioService::Decoder decoder(int* calls, WalletDecodedAccount extraAccount = {})
 {
-    return [calls, failHolding, extraHolding = std::move(extraHolding)](
+    return [calls, extraAccount = std::move(extraAccount)](
                const QByteArray&, const QVector<WalletAccountRead>& reads) {
         ++*calls;
         WalletDecodeResult result;
         result.status = QStringLiteral("ok");
         for (const WalletAccountRead& item : reads) {
-            if (item.accountId == DEFINITION_ID)
+            if (item.accountId == extraAccount.id)
+                result.accounts.append(extraAccount);
+            else if (item.accountId == DEFINITION_ID)
                 result.accounts.append(tokenDefinition());
             else if (item.accountId == HOLDING_ID)
-                result.accounts.append(tokenHolding(!failHolding));
+                result.accounts.append(tokenHolding());
             else if (item.accountId == AMM_ACCOUNT_ID)
                 result.accounts.append(ammAccount());
-            else if (item.accountId == extraHolding.id)
-                result.accounts.append(extraHolding);
         }
         return result;
     };
@@ -145,7 +144,9 @@ private slots:
     void preservesFungibleBalancesWithNftHoldings();
     void rejectsInvalidNftHoldings_data();
     void rejectsInvalidNftHoldings();
-    void exposesHoldingDecodeFailureWithoutZeroBalance();
+    void exposesPerAccountDecodeFailure_data();
+    void exposesPerAccountDecodeFailure();
+    void keepsUnlistedHoldingVisibleWithoutAddingAnAsset();
     void exposesUnreadPublicAccountWithoutZeroBalance();
     void exposesUnresolvedDefinitions();
 };
@@ -165,6 +166,11 @@ void WalletPortfolioServiceTest::acceptsBase58DefinitionsAndReusesUnchangedDecod
     QCOMPARE(asset.value(QStringLiteral("displayDefinitionId")).toString(), DEFINITION_BASE58);
     QCOMPARE(asset.value(QStringLiteral("balance")).toString(), QStringLiteral("25"));
     QCOMPARE(first.presentations.size(), 3);
+    const auto holding = std::find_if(
+        first.presentations.cbegin(), first.presentations.cend(),
+        [](const WalletAccountPresentation& item) { return item.address == HOLDING_ID; });
+    QVERIFY(holding != first.presentations.cend());
+    QVERIFY(holding->hiddenFromAccounts);
     const int firstDecodeCalls = decodeCalls;
     QVERIFY(firstDecodeCalls > 0);
 
@@ -203,7 +209,7 @@ void WalletPortfolioServiceTest::preservesFungibleBalancesWithNftHoldings()
     QFETCH(QString, semanticName);
     const WalletDecodedAccount nft = nftHolding(variant, fields);
     int decodeCalls = 0;
-    WalletPortfolioService service(decoder(&decodeCalls, false, nft));
+    WalletPortfolioService service(decoder(&decodeCalls, nft));
     WalletPortfolioRequest input = request();
     input.publicAccountReads.append(read(NFT_HOLDING_ID, TOKEN_PROGRAM_ID,
                                         QStringLiteral("nft")));
@@ -256,7 +262,7 @@ void WalletPortfolioServiceTest::rejectsInvalidNftHoldings()
     if (decodeFailed)
         nft.status = QStringLiteral("error");
     int decodeCalls = 0;
-    WalletPortfolioService service(decoder(&decodeCalls, false, nft));
+    WalletPortfolioService service(decoder(&decodeCalls, nft));
     WalletPortfolioRequest input = request();
     input.publicAccountReads.append(read(NFT_HOLDING_ID, TOKEN_PROGRAM_ID,
                                         QStringLiteral("nft")));
@@ -270,18 +276,70 @@ void WalletPortfolioServiceTest::rejectsInvalidNftHoldings()
     QVERIFY(asset.value(QStringLiteral("balance")).toString().isEmpty());
 }
 
-void WalletPortfolioServiceTest::exposesHoldingDecodeFailureWithoutZeroBalance()
+void WalletPortfolioServiceTest::exposesPerAccountDecodeFailure_data()
 {
+    QTest::addColumn<QString>("accountId");
+    QTest::addColumn<QString>("decodeStatus");
+    QTest::addColumn<QString>("portfolioError");
+    QTest::addColumn<QString>("balance");
+    QTest::newRow("unknown-token-account") << HOLDING_ID << QStringLiteral("unknown_type")
+        << QStringLiteral("holding_decode_failed") << QString();
+    QTest::newRow("invalid-token-data") << HOLDING_ID << QStringLiteral("invalid_data")
+        << QStringLiteral("holding_decode_failed") << QString();
+    QTest::newRow("unknown-amm-account") << AMM_ACCOUNT_ID << QStringLiteral("unknown_type")
+        << QStringLiteral("program_decode_failed") << QStringLiteral("25");
+}
+
+void WalletPortfolioServiceTest::exposesPerAccountDecodeFailure()
+{
+    QFETCH(QString, accountId);
+    QFETCH(QString, decodeStatus);
+    QFETCH(QString, portfolioError);
+    QFETCH(QString, balance);
+    WalletDecodedAccount failed;
+    failed.id = accountId;
+    failed.status = decodeStatus;
     int decodeCalls = 0;
-    WalletPortfolioService service(decoder(&decodeCalls, true));
+    WalletPortfolioService service(decoder(&decodeCalls, failed));
+    service.registerProgram(AMM_PROGRAM_ID, QStringLiteral("AMM"), QByteArrayLiteral("amm-idl"));
 
     const WalletPortfolioResult result = service.refresh(request());
 
     QCOMPARE(result.status, QStringLiteral("partial"));
-    QCOMPARE(result.error, QStringLiteral("holding_decode_failed"));
+    QCOMPARE(result.error, portfolioError);
     const QVariantMap asset = result.assets.first().toMap();
-    QCOMPARE(asset.value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
-    QVERIFY(asset.value(QStringLiteral("balance")).toString().isEmpty());
+    QCOMPARE(asset.value(QStringLiteral("status")).toString(),
+             balance.isEmpty() ? QStringLiteral("unavailable") : QStringLiteral("ready"));
+    QCOMPARE(asset.value(QStringLiteral("balance")).toString(), balance);
+}
+
+void WalletPortfolioServiceTest::keepsUnlistedHoldingVisibleWithoutAddingAnAsset()
+{
+    WalletDecodedAccount unlisted = tokenHolding();
+    unlisted.id = QString(64, QLatin1Char('1'));
+    const QString unlistedDefinition(64, QLatin1Char('2'));
+    unlisted.accountIds.insert(QStringLiteral("definition"), unlistedDefinition);
+    WalletPortfolioRequest input = request();
+    input.publicAccountReads.append(read(unlisted.id, TOKEN_PROGRAM_ID, QStringLiteral("unlisted")));
+    int decodeCalls = 0;
+    WalletPortfolioService service(decoder(&decodeCalls, unlisted));
+
+    const WalletPortfolioResult result = service.refresh(input);
+
+    QCOMPARE(result.status, QStringLiteral("ready"));
+    QCOMPARE(result.assets.size(), 1);
+    const QVariantMap listed = result.assets.first().toMap();
+    QCOMPARE(listed.value(QStringLiteral("definitionId")).toString(), DEFINITION_ID);
+    QCOMPARE(listed.value(QStringLiteral("balance")).toString(), QStringLiteral("25"));
+    const auto presentation = std::find_if(
+        result.presentations.cbegin(), result.presentations.cend(),
+        [&unlisted](const WalletAccountPresentation& item) { return item.address == unlisted.id; });
+    QVERIFY(presentation != result.presentations.cend());
+    QCOMPARE(presentation->kind, QStringLiteral("token_holding"));
+    QCOMPARE(presentation->definitionId, unlistedDefinition);
+    QVERIFY(!presentation->hiddenFromAccounts);
+    QCOMPARE(QJsonDocument::fromJson(presentation->decodedData.toUtf8()).object(),
+             unlisted.value.toObject());
 }
 
 void WalletPortfolioServiceTest::exposesUnreadPublicAccountWithoutZeroBalance()

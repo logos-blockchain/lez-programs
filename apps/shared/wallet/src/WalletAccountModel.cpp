@@ -321,7 +321,7 @@ QString WalletAccountModel::defaultName(const Entry& entry)
 
 QString WalletAccountModel::sectionFor(const Entry& entry, bool hiddenFromAccounts)
 {
-    if (hiddenFromAccounts || entry.kind == QStringLiteral("token_holding"))
+    if (hiddenFromAccounts)
         return QStringLiteral("hidden");
     if (entry.kind == QStringLiteral("user") || entry.kind == QStringLiteral("private"))
         return QStringLiteral("accounts");
