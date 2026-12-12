@@ -469,9 +469,12 @@ QString WalletController::createAccount(bool isPublic)
                    << walletFailureCode(creation.failure);
         return {};
     }
-    ++m_operationGeneration;
     const bool restartRefresh = m_refreshInFlight;
-    m_refreshInFlight = false;
+    if (restartRefresh) {
+        // Supersede the old account snapshot. A height-only poll is still valid.
+        ++m_operationGeneration;
+        m_refreshInFlight = false;
+    }
     if (creation.snapshot.ok()) {
         // Creation updates the account cache without completing a network sync.
         applySnapshotData(creation.snapshot);

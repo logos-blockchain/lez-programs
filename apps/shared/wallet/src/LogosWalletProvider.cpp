@@ -489,12 +489,8 @@ WalletAccountCreation LogosWalletProvider::createAccount(bool isPublic)
         account.displayAddress =
             m_impl->logos->lez_core.account_id_to_base58(creation.accountId);
         account.isPublic = isPublic;
-        if (isPublic)
+        if (isPublic) {
             applyPublicRead(account, creation.publicAccount);
-        else
-            account.readStatus = QStringLiteral("private");
-        if (isPublic && creation.publicAccount.ok()) {
-            account.balance = littleEndianU128ToDecimal(creation.publicAccount.balanceHex);
             auto read = std::find_if(
                 m_snapshot.publicAccountReads.begin(),
                 m_snapshot.publicAccountReads.end(),
@@ -506,9 +502,13 @@ WalletAccountCreation LogosWalletProvider::createAccount(bool isPublic)
             else
                 *read = creation.publicAccount;
         } else {
+            account.readStatus = QStringLiteral("private");
+        }
+        if (isPublic && creation.publicAccount.ok())
+            account.balance = littleEndianU128ToDecimal(creation.publicAccount.balanceHex);
+        else
             account.balance = m_impl->logos->lez_core.get_balance(
                 creation.accountId, isPublic);
-        }
         auto existing = std::find_if(
             m_snapshot.accounts.begin(), m_snapshot.accounts.end(),
             [&creation](const WalletAccount& candidate) {
@@ -636,12 +636,13 @@ WalletSnapshot LogosWalletProvider::loadSnapshot()
     result.currentBlockHeight = static_cast<quint64>(
         qMax(0, m_impl->logos->lez_core.get_current_block_height()));
     const auto previousBlock = static_cast<quint64>(qMax(0, m_impl->logos->lez_core.get_last_synced_block()));
-    const bool needsSync = result.currentBlockHeight > previousBlock;
-    if (needsSync
-        && m_impl->logos->lez_core.sync_to_block(result.currentBlockHeight)
-            != WALLET_FFI_SUCCESS) {
-        result.failure = WalletFailure::ReadFailed;
-        return result;
+    if (result.currentBlockHeight > previousBlock) {
+        // A sync can advance the in-memory height before a disk write fails.
+        m_savePending = true;
+        if (m_impl->logos->lez_core.sync_to_block(result.currentBlockHeight) != WALLET_FFI_SUCCESS) {
+            result.failure = WalletFailure::ReadFailed;
+            return result;
+        }
     }
     result.lastSyncedBlock = static_cast<quint64>(
         qMax(0, m_impl->logos->lez_core.get_last_synced_block()));
@@ -676,7 +677,7 @@ WalletSnapshot LogosWalletProvider::loadSnapshot()
         result.accounts.append(account);
     }
 
-    if (needsSync && !save())
+    if (m_savePending && !save())
         result.failure = WalletFailure::SaveFailed;
     return result;
 }
@@ -700,23 +701,23 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
         (*completed)(std::move(snapshot));
     };
 
-    const auto loadAccounts = std::make_shared<std::function<void(int, bool)>>();
-    *loadAccounts = [this, alive, generation, completed, failed](int currentHeight, bool synced) {
+    const auto loadAccounts = std::make_shared<std::function<void(int)>>();
+    *loadAccounts = [this, alive, generation, completed, failed](int currentHeight) {
         if (!alive || generation != m_generation)
             return;
 
         m_impl->logos->lez_core.get_last_synced_blockAsync(
-            [this, alive, generation, currentHeight, completed, failed, synced](int lastSynced) {
+            [this, alive, generation, currentHeight, completed, failed](int lastSynced) {
                 if (!alive || generation != m_generation)
                     return;
                 m_impl->logos->lez_core.get_sequencer_addrAsync(
-                    [this, alive, generation, currentHeight, lastSynced, completed, failed, synced](
+                    [this, alive, generation, currentHeight, lastSynced, completed, failed](
                         QString address) {
                         if (!alive || generation != m_generation)
                             return;
                         m_impl->logos->lez_core.list_accountsAsync(
                             [this, alive, generation, currentHeight, lastSynced,
-                             address = std::move(address), completed, failed, synced](
+                             address = std::move(address), completed, failed](
                                 QVariantList entries) {
                                 if (!alive || generation != m_generation)
                                     return;
@@ -758,7 +759,7 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                                 }
 
                                 auto finishOne = std::make_shared<std::function<void()>>();
-                                *finishOne = [this, alive, generation, state, completed, synced]() mutable {
+                                *finishOne = [this, alive, generation, state, completed]() mutable {
                                     if (!alive || generation != m_generation || --state->remaining > 0)
                                         return;
                                     for (qsizetype index = 0;
@@ -770,7 +771,8 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                                     auto finish = [this, alive, generation, state, completed](int result) mutable {
                                         if (!alive || generation != m_generation)
                                             return;
-                                        if (result != WALLET_FFI_SUCCESS)
+                                        m_savePending = result != WALLET_FFI_SUCCESS;
+                                        if (m_savePending)
                                             state->snapshot.failure = WalletFailure::SaveFailed;
                                         if (state->snapshot.ok()) {
                                             m_snapshot = state->snapshot;
@@ -778,7 +780,7 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                                         }
                                         (*completed)(std::move(state->snapshot));
                                     };
-                                    if (synced)
+                                    if (m_savePending)
                                         m_impl->logos->lez_core.saveAsync(std::move(finish));
                                     else
                                         finish(WALLET_FFI_SUCCESS);
@@ -851,7 +853,7 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                         target, static_cast<quint64>(qMax(0, lastSynced)));
                     if (target <= starting) {
                         reportSyncProgress(*progressCallback, target, target);
-                        (*loadAccounts)(currentHeight, false);
+                        (*loadAccounts)(currentHeight);
                         return;
                     }
 
@@ -863,11 +865,12 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                         if (!alive || generation != m_generation)
                             return;
                         if (current >= target) {
-                            (*loadAccounts)(currentHeight, true);
+                            (*loadAccounts)(currentHeight);
                             return;
                         }
 
                         const quint64 next = qMin(target, current + SNAPSHOT_SYNC_CHUNK_BLOCKS);
+                        m_savePending = true;
                         // Keep recursion alive only while the SDK owns a pending callback.
                         m_impl->logos->lez_core.sync_to_blockAsync(
                             static_cast<int>(next),
@@ -888,8 +891,9 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
         });
 }
 
-bool LogosWalletProvider::save() const
+bool LogosWalletProvider::save()
 {
-    return m_impl->logos
-        && m_impl->logos->lez_core.save() == WALLET_FFI_SUCCESS;
+    m_savePending = !m_impl->logos
+        || m_impl->logos->lez_core.save() != WALLET_FFI_SUCCESS;
+    return !m_savePending;
 }

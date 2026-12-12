@@ -96,10 +96,13 @@ private slots:
     void opensStoredWalletAfterCheckingSharedSession();
     void opensAndReadsAsynchronously();
     void avoidsSavingAfterUnchangedAsynchronousSnapshots();
+    void retriesSaveAtSameHeight_data();
+    void retriesSaveAtSameHeight();
     void deferredProviderCallbacksIgnoreDestruction_data();
     void deferredProviderCallbacksIgnoreDestruction();
     void creationSupersedesPendingProviderSnapshot();
     void controllerCreationSupersedesPendingSnapshot();
+    void controllerKeepsPollingAfterAccountCreationDuringHeightCheck();
     void createdPublicAccountRetainsClassification();
     void createsAndPersistsWallet();
     void cancelsWalletCreationOnDestruction_data();
@@ -466,6 +469,50 @@ void LogosWalletProviderTest::avoidsSavingAfterUnchangedAsynchronousSnapshots()
     QCOMPARE(modules.lez_core.saveCalls, 0);
 }
 
+void LogosWalletProviderTest::retriesSaveAtSameHeight_data()
+{
+    QTest::addColumn<bool>("async");
+    QTest::addColumn<bool>("syncFailed");
+    QTest::newRow("sync-save") << false << false;
+    QTest::newRow("async-save") << true << false;
+    QTest::newRow("sync-checkpoint") << false << true;
+    QTest::newRow("async-checkpoint") << true << true;
+}
+
+void LogosWalletProviderTest::retriesSaveAtSameHeight()
+{
+    QFETCH(bool, async);
+    QFETCH(bool, syncFailed);
+    LogosModules modules;
+    modules.lez_core.sequencerAddress = QStringLiteral("http://sequencer");
+    LogosWalletProvider provider(&modules);
+    QVERIFY(provider.connect({}).ok());
+
+    const auto refresh = [&provider, async]() {
+        if (!async)
+            return provider.snapshot(true).failure;
+        WalletFailure failure = WalletFailure::WalletUnavailable;
+        provider.snapshotAsync(true, [&failure](WalletSnapshot snapshot) {
+            failure = snapshot.failure;
+        });
+        return failure;
+    };
+    modules.lez_core.currentBlockHeight = 1;
+    modules.lez_core.syncResult = syncFailed ? 1 : 0;
+    modules.lez_core.saveResult = 1;
+    QCOMPARE(refresh(), syncFailed ? WalletFailure::ReadFailed : WalletFailure::SaveFailed);
+    // The SDK advances its in-memory height before it writes the checkpoint.
+    modules.lez_core.lastSyncedBlock = 1;
+    modules.lez_core.syncResult = 0;
+    const int saves = modules.lez_core.saveCalls;
+    QCOMPARE(refresh(), WalletFailure::SaveFailed);
+    QCOMPARE(modules.lez_core.saveCalls, saves + 1);
+    modules.lez_core.saveResult = 0;
+    QCOMPARE(refresh(), WalletFailure::None);
+    QCOMPARE(refresh(), WalletFailure::None);
+    QCOMPARE(modules.lez_core.saveCalls, saves + 2);
+}
+
 void LogosWalletProviderTest::deferredProviderCallbacksIgnoreDestruction_data()
 {
     QTest::addColumn<QString>("operation");
@@ -603,6 +650,35 @@ void LogosWalletProviderTest::createdPublicAccountRetainsClassification()
     model.replaceAccounts(creation.snapshot.accounts);
     QVERIFY(model.canBePrimary(ACCOUNT_A));
     QCOMPARE(model.firstAutomaticPrimary(), ACCOUNT_A);
+}
+
+void LogosWalletProviderTest::controllerKeepsPollingAfterAccountCreationDuringHeightCheck()
+{
+    LogosModules modules;
+    modules.lez_core.sequencerAddress = QStringLiteral("http://127.0.0.1:1");
+    modules.lez_core.currentBlockHeight = 7;
+    modules.lez_core.lastSyncedBlock = 7;
+    modules.lez_core.privateAccountId = ACCOUNT_B;
+    LogosWalletProvider provider(&modules);
+    WalletController controller(provider, QStringLiteral("WalletCreationHeightPollTest"));
+    QVERIFY(controller.open());
+    QTRY_COMPARE_WITH_TIMEOUT(controller.state().syncStatus, QStringLiteral("ready"), 1000);
+
+    auto* timer = controller.findChild<QTimer*>(QStringLiteral("walletSnapshotPollTimer"));
+    QVERIFY(timer);
+    modules.lez_core.deferredMethod = QStringLiteral("get_current_block_height");
+    timer->start(1);
+    QTRY_COMPARE_WITH_TIMEOUT(modules.lez_core.pendingReplies.size(), size_t(1), 1000);
+    QCOMPARE(controller.createAccount(false), ACCOUNT_B);
+    modules.lez_core.completePendingReplies();
+    QVERIFY(timer->isActive());
+
+    modules.lez_core.accounts = { accountEntry(ACCOUNT_B, false) };
+    modules.lez_core.currentBlockHeight = 8;
+    modules.lez_core.lastSyncedBlock = 8;
+    timer->setInterval(1);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.state().lastSyncedBlock, 8, 1000);
+    QCOMPARE(controller.accountModel()->count(), 1);
 }
 
 void LogosWalletProviderTest::createsAndPersistsWallet()
@@ -930,7 +1006,6 @@ void LogosWalletProviderTest::preservesCreatedAccountWhenPublicReadFails()
     LogosModules modules;
     modules.lez_core.sequencerAddress = QStringLiteral("http://sequencer");
     modules.lez_core.publicAccountId = ACCOUNT_A;
-    modules.lez_core.accounts = { accountEntry(ACCOUNT_A, true) };
     modules.lez_core.balances.insert(ACCOUNT_A, QStringLiteral("7"));
     LogosWalletProvider provider(&modules);
     QVERIFY(provider.connect({}).ok());
@@ -942,6 +1017,9 @@ void LogosWalletProviderTest::preservesCreatedAccountWhenPublicReadFails()
     QVERIFY(!creation.publicAccount.ok());
     QCOMPARE(creation.snapshot.accounts.size(), 1);
     QCOMPARE(creation.snapshot.accounts.at(0).balance, QStringLiteral("7"));
+    QCOMPARE(creation.snapshot.publicAccountReads.size(), 1);
+    QCOMPARE(creation.snapshot.publicAccountReads.first().accountId, ACCOUNT_A);
+    QVERIFY(!creation.snapshot.publicAccountReads.first().ok());
 }
 
 void LogosWalletProviderTest::createdAccountDoesNotRescanWallet()
