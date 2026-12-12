@@ -16,6 +16,7 @@ use lee_core::{
     program::TransactionEvent,
 };
 use nft_core::{MetadataStandard, NftMetadata, NftState};
+use program_revert::{INSUFFICIENT_BALANCE, INVALID_INPUT};
 use token_core::TokenState;
 
 /// Creates holdings for others.
@@ -310,7 +311,11 @@ fn spending_needs_the_owners_signature() {
     let before = chain.state.clone();
 
     let unsigned = chain.transfer(account(&alice), definition, account(&issuer), 1, &[]);
-    assert_refused(&unsigned, "ATA owner must authorize spending");
+    assert_refused(
+        &unsigned,
+        INVALID_INPUT,
+        "ATA owner must authorize spending",
+    );
     // Mallory's signature authorizes Mallory's actors, not Alice's ATA.
     let wrong_signer = chain.transfer(
         account(&alice),
@@ -319,7 +324,11 @@ fn spending_needs_the_owners_signature() {
         1,
         &[&mallory],
     );
-    assert_refused(&wrong_signer, "ATA owner must authorize spending");
+    assert_refused(
+        &wrong_signer,
+        INVALID_INPUT,
+        "ATA owner must authorize spending",
+    );
     // Mallory's own ATA reaches only Mallory's holding, which doesn't exist.
     let own_ata = chain.transfer(
         account(&mallory),
@@ -371,7 +380,7 @@ fn a_failed_credit_rolls_back_the_debit() {
         (definition, "recipient is a token definition"),
     ] {
         let result = chain.transfer(account(&alice), definition, to, 1, &[&alice]);
-        assert_refused(&result, reason);
+        assert_refused(&result, INVALID_INPUT, reason);
     }
     assert_refused(
         &chain.transfer(
@@ -381,6 +390,7 @@ fn a_failed_credit_rolls_back_the_debit() {
             101,
             &[&alice],
         ),
+        INSUFFICIENT_BALANCE,
         "insufficient balance",
     );
     // An account that doesn't exist yet isn't even admitted as a recipient.
@@ -485,7 +495,11 @@ fn nft_master_and_copy_move_and_burn_through_the_ata() {
             to: daves,
         },
     );
-    assert_refused(&unsigned, "ATA owner must authorize spending");
+    assert_refused(
+        &unsigned,
+        INVALID_INPUT,
+        "ATA owner must authorize spending",
+    );
     assert_eq!(chain.publications(), 0);
 }
 

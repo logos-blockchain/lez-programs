@@ -6,6 +6,7 @@
 
 use alloy_primitives::U512;
 use lee_core::{account::AccountId, program::ReceiveInput};
+use program_revert::{require, require_ne, INVALID_INPUT};
 use stablecoin_core::{
     collateralization::collateralization_values, math::FIXED_POINT_ONE,
     MAXIMUM_CONTROLLER_INTEGRAL_GAIN, MAXIMUM_CONTROLLER_PROPORTIONAL_GAIN,
@@ -16,10 +17,11 @@ use crate::engine_actor;
 
 /// The message is the transaction's root message, signed by the receiving account's owner.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
 pub(crate) fn assert_owner(input: &ReceiveInput) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.is_authorized() && input.from.is_none(),
         "only the account's owner may send this"
     );
@@ -27,10 +29,11 @@ pub(crate) fn assert_owner(input: &ReceiveInput) {
 
 /// The message comes from the engine.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the engine may send this"` when the sender is anyone else.
 pub(crate) fn assert_from_engine(input: &ReceiveInput) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.from == Some(engine_actor(input)),
         "only the engine may send this"
     );
@@ -66,7 +69,7 @@ pub(crate) fn assert_from_engine(input: &ReceiveInput) {
 ///
 /// **A zero-debt position always passes**, regardless of collateral.
 ///
-/// # Panics
+/// # Failures
 /// - `"Position is undercollateralized"` when the inequality does not hold.
 pub(crate) fn assert_position_is_collateralized(
     collateral_amount: u128,
@@ -86,7 +89,8 @@ pub(crate) fn assert_position_is_collateralized(
         current_redemption_price,
         minimum_collateralization_ratio,
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         values.is_collateralized(),
         "Position is undercollateralized"
     );
@@ -100,7 +104,8 @@ pub(crate) const MAX_TIMING_MILLISECONDS: u64 = 86_400_000; // 1 day
 
 /// The market price oracle's program id is not the all-zero id, which names no program.
 pub(crate) fn assert_oracle_program_is_set(oracle_program_id: AccountId) {
-    assert_ne!(
+    require_ne!(
+        INVALID_INPUT,
         oracle_program_id,
         AccountId::new([0; 32]),
         "Market price oracle program must not be the default owner"
@@ -112,8 +117,13 @@ pub(crate) fn assert_oracle_program_is_set(oracle_program_id: AccountId) {
 /// The lower bound keeps the fee from decaying debt. The upper bound is the overflow guard: it
 /// keeps every accrual, including the setter's catch-up at the old rate, inside `u128`.
 pub(crate) fn assert_stability_fee_in_band(rate: u128, label: &str) {
-    assert!(rate >= FIXED_POINT_ONE, "{label} below FIXED_POINT_ONE");
-    assert!(
+    require!(
+        INVALID_INPUT,
+        rate >= FIXED_POINT_ONE,
+        "{label} below FIXED_POINT_ONE"
+    );
+    require!(
+        INVALID_INPUT,
         rate <= MAXIMUM_STABILITY_FEE_PER_MILLISECOND,
         "{label} above sane upper bound"
     );
@@ -121,8 +131,16 @@ pub(crate) fn assert_stability_fee_in_band(rate: u128, label: &str) {
 
 /// `1.1x <= ratio <= 10x`. Below 1.1x a position is insolvent on arrival.
 pub(crate) fn assert_collateralization_ratio_in_band(ratio: u128, label: &str) {
-    assert!(ratio >= MIN_COLLATERALIZATION_RATIO, "{label} below 1.1x");
-    assert!(ratio <= MAX_COLLATERALIZATION_RATIO, "{label} above 10x");
+    require!(
+        INVALID_INPUT,
+        ratio >= MIN_COLLATERALIZATION_RATIO,
+        "{label} below 1.1x"
+    );
+    require!(
+        INVALID_INPUT,
+        ratio <= MAX_COLLATERALIZATION_RATIO,
+        "{label} above 10x"
+    );
 }
 
 /// Bands on the PI gains: `0 ..= MAXIMUM_CONTROLLER_*_GAIN`.
@@ -130,11 +148,13 @@ pub(crate) fn assert_collateralization_ratio_in_band(ratio: u128, label: &str) {
 /// Negative gains are rejected. The controller embeds the stabilizing direction, so a negative
 /// gain would be positive feedback and push the redemption price away from the market.
 pub(crate) fn assert_controller_gains_in_band(proportional_gain: i128, integral_gain: i128) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         (0..=MAXIMUM_CONTROLLER_PROPORTIONAL_GAIN).contains(&proportional_gain),
         "controller_proportional_gain out of band"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         (0..=MAXIMUM_CONTROLLER_INTEGRAL_GAIN).contains(&integral_gain),
         "controller_integral_gain out of band"
     );
@@ -143,8 +163,13 @@ pub(crate) fn assert_controller_gains_in_band(proportional_gain: i128, integral_
 /// `1 <= milliseconds <= 86_400_000`. Zero would allow spam; beyond a day is self-evidently
 /// wrong for both the rate interval and oracle staleness.
 pub(crate) fn assert_timing_milliseconds_in_band(milliseconds: u64, label: &str) {
-    assert!(milliseconds >= 1, "{label} below minimum 1ms");
-    assert!(
+    require!(
+        INVALID_INPUT,
+        milliseconds >= 1,
+        "{label} below minimum 1ms"
+    );
+    require!(
+        INVALID_INPUT,
         milliseconds <= MAX_TIMING_MILLISECONDS,
         "{label} above maximum 86_400_000ms"
     );

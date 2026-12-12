@@ -1,5 +1,6 @@
 use amm_core::{compute_liquidity_token_pda_seed, event::Event, mul_div_floor, Message, Pending};
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, UnwrapOrRevert as _, ARITHMETIC, INVALID_INPUT};
 use token_core::Message as TokenMessage;
 
 use crate::{
@@ -21,33 +22,43 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         unreachable!("add continuation")
     };
     let mut pool = reads::pool(pending);
-    assert!(
+    require!(
+        INVALID_INPUT,
         max_a != 0 && max_b != 0 && min_amount_liquidity != 0,
         "liquidity amounts must be nonzero"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         pool.reserve_a != 0 && pool.reserve_b != 0,
         "reserves must be nonzero"
     );
     let amount_a = max_a.min(mul_div_floor(pool.reserve_a, max_b, pool.reserve_b));
     let amount_b = max_b.min(mul_div_floor(pool.reserve_b, max_a, pool.reserve_a));
-    assert!(amount_a != 0 && amount_b != 0, "deposit rounds to zero");
+    require!(
+        INVALID_INPUT,
+        amount_a != 0 && amount_b != 0,
+        "deposit rounds to zero"
+    );
     let liquidity = mul_div_floor(pool.liquidity_pool_supply, amount_a, pool.reserve_a).min(
         mul_div_floor(pool.liquidity_pool_supply, amount_b, pool.reserve_b),
     );
-    assert!(liquidity >= min_amount_liquidity, "liquidity below minimum");
+    require!(
+        INVALID_INPUT,
+        liquidity >= min_amount_liquidity,
+        "liquidity below minimum"
+    );
     pool.liquidity_pool_supply = pool
         .liquidity_pool_supply
         .checked_add(liquidity)
-        .expect("LP supply overflow");
+        .unwrap_or_revert(ARITHMETIC, "LP supply overflow");
     pool.reserve_a = pool
         .reserve_a
         .checked_add(amount_a)
-        .expect("reserve A overflow");
+        .unwrap_or_revert(ARITHMETIC, "reserve A overflow");
     pool.reserve_b = pool
         .reserve_b
         .checked_add(amount_b)
-        .expect("reserve B overflow");
+        .unwrap_or_revert(ARITHMETIC, "reserve B overflow");
     let deployment = &pending.pool;
     let response = Response::keep_state()
         .send(

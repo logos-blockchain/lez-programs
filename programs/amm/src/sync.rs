@@ -1,5 +1,6 @@
 use amm_core::{event::Event, Message, Pending};
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, INVALID_INPUT};
 use twap_oracle_core::Message as OracleMessage;
 
 use crate::{reads, settlement};
@@ -26,7 +27,8 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             );
         }
         Message::CreatePriceAccounts { window_duration } => {
-            assert!(
+            require!(
+                INVALID_INPUT,
                 window_duration >= u64::from(twap_oracle_core::OBSERVATIONS_CAPACITY),
                 "oracle window is too short"
             );

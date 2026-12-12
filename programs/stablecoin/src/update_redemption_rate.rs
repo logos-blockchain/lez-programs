@@ -1,11 +1,12 @@
 //! `UpdateRedemptionRate`: the permissionless, strict poke that runs one tick of the
 //! redemption-rate controller.
 //!
-//! Every gate is hard: it panics when called before `minimum_milliseconds_between_rate_updates`
-//! has elapsed, and when the oracle's price is for another pair, future-dated, stale or zero.
+//! The program rejects calls before the minimum update interval has elapsed. It also rejects a
+//! price for another pair, a future or stale timestamp, or a zero price.
 //! Never blocked by the frozen flag. The engine reads the clock, then the oracle.
 
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, INVALID_INPUT};
 use stablecoin_core::{
     bound_redemption_price, controller::run_controller_tick,
     math::compute_current_redemption_price_wide, ControllerOutput, Engine, Pending,
@@ -21,10 +22,11 @@ pub(crate) fn update_redemption_rate(input: &ReceiveInput) -> Response {
 
 /// At the engine, on the clock's reply: check the interval, then ask the oracle.
 ///
-/// # Panics
+/// # Failures
 /// - `"update_redemption_rate called too soon since last update"` before the interval elapsed.
 pub(crate) fn finish(input: &ReceiveInput, engine: Engine, now: u64) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         interval_is_due(&engine, now),
         "update_redemption_rate called too soon since last update"
     );

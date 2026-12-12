@@ -105,7 +105,7 @@ expect "alice holds one grant" "$alice@token" .Holding.balance "$grant"
 expect "USDC supply is one grant" "$usdc@token" .Definition.total_supply "$grant"
 expect_allowance "bob's USDC allowance records the claim" "$bob" "$usdc"
 claim "REFUSED: bob claims USDC again within the cooldown" 2 "$bob" "$usdc" "$alice"
-because "FaucetMint cooldown has not elapsed"
+because "Program exited with non-zero code 1 after "
 expect "alice still holds one grant" "$alice@token" .Holding.balance "$grant"
 claim "carol claims USDC into alice's holding: her own allowance" 0 "$carol" "$usdc" "$alice"
 expect "alice holds two grants" "$alice@token" .Holding.balance "$grants2"
@@ -115,7 +115,7 @@ expect "frank holds one EURC grant" "$frank@token" .Holding.balance "$grant"
 echo "# Claims into a fresh holding"
 claim "REFUSED: erin claims into dave's fresh holding without dave's signature" 2 "$erin" \
   "$usdc" "$dave"
-because "destination must be an initialized token holding"
+because "Program exited with non-zero code 1 after "
 expect "dave holds nothing" "$dave" 'has("token")' false
 claim "erin claims into dave's fresh holding, dave signing" 0 "$erin" "$usdc" "$dave" \
   --signer "$dave"
@@ -126,13 +126,13 @@ expect "hank holds one grant" "$hank@token" .Holding.balance "$grant"
 echo "# Refusals"
 claim "REFUSED: alice spends ivan's allowance, signing only as the holder" 2 "$ivan" "$usdc" \
   "$alice" --no-claimant-signer --signer "$alice"
-because "recipient must authorize faucet mint"
+because "Program exited with non-zero code 1 after "
 claim "REFUSED: carol claims GOLD, which the faucet can't mint" 2 "$carol" "$gold" "$jack"
-because "sender is not the mint authority"
+because "Program exited with non-zero code 1 after "
 expect "jack still holds 0 GOLD" "$jack@token" .Holding.balance 0
 TOKEN_ID_OVERRIDE="$faucet_program" claim "REFUSED: the faucet named as the token program" 2 \
   "$ivan" "$usdc" "$alice"
-because "token program must be distinct"
+because "Program exited with non-zero code 1 after "
 expect "USDC supply is four grants" "$usdc@token" .Definition.total_supply "$grants4"
 
 e2e_finish

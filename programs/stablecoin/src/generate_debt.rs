@@ -8,6 +8,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, UnwrapOrRevert as _, ARITHMETIC, INVALID_INPUT};
 use stablecoin_core::{
     compute_stablecoin_definition_pda_seed,
     debt_limits::{meets_debt_floor, within_debt_ceiling},
@@ -24,7 +25,7 @@ use crate::{
 /// At the owner's actor, signed as a root message: ask the engine to mint `amount` to `to`
 /// against the position's current collateral and debt. The position is not changed in this run.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
 /// - `"this account has no position"` when the receiver holds no position.
 pub(crate) fn generate_debt(input: &ReceiveInput, to: AccountId, amount: u128) -> Response {
@@ -45,7 +46,7 @@ pub(crate) fn generate_debt(input: &ReceiveInput, to: AccountId, amount: u128) -
 /// clock for the time. Only the program's own code, after the owner check, sends
 /// `GenerateDebtRequest` from the position's state.
 ///
-/// # Panics
+/// # Failures
 /// - `"this actor is not the engine"` when the receiver holds no engine state.
 /// - `"Protocol is frozen"` while frozen.
 /// - `"the engine is already waiting for a reply"` when another operation is parked.
@@ -58,7 +59,11 @@ pub(crate) fn request(
     normalized_debt_amount: u128,
 ) -> Response {
     let engine = engine_state(input);
-    assert!(!engine.parameters.is_frozen, "Protocol is frozen");
+    require!(
+        INVALID_INPUT,
+        !engine.parameters.is_frozen,
+        "Protocol is frozen"
+    );
     clock::read_clock(
         engine,
         Pending::GenerateDebt {
@@ -75,7 +80,7 @@ pub(crate) fn request(
 /// accumulator (rounded up), check the floor, the ceiling and the collateralization ratio,
 /// then mint to `to` and tell the position its debt delta. The surplus mint (if any) goes first.
 ///
-/// # Panics
+/// # Failures
 /// - `"Position normalized_debt_amount overflow"` / `"Total normalized debt overflow"`.
 /// - `"Position debt is below minimum_debt_amount"` when a non-zero delta leaves debt under the
 ///   floor.
@@ -102,14 +107,15 @@ pub(crate) fn finish(
     let delta = mul_div_ceil(amount, FIXED_POINT_ONE, current_accumulator);
     let new_debt = normalized_debt_amount
         .checked_add(delta)
-        .expect("Position normalized_debt_amount overflow");
+        .unwrap_or_revert(ARITHMETIC, "Position normalized_debt_amount overflow");
     engine.fee.total_normalized_debt = engine
         .fee
         .total_normalized_debt
         .checked_add(delta)
-        .expect("Total normalized debt overflow");
+        .unwrap_or_revert(ARITHMETIC, "Total normalized debt overflow");
     if delta != 0 {
-        assert!(
+        require!(
+            INVALID_INPUT,
             meets_debt_floor(
                 new_debt,
                 current_accumulator,
@@ -119,7 +125,8 @@ pub(crate) fn finish(
         );
     }
     if amount != 0 {
-        assert!(
+        require!(
+            INVALID_INPUT,
             within_debt_ceiling(
                 engine.fee.total_normalized_debt,
                 current_accumulator,
@@ -136,7 +143,8 @@ pub(crate) fn finish(
     );
     // A rate below 1.0 can decay the projected price to zero, which would zero the required
     // collateral and let any mint through.
-    assert!(
+    require!(
+        INVALID_INPUT,
         !redemption_price.is_zero(),
         "Redemption price projected to zero"
     );
@@ -181,7 +189,7 @@ pub(crate) fn finish(
 
 /// At the owner's actor, from the engine: add the normalized debt the engine priced.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the engine may send this"` when the sender is anyone else.
 /// - `"this account has no position"` when the receiver holds no position.
 /// - `"Position normalized_debt_amount overflow"` when the sum overflows.
@@ -191,7 +199,7 @@ pub(crate) fn generated(input: &ReceiveInput, normalized_debt_delta: u128) -> Re
     position.normalized_debt_amount = position
         .normalized_debt_amount
         .checked_add(normalized_debt_delta)
-        .expect("Position normalized_debt_amount overflow");
+        .unwrap_or_revert(ARITHMETIC, "Position normalized_debt_amount overflow");
     save_position(position)
 }
 

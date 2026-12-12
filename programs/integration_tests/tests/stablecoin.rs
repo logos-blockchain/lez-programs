@@ -18,6 +18,7 @@ use lee_core::{
     execution_state::ExecutionError,
     program::TransactionEvent,
 };
+use program_revert::{INSUFFICIENT_BALANCE, INVALID_INPUT};
 use stablecoin_core::{
     event::{DebtRepaid, RedemptionRateUpdated, StabilityFeeAccrued},
     math::mul_div,
@@ -173,7 +174,11 @@ fn initialize_signed_by_anyone_else_is_refused() {
 
     let result = send(&mut world, root, &past_root, &[&other], &message);
 
-    assert_refused(&result, "only the program's own account may initialize it");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "only the program's own account may initialize it",
+    );
     assert_eq!(stablecoin_state(&world, engine_id(&world)), None);
 }
 
@@ -188,7 +193,7 @@ fn initialize_twice_is_refused() {
 
     // The program account's first message is the token's `NewDefinition`, which fails at the
     // existing definition before the engine sees `InitializeEngine`.
-    assert_refused(&result, "definition account must be empty");
+    assert_refused(&result, INVALID_INPUT, "definition account must be empty");
     assert_eq!(engine(&world), before);
     assert_eq!(definition(&world, definition_id(&world)), definition_before);
 }
@@ -320,10 +325,12 @@ fn debt_limits_bound_minting_and_partial_repayment() {
 
     assert_refused(
         &generate(&mut world, &user, 5),
+        INVALID_INPUT,
         "Position debt is below minimum_debt_amount",
     );
     assert_refused(
         &generate(&mut world, &user, 1_000_000_001),
+        INVALID_INPUT,
         "Global debt ceiling exceeded",
     );
 
@@ -335,6 +342,7 @@ fn debt_limits_bound_minting_and_partial_repayment() {
                 debt_ceiling: 10,
             },
         ),
+        INVALID_INPUT,
         "Debt limits require 0 < minimum_debt_amount <= debt_ceiling",
     );
     admin(
@@ -351,10 +359,12 @@ fn debt_limits_bound_minting_and_partial_repayment() {
 
     assert_refused(
         &generate(&mut world, &user, 50),
+        INVALID_INPUT,
         "Position debt is below minimum_debt_amount",
     );
     assert_refused(
         &generate(&mut world, &user, 2_001),
+        INVALID_INPUT,
         "Global debt ceiling exceeded",
     );
     generate(&mut world, &user, 1_000).expect("a debt within the limits is generated");
@@ -363,6 +373,7 @@ fn debt_limits_bound_minting_and_partial_repayment() {
     // A partial repayment may not leave the position under the floor.
     assert_refused(
         &repay(&mut world, &user, 950),
+        INVALID_INPUT,
         "Position debt is below minimum_debt_amount",
     );
     assert_eq!(debt(&world, &user), 1_000);
@@ -398,6 +409,7 @@ fn a_withdrawal_to_the_positions_own_vault_is_refused() {
     // A refused transaction records no events, so no `CollateralWithdrawn` either.
     assert_refused(
         &result,
+        INVALID_INPUT,
         "Collateral cannot be withdrawn to the position's own vault",
     );
     assert_eq!(
@@ -448,6 +460,7 @@ fn deposit_then_withdraw_respects_the_ratio() {
 
     assert_refused(
         &withdraw(&mut world, &user, 1),
+        INVALID_INPUT,
         "Position is undercollateralized",
     );
     assert_eq!(collateral(&world, &user), 1_500);
@@ -462,6 +475,7 @@ fn deposit_then_withdraw_respects_the_ratio() {
     assert_eq!(holding_balance(&world, user.collateral_id()), 8_500);
     assert_refused(
         &withdraw(&mut world, &user, 1),
+        INVALID_INPUT,
         "Position is undercollateralized",
     );
 }
@@ -478,11 +492,20 @@ fn freeze_blocks_open_generate_and_indebted_withdraw_but_not_deposit_repay_close
 
     assert_refused(
         &open_position(&mut world, &newcomer, 500),
+        INVALID_INPUT,
         "Protocol is frozen",
     );
     assert_eq!(position(&world, newcomer.id()), None);
-    assert_refused(&generate(&mut world, &indebted, 10), "Protocol is frozen");
-    assert_refused(&withdraw(&mut world, &indebted, 1), "Protocol is frozen");
+    assert_refused(
+        &generate(&mut world, &indebted, 10),
+        INVALID_INPUT,
+        "Protocol is frozen",
+    );
+    assert_refused(
+        &withdraw(&mut world, &indebted, 1),
+        INVALID_INPUT,
+        "Protocol is frozen",
+    );
     assert_eq!(debt(&world, &indebted), 1_000);
     assert_eq!(collateral(&world, &indebted), 3_000);
 
@@ -519,8 +542,16 @@ fn only_the_owner_moves_a_position() {
     let signed_by_another = send(&mut world, root, &past_root, &[&other], &message);
     let unsigned = send(&mut world, root, &past_root, &[], &message);
 
-    assert_refused(&signed_by_another, "only the account's owner may send this");
-    assert_refused(&unsigned, "only the account's owner may send this");
+    assert_refused(
+        &signed_by_another,
+        INVALID_INPUT,
+        "only the account's owner may send this",
+    );
+    assert_refused(
+        &unsigned,
+        INVALID_INPUT,
+        "only the account's owner may send this",
+    );
     assert_eq!(position(&world, user.id()), before);
     assert_eq!(holding_balance(&world, vault_id(&world, user.id())), 1_500);
 }
@@ -552,7 +583,7 @@ fn a_deposit_from_a_holding_of_another_token_is_refused() {
     let result = deposit_from(&mut world, &user, &other_holding, 100);
 
     // The vault is a collateral holding, so the token refuses to credit it with another token.
-    assert_refused(&result, "recipient holds another token");
+    assert_refused(&result, INVALID_INPUT, "recipient holds another token");
     assert_eq!(collateral(&world, &user), 1_500);
     assert_eq!(holding_balance(&world, account(&other_holding)), 1_000);
     assert_eq!(holding_balance(&world, vault_id(&world, user.id())), 1_500);
@@ -663,7 +694,7 @@ fn repay_with_a_holding_of_another_token_is_refused() {
 
     // The repayment is paid into the surplus holding first, a stablecoin holding, so the
     // token refuses the collateral.
-    assert_refused(&result, "recipient holds another token");
+    assert_refused(&result, INVALID_INPUT, "recipient holds another token");
     assert_eq!(debt(&world, &user), 1_000);
     assert_eq!(engine(&world).fee.total_normalized_debt, 1_000);
     assert_eq!(
@@ -891,7 +922,7 @@ fn a_deposit_from_a_vault_is_refused() {
         );
 
         // A vault is a stablecoin PDA: it cannot sign, and a deposit carries no vault seed.
-        assert_refused(&result, UNSIGNED_HOLDING);
+        assert_refused(&result, INVALID_INPUT, UNSIGNED_HOLDING);
         assert_eq!(collateral(&world, &user), 1_500);
         assert_eq!(collateral(&world, &other), 1_000);
         assert_eq!(holding_balance(&world, own_vault), 1_500);
@@ -922,7 +953,7 @@ fn open_from_an_unsigned_holding_is_refused() {
         },
     );
 
-    assert_refused(&result, UNSIGNED_HOLDING);
+    assert_refused(&result, INVALID_INPUT, UNSIGNED_HOLDING);
     assert_eq!(position(&world, user.id()), None);
     assert_eq!(holding_balance(&world, other.collateral_id()), 10_000);
 }
@@ -952,7 +983,7 @@ fn open_from_a_holding_of_another_token_is_refused() {
 
     // `opened` has made the vault a collateral holding by the time `FundPosition` runs, so the
     // token refuses to credit it with another token, and the whole open fails.
-    assert_refused(&result, "recipient holds another token");
+    assert_refused(&result, INVALID_INPUT, "recipient holds another token");
     assert_eq!(position(&world, user.id()), None);
     assert_eq!(holding_balance(&world, account(&other_holding)), 1_000);
 }
@@ -1063,7 +1094,7 @@ fn open_with_a_look_alike_holding_cannot_credit_collateral() {
         },
     );
 
-    assert_refused(&result, "insufficient balance");
+    assert_refused(&result, INSUFFICIENT_BALANCE, "insufficient balance");
     assert_eq!(position(&world, user.id()), None);
     assert_eq!(holding_balance(&world, user.collateral_id()), 0);
 }
@@ -1171,10 +1202,12 @@ fn admin_retunes_parameters_then_rotates_the_role() {
                 new_integral_gain: 5,
             },
         ),
+        INVALID_INPUT,
         "Signer is not the protocol's admin",
     );
     assert_refused(
         &admin(&mut world, &Message::Freeze),
+        INVALID_INPUT,
         "Signer is not the protocol's freeze authority",
     );
 
@@ -1188,6 +1221,7 @@ fn admin_retunes_parameters_then_rotates_the_role() {
     .expect("the freeze authority rotates");
     assert_refused(
         &seat(&mut world, &freeze_authority, &Message::Freeze),
+        INVALID_INPUT,
         "Signer is not the protocol's freeze authority",
     );
     seat(&mut world, &new_freeze_authority, &Message::Freeze)
@@ -1212,6 +1246,7 @@ fn admin_retunes_parameters_then_rotates_the_role() {
     };
     assert_refused(
         &admin(&mut world, &retune),
+        INVALID_INPUT,
         "Signer is not the protocol's admin",
     );
     seat(&mut world, &new_admin, &retune).expect("the new admin retunes");
@@ -1334,7 +1369,11 @@ fn update_refuses_a_stale_price() {
 
     let result = update_redemption_rate(&mut world);
 
-    assert_refused(&result, "Market price oracle observation is stale");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "Market price oracle observation is stale",
+    );
     assert_eq!(engine(&world).redemption, redemption_before);
 }
 
@@ -1363,7 +1402,11 @@ fn an_oracle_that_does_not_reply_fails_the_transaction() {
         &[clock_actor(), source_actor()],
         &Message::UpdateRedemptionRate,
     );
-    assert_refused(&result, "the market price oracle did not reply");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "the market price oracle did not reply",
+    );
     assert_eq!(engine_bytes(&world), before);
 
     let before = engine_bytes(&world);
@@ -1376,7 +1419,11 @@ fn an_oracle_that_does_not_reply_fails_the_transaction() {
             consult_oracle: true,
         },
     );
-    assert_refused(&result, "the market price oracle did not reply");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "the market price oracle did not reply",
+    );
     // Not even the fee accrual the refresh did before asking the oracle is kept.
     assert_eq!(engine_bytes(&world), before);
 
@@ -1396,17 +1443,20 @@ fn the_engine_is_never_left_waiting() {
     // Refused on the clock's reply.
     assert_refused(
         &generate(&mut world, &user, 1_001),
+        INVALID_INPUT,
         "Position is undercollateralized",
     );
     assert_eq!(engine(&world).pending, None);
     generate(&mut world, &user, 1_000).expect("the debt is generated");
     assert_refused(
         &withdraw(&mut world, &user, 1),
+        INVALID_INPUT,
         "Position is undercollateralized",
     );
     assert_eq!(engine(&world).pending, None);
     assert_refused(
         &update_redemption_rate(&mut world),
+        INVALID_INPUT,
         "update_redemption_rate called too soon since last update",
     );
     assert_eq!(engine(&world).pending, None);

@@ -3,6 +3,7 @@
 //! key source signs a root message to its own account.
 
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, INVALID_INPUT};
 use twap_oracle_core::{
     event::{CurrentTickAccountCreated, OracleEvent as _},
     price_to_tick, CurrentTickState, OracleState, PriceSource,
@@ -13,21 +14,24 @@ use crate::write;
 /// At the empty current-tick actor. `last_updated` starts at 0: `PublishPrice` clamps it into
 /// the tail, where 0 means the tick held for the whole tail.
 pub(crate) fn create_current_tick_account(input: &ReceiveInput, initial_price: u128) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.pre_state.is_empty(),
         "current-tick actor already exists"
     );
     let source = match input.from {
         Some(from) => {
             let source = PriceSource::program(from);
-            assert!(
+            require!(
+                INVALID_INPUT,
                 input.receiver.account_id == source.current_tick_account_id(),
                 "receiver is not the sender's current-tick account"
             );
             source
         }
         None => {
-            assert!(
+            require!(
+                INVALID_INPUT,
                 input.is_authorized(),
                 "a key source must sign for its own account"
             );

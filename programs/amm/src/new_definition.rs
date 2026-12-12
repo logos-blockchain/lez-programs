@@ -8,6 +8,7 @@ use lee_core::{
     account::Actor,
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, require_eq, require_ne, revert, INVALID_INPUT};
 use token_core::Message as TokenMessage;
 use twap_oracle_core::Message as OracleMessage;
 
@@ -15,7 +16,7 @@ use crate::settlement::{oracle_call, set_pool, token_call};
 
 pub(crate) fn forward(input: &ReceiveInput, state: Option<AmmState>, request: Message) -> Response {
     let Some(AmmState::Config(terms)) = state else {
-        panic!("pool creation goes to an initialized config");
+        revert!(INVALID_INPUT, "pool creation goes to an initialized config");
     };
     let Message::NewDefinition {
         config,
@@ -30,8 +31,10 @@ pub(crate) fn forward(input: &ReceiveInput, state: Option<AmmState>, request: Me
     else {
         unreachable!("pool creation")
     };
-    assert_eq!(
-        config, input.receiver.account_id,
+    require_eq!(
+        INVALID_INPUT,
+        config,
+        input.receiver.account_id,
         "pool config does not match receiver"
     );
     let pool = compute_pool_pda(input.receiver.program_account_id, config, a, b);
@@ -60,7 +63,7 @@ pub(crate) fn execute(
     request: Message,
     config: &AmmConfig,
 ) -> Response {
-    assert!(state.is_none(), "pool already exists");
+    require!(INVALID_INPUT, state.is_none(), "pool already exists");
     let Message::NewDefinition {
         config: config_id,
         user_holding_a,
@@ -75,20 +78,28 @@ pub(crate) fn execute(
     else {
         unreachable!("new pool request")
     };
-    assert_ne!(token_a, token_b, "cannot pool a token with itself");
-    assert!(
+    require_ne!(
+        INVALID_INPUT,
+        token_a,
+        token_b,
+        "cannot pool a token with itself"
+    );
+    require!(
+        INVALID_INPUT,
         token_a_amount != 0 && token_b_amount != 0,
         "initial amounts must be nonzero"
     );
     let program = input.receiver.program_account_id;
     let pool_id = input.receiver.account_id;
-    assert_eq!(
+    require_eq!(
+        INVALID_INPUT,
         pool_id,
         compute_pool_pda(program, config_id, token_a, token_b),
         "pool does not match config and token pair"
     );
     let supply = isqrt_product(token_a_amount, token_b_amount);
-    assert!(
+    require!(
+        INVALID_INPUT,
         supply > MINIMUM_LIQUIDITY,
         "initial liquidity must exceed minimum liquidity lock"
     );

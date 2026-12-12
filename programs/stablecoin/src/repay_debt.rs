@@ -30,6 +30,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, UnwrapOrRevert as _, INSUFFICIENT_BALANCE, INVALID_INPUT};
 use stablecoin_core::{
     compute_surplus_holding_pda, compute_surplus_holding_pda_seed,
     debt_limits::meets_debt_floor,
@@ -50,7 +51,7 @@ use crate::{
 /// The settlement carries the grant over `stablecoin_holding`, which this run holds only when
 /// the transaction marks the holding as a signer; LEZ refuses the transaction otherwise.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
 /// - `"this account has no position"` when the receiver holds no position.
 pub(crate) fn repay_debt(
@@ -81,7 +82,7 @@ pub(crate) fn repay_debt(
 /// There is no freeze check: repaying only improves the protocol's position. Only the program's
 /// own code, after the owner check, sends `RepayDebtRequest` from the position's state.
 ///
-/// # Panics
+/// # Failures
 /// - `"this actor is not the engine"` when the receiver holds no engine state.
 /// - `"the engine is already waiting for a reply"` when another operation is parked.
 pub(crate) fn request(
@@ -104,7 +105,7 @@ pub(crate) fn request(
 /// fresh accumulator, check the floor, and tell the position its debt delta and the amount to
 /// burn (even zero). The surplus mint (if any) goes first. The ceiling is never checked.
 ///
-/// # Panics
+/// # Failures
 /// - `"Repayment decrement is capped at outstanding normalized debt"`: defensive here, since
 ///   `compute_repayment` already caps the decrement at the debt. It is reachable only in
 ///   [`repaid`], from a forged or mismatched reply.
@@ -131,7 +132,8 @@ pub(crate) fn finish(
         .checked_sub(repayment.normalized_debt_decrement)
         .expect("Total normalized debt underflow");
     if repayment.normalized_debt_decrement != 0 {
-        assert!(
+        require!(
+            INVALID_INPUT,
             meets_debt_floor(
                 new_debt,
                 current_accumulator,
@@ -162,7 +164,7 @@ pub(crate) fn finish(
 /// At the owner's actor, from the engine: remove the normalized debt the engine repaid and park
 /// `amount_to_burn` for the settlement.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the engine may send this"` when the sender is anyone else.
 /// - `"this account has no position"` when the receiver holds no position.
 /// - `"a repayment is already waiting to be settled"` when `pending_burn` is already set.
@@ -174,14 +176,18 @@ pub(crate) fn repaid(
 ) -> Response {
     checks::assert_from_engine(input);
     let mut position = position_state(input);
-    assert!(
+    require!(
+        INVALID_INPUT,
         position.pending_burn.is_none(),
         "a repayment is already waiting to be settled"
     );
     position.normalized_debt_amount = position
         .normalized_debt_amount
         .checked_sub(normalized_debt_delta)
-        .expect("Repayment decrement is capped at outstanding normalized debt");
+        .unwrap_or_revert(
+            INSUFFICIENT_BALANCE,
+            "Repayment decrement is capped at outstanding normalized debt",
+        );
     position.pending_burn = Some(amount_to_burn);
     save_position(position)
 }
@@ -190,12 +196,13 @@ pub(crate) fn repaid(
 /// `stablecoin_holding` into the surplus holding under the grant the root run lent, and burn it
 /// there under the surplus seed (even zero).
 ///
-/// # Panics
+/// # Failures
 /// - `"only the position itself may send this"` when the sender is any other actor.
 /// - `"this account has no position"` when the receiver holds no position.
 /// - `"no repayment is waiting to be settled"` when `pending_burn` is empty.
 pub(crate) fn settle(input: &ReceiveInput, stablecoin_holding: AccountId) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.from == Some(input.receiver),
         "only the position itself may send this"
     );
@@ -203,7 +210,7 @@ pub(crate) fn settle(input: &ReceiveInput, stablecoin_holding: AccountId) -> Res
     let amount = position
         .pending_burn
         .take()
-        .expect("no repayment is waiting to be settled");
+        .unwrap_or_revert(INVALID_INPUT, "no repayment is waiting to be settled");
     let token_program_id = position.token_program_id;
     let surplus_holding = compute_surplus_holding_pda(program_id(input));
     save_position(position)

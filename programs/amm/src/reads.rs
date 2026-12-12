@@ -3,13 +3,14 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, StateReply, SyncMessage},
 };
+use program_revert::{require, require_eq, revert, UnwrapOrRevert as _, INVALID_INPUT};
 use token_core::{TokenHolding, TokenState};
 
 use crate::{add, remove, swap, sync};
 
 pub(crate) fn start(input: &ReceiveInput, state: Option<AmmState>, request: Message) -> Response {
     let Some(AmmState::Pool(pool)) = state else {
-        panic!("receiver is not an AMM pool")
+        revert!(INVALID_INPUT, "receiver is not an AMM pool")
     };
     let (debits, deadline) = match &request {
         Message::AddLiquidity {
@@ -96,8 +97,9 @@ pub(crate) fn with_deadline(response: Response, deadline: u64) -> Response {
     }
 }
 
-fn state_reply(input: &ReceiveInput, pending: &Pending) -> StateReply {
-    assert_eq!(
+fn token_state_reply(input: &ReceiveInput, pending: &Pending) -> Option<TokenState> {
+    require_eq!(
+        INVALID_INPUT,
         input.from,
         Some(Actor::new(
             pending.expected_account,
@@ -105,24 +107,30 @@ fn state_reply(input: &ReceiveInput, pending: &Pending) -> StateReply {
         )),
         "unexpected AMM state reply sender"
     );
-    borsh::from_slice(&input.message).expect("state reply must decode")
+    let reply: StateReply = borsh::from_slice(&input.message)
+        .unwrap_or_revert(INVALID_INPUT, "state reply must decode");
+    if reply.state.is_empty() {
+        return None;
+    }
+    Some(
+        borsh::from_slice(&reply.state)
+            .unwrap_or_revert(INVALID_INPUT, "token actor state must decode"),
+    )
 }
 
 pub(crate) fn reply(input: &ReceiveInput, mut pending: Pending) -> Response {
-    let reply = state_reply(input, &pending);
-    let holding = match TokenState::decode(&reply.state) {
+    let holding = match token_state_reply(input, &pending) {
         Some(TokenState::Holding(holding)) => Some(holding),
         None => None,
-        Some(TokenState::Definition(_)) => panic!("expected a token holding"),
+        Some(TokenState::Definition(_)) => revert!(INVALID_INPUT, "expected a token holding"),
     };
     pending.holdings.push(holding);
     next(pending)
 }
 
 pub(crate) fn lp_supply_reply(input: &ReceiveInput, mut pending: Pending) -> Response {
-    let reply = state_reply(input, &pending);
-    let Some(TokenState::Definition(definition)) = TokenState::decode(&reply.state) else {
-        panic!("LP token definition must be initialized")
+    let Some(TokenState::Definition(definition)) = token_state_reply(input, &pending) else {
+        revert!(INVALID_INPUT, "LP token definition must be initialized")
     };
     pending.pool.liquidity_pool_supply = definition.total_supply;
     Response::set_state(AmmState::Ready(Box::new(pending)).encode())
@@ -153,7 +161,8 @@ fn next(mut pending: Pending) -> Response {
 }
 
 pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         pending.pool.liquidity_pool_supply >= MINIMUM_LIQUIDITY,
         "pool liquidity is below minimum"
     );
@@ -179,9 +188,11 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
 pub(crate) fn holding(snapshot: &Option<TokenHolding>, definition: AccountId) -> &TokenHolding {
     let holding = snapshot
         .as_ref()
-        .expect("token holding must be initialized");
-    assert_eq!(
-        holding.definition_id, definition,
+        .unwrap_or_revert(INVALID_INPUT, "token holding must be initialized");
+    require_eq!(
+        INVALID_INPUT,
+        holding.definition_id,
+        definition,
         "holding has the wrong token definition"
     );
     holding

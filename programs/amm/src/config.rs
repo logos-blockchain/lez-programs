@@ -4,11 +4,13 @@ use amm_core::{
     AmmState, Internal, Message,
 };
 use lee_core::program::{ReceiveInput, Response, SyncMessage};
+use program_revert::{require, require_eq, require_ne, revert, INVALID_INPUT};
 
 use crate::{actor, settlement};
 
 pub(crate) fn forward(input: &ReceiveInput, message: Message) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "AMM owner or authority must authorize"
     );
@@ -62,20 +64,25 @@ pub(crate) fn internal(
 ) -> Response {
     let from = input.from.expect("internal message has a sender");
     if let Internal::InitializeConfig { nonce, config } = message {
-        assert!(state.is_none(), "AMM config already exists");
-        assert_eq!(
+        require!(INVALID_INPUT, state.is_none(), "AMM config already exists");
+        require_eq!(
+            INVALID_INPUT,
             input.receiver.account_id,
             compute_config_pda(input.receiver.program_account_id, from.account_id, nonce),
             "config does not match the owner's namespace"
         );
         assert_valid_swap_fee_bps(config.swap_fee_bps);
         assert_valid_protocol_fee_bps(config.protocol_fee_bps);
-        assert_ne!(
-            config.token_program_id, input.receiver.program_account_id,
+        require_ne!(
+            INVALID_INPUT,
+            config.token_program_id,
+            input.receiver.program_account_id,
             "token program must differ from AMM"
         );
-        assert_ne!(
-            config.twap_oracle_program_id, input.receiver.program_account_id,
+        require_ne!(
+            INVALID_INPUT,
+            config.twap_oracle_program_id,
+            input.receiver.program_account_id,
             "oracle program must differ from AMM"
         );
         return Response::set_state(AmmState::Config(config).encode()).event(
@@ -88,10 +95,12 @@ pub(crate) fn internal(
         );
     }
     let Some(AmmState::Config(mut config)) = state else {
-        panic!("receiver is not an AMM config")
+        revert!(INVALID_INPUT, "receiver is not an AMM config")
     };
-    assert_eq!(
-        from.account_id, config.authority,
+    require_eq!(
+        INVALID_INPUT,
+        from.account_id,
+        config.authority,
         "sender is not the AMM admin authority"
     );
     match message {

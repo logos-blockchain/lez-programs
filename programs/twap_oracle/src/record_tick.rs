@@ -9,6 +9,7 @@ use lee_core::{
     account::Actor,
     program::{ReceiveInput, Response},
 };
+use program_revert::{require, UnwrapOrRevert as _, ARITHMETIC, INVALID_INPUT};
 use twap_oracle_core::{
     event::{OracleEvent as _, Recorded},
     CurrentTickState, Internal, ObservationEntry, OracleState, Pending, PriceObservations,
@@ -58,7 +59,8 @@ pub(crate) fn finish(
 /// a block lands here.
 pub(crate) fn sample_tick(input: &ReceiveInput, from: Actor, tick: i32, now: u64) -> Response {
     let mut observations = observations_state(input);
-    assert!(
+    require!(
+        INVALID_INPUT,
         from.account_id == observations.current_tick,
         "sender is not this window's current-tick actor"
     );
@@ -134,11 +136,12 @@ pub(crate) fn append(observations: &mut PriceObservations, tick: i32, now: u64) 
         };
         return recorded;
     }
-    let elapsed_ms = i64::try_from(elapsed_ms).expect("elapsed_ms fits in i64");
+    let elapsed_ms =
+        i64::try_from(elapsed_ms).unwrap_or_revert(ARITHMETIC, "elapsed_ms fits in i64");
     let tick_cumulative = i64::from(clamped_tick)
         .checked_mul(elapsed_ms)
         .and_then(|product| newest.tick_cumulative.checked_add(product))
-        .expect("tick_cumulative fits in i64");
+        .unwrap_or_revert(ARITHMETIC, "tick_cumulative fits in i64");
 
     let write_index = usize::try_from(observations.write_index).expect("write_index fits in usize");
     *observations
@@ -157,7 +160,7 @@ pub(crate) fn append(observations: &mut PriceObservations, tick: i32, now: u64) 
     observations.total_entries = observations
         .total_entries
         .checked_add(1)
-        .expect("total_entries does not overflow");
+        .unwrap_or_revert(ARITHMETIC, "total_entries does not overflow");
     recorded
 }
 

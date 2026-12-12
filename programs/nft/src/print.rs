@@ -9,19 +9,28 @@ use nft_core::{
     event::{NftEvent as _, Printed},
     Internal, NftCopy, NftState,
 };
+use program_revert::{require, revert, INSUFFICIENT_BALANCE, INVALID_INPUT};
 
 use crate::{assert_holds_nothing_of, nft_actor};
 
 /// At the master. Its own unit is not printable, so it prints while above 1.
 pub(crate) fn print_nft(input: &ReceiveInput, to: AccountId) -> Response {
-    assert!(input.is_authorized(), "master must authorize the print");
+    require!(
+        INVALID_INPUT,
+        input.is_authorized(),
+        "master must authorize the print"
+    );
     let mut master = match NftState::decode(&input.pre_state) {
         Some(NftState::Master(master)) => master,
         Some(NftState::Copy(_) | NftState::Definition(_)) | None => {
-            panic!("receiver is not an NFT master")
+            revert!(INVALID_INPUT, "receiver is not an NFT master")
         }
     };
-    assert!(master.print_balance > 1, "insufficient print balance");
+    require!(
+        INSUFFICIENT_BALANCE,
+        master.print_balance > 1,
+        "insufficient print balance"
+    );
     master.print_balance = master
         .print_balance
         .checked_sub(1)

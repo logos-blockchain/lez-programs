@@ -2,7 +2,7 @@
 //!
 //! Always advances the stability-fee accumulator. Advances the redemption price only when asked
 //! to consult the oracle, its interval is due, and the oracle's price is usable; otherwise it
-//! skips that half instead of panicking. `consult_oracle: false` is how a keeper pokes before
+//! skips that half. `consult_oracle: false` is how a keeper pokes before
 //! the oracle exists. Never blocked by the frozen flag.
 
 use lee_core::program::{ReceiveInput, Response};

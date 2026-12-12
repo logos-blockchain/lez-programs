@@ -12,12 +12,14 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, UnwrapOrRevert as _, INVALID_INPUT};
 
 #[cfg(test)]
 mod tests;
 
 pub fn handle_message(input: &ReceiveInput) -> Response {
-    let message: Message = borsh::from_slice(&input.message).expect("ATA message must decode");
+    let message: Message = borsh::from_slice(&input.message)
+        .unwrap_or_revert(INVALID_INPUT, "ATA message must decode");
     // Spending acts on the receiver's own holding: the owner is whoever's ATA actor this is.
     let owner = input.receiver.account_id;
     let call = match message {
@@ -106,7 +108,11 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
 
 /// The owner's signature or private authorization, or a grant lent by a program acting for it.
 fn authorize(input: &ReceiveInput) {
-    assert!(input.is_authorized(), "ATA owner must authorize spending");
+    require!(
+        INVALID_INPUT,
+        input.is_authorized(),
+        "ATA owner must authorize spending"
+    );
 }
 
 /// `message` to `owner`'s derived holding under `program`, authorized by the holding's seed.

@@ -9,6 +9,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response},
 };
+use program_revert::{require, INVALID_INPUT};
 use stablecoin_core::{
     bound_redemption_price,
     event::{FrozenChanged, ParametersChanged, StablecoinEvent as _},
@@ -20,7 +21,7 @@ use crate::{accrue_stability_fee::accrue, checks, clock, engine_actor, engine_st
 
 /// At the seat, signed by the seat's account as a root message: forward `action` to the engine.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the account's owner may send this"` when the message is nested or unsigned.
 pub(crate) fn forward(input: &ReceiveInput, action: AdminAction) -> Response {
     checks::assert_owner(input);
@@ -29,12 +30,12 @@ pub(crate) fn forward(input: &ReceiveInput, action: AdminAction) -> Response {
 
 /// At the engine, from a seat: check the seat's role, then apply `action`.
 ///
-/// # Panics
+/// # Failures
 /// - `"Signer is not the protocol's admin"` for a setter from anyone but the admin.
 /// - `"Signer is not the protocol's freeze authority"` for a freeze or unfreeze from anyone else.
 /// - `"Signer is neither the protocol's admin nor its freeze authority"` for a reset from anyone
 ///   else.
-/// - The band panics of each setter.
+/// - Each setter rejects values outside its parameter bounds.
 pub(crate) fn apply(input: &ReceiveInput, from: Actor, action: AdminAction) -> Response {
     let engine = engine_state(input);
     let signer = from.account_id;
@@ -42,7 +43,8 @@ pub(crate) fn apply(input: &ReceiveInput, from: Actor, action: AdminAction) -> R
         AdminAction::Freeze => set_frozen(engine, signer, true),
         AdminAction::Unfreeze => set_frozen(engine, signer, false),
         AdminAction::ResetRedemptionRateController => {
-            assert!(
+            require!(
+                INVALID_INPUT,
                 signer == engine.parameters.admin_account_id
                     || signer == engine.parameters.freeze_authority_account_id,
                 "Signer is neither the protocol's admin nor its freeze authority"
@@ -110,7 +112,8 @@ pub(crate) fn apply(input: &ReceiveInput, from: Actor, action: AdminAction) -> R
             minimum_debt_amount,
             debt_ceiling,
         } => change(engine, signer, |parameters| {
-            assert!(
+            require!(
+                INVALID_INPUT,
                 stablecoin_core::debt_limits::valid_debt_limits(minimum_debt_amount, debt_ceiling),
                 "Debt limits require 0 < minimum_debt_amount <= debt_ceiling"
             );
@@ -121,7 +124,8 @@ pub(crate) fn apply(input: &ReceiveInput, from: Actor, action: AdminAction) -> R
 }
 
 fn assert_admin(engine: &Engine, signer: AccountId) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         signer == engine.parameters.admin_account_id,
         "Signer is not the protocol's admin"
     );
@@ -148,7 +152,8 @@ fn parameters_changed(engine: Engine) -> Response {
 
 /// Idempotent: freezing a frozen protocol (or unfreezing an unfrozen one) succeeds.
 fn set_frozen(mut engine: Engine, signer: AccountId, is_frozen: bool) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         signer == engine.parameters.freeze_authority_account_id,
         "Signer is not the protocol's freeze authority"
     );

@@ -4,6 +4,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response},
 };
+use program_revert::{require, INVALID_INPUT};
 use token_core::{
     event::{AuthorityChanged, TokenEvent as _},
     Internal, TokenDefinition, TokenState,
@@ -19,7 +20,8 @@ pub(crate) fn set_authority(
 ) -> Response {
     assert_not_zero(new_authority);
     if definition == input.receiver.account_id {
-        assert!(
+        require!(
+            INVALID_INPUT,
             input.is_authorized(),
             "definition must authorize changing its own authority"
         );
