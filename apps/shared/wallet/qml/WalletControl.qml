@@ -390,7 +390,9 @@ Item {
             root.schedulePrimarySelection()
         }
         function onSyncStatusChanged() {
-            if (root.waitingForWallet && root.syncStatus === "ready") {
+            const status = root.wallet.syncStatus
+            if (root.waitingForWallet && (status === "ready"
+                    || (status === "error" && !root.openPending))) {
                 root.waitingForWallet = false
                 root.busy = false
             }

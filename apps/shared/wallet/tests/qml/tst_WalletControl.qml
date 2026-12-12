@@ -975,6 +975,22 @@ Item {
             compare(connectButton.visible, false)
         }
 
+        function test_failedRefreshAllowsAnotherRetry() {
+            const fixture = createControl({ isWalletOpen: true, syncStatus: "error" }, [])
+            const retryButton = findChild(fixture.control, "walletSyncErrorButton")
+            mouseClick(retryButton)
+            compare(fixture.backend.refreshCalls, 1)
+            compare(fixture.control.busy, true)
+
+            fixture.backend.syncError = "read_failed"
+            fixture.backend.syncStatus = "error"
+            tryCompare(fixture.control, "busy", false)
+            mouseClick(retryButton)
+            compare(fixture.backend.refreshCalls, 2)
+            fixture.backend.syncStatus = "ready"
+            tryCompare(findChild(fixture.control, "walletAccountButton"), "enabled", true)
+        }
+
         function test_creationShowsSyncProgressAndCancellation() {
             const fixture = createControl({
                 walletExists: false,
