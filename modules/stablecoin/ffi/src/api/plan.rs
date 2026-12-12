@@ -1,81 +1,57 @@
-use borsh::from_slice;
-use clock_core::{ClockAccountData, CLOCK_01_PROGRAM_ACCOUNT_ID};
-use lee_core::account::AccountId;
-use serde_json::{json, Value};
+use clock_core::clock_actor;
+use lee_core::account::{AccountId, Actor};
+use serde_json::Value;
 use stablecoin_core::{
-    compute_position_pda, compute_position_vault_pda, compute_protocol_parameters_pda,
-    compute_redemption_price_state_pda, compute_stability_fee_accumulator_pda,
-    compute_stablecoin_definition_pda, compute_stablecoin_master_holding_pda,
+    compute_engine_pda, compute_position_vault_pda, compute_stablecoin_definition_pda,
+    compute_surplus_holding_pda,
     debt_limits::{meets_debt_floor, valid_debt_limits},
     math::{compute_current_accumulated_rate, compute_repayment},
-    Instruction,
+    Engine, Message, MAXIMUM_REDEMPTION_PRICE, MAX_NAME_LEN, MINIMUM_REDEMPTION_PRICE,
 };
-use token_core::{TokenDefinition, TokenHolding};
-use twap_oracle_core::OraclePriceAccount;
 
 use super::{
-    decode::{
-        validated_protocol_parameters, validated_redemption_price_state,
-        validated_stability_fee_accumulator,
-    },
+    actors::{definition, holding_balance, Plan},
+    admin::{fee_in_band, gains_in_band, ratio_in_band, timing_in_band},
+    decode::engine,
     parse_stablecoin_program_id,
-    position::validated_position,
+    position::{identity, validated_position},
     projection::clock_timestamp,
-    quote::{redemption_rate_update_quote, usable_market_price_oracle},
+    quote::{check_oracle, redemption_rate_update_quote, MarketPriceOracle},
     AccrueStabilityFeePlanRequest, DepositCollateralPlanRequest, InitializeProgramPlanRequest,
     OpenPositionPlanRequest, PositionAddressesRequest, RedemptionRateUpdateQuoteRequest,
     RefreshGlobalsPlanRequest, RepayDebtPlanRequest, StablecoinApiError, StablecoinResult,
     UpdateRedemptionRatePlanRequest,
 };
-use crate::account::{account_id_from_hex, account_id_hex, decode_account, AccountRead};
+use crate::account::account_id_from_hex;
 
 pub fn initialize_program_plan(request: InitializeProgramPlanRequest) -> StablecoinResult {
     let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
     let admin = parse_account_id(&request.admin_id)?;
     let freeze_authority = parse_account_id(&request.freeze_authority_id)?;
     let market_price_oracle_program_id = parse_account_id(&request.market_price_oracle_program_id)?;
-    if market_price_oracle_program_id == AccountId::default() {
-        return Err(StablecoinApiError::new("invalid_account_id"));
-    }
-
-    let (collateral_definition_id, collateral_definition) =
-        required_account(&request.collateral_definition)?;
-    let collateral = TokenDefinition::try_from(&collateral_definition.data)
-        .map_err(|_| StablecoinApiError::new("invalid_collateral_definition"))?;
-    if !matches!(collateral, TokenDefinition::Fungible { .. }) {
-        return Err(StablecoinApiError::new("invalid_collateral_definition"));
-    }
-
-    let (market_price_oracle_id, market_price_oracle) =
-        optional_account(&request.market_price_oracle)?;
-    // The oracle may not exist yet (spec §3.2); one that exists must decode.
-    let oracle = if market_price_oracle == lee_core::account::Account::default() {
-        None
-    } else {
-        if market_price_oracle.program_owner != market_price_oracle_program_id {
-            return Err(StablecoinApiError::new("oracle_program_mismatch"));
-        }
-        Some(
-            OraclePriceAccount::try_from(&market_price_oracle.data)
-                .map_err(|_| StablecoinApiError::new("invalid_market_price_oracle"))?,
-        )
-    };
-
-    let (clock_id, clock) = required_account(&request.clock)?;
-    if clock_id != CLOCK_01_PROGRAM_ACCOUNT_ID
-        || from_slice::<ClockAccountData>(clock.data.as_ref()).is_err()
+    let token_program_id = parse_account_id(&request.token_program_id)?;
+    let collateral_definition_id = parse_account_id(&request.collateral_definition_id)?;
+    let market_price_oracle_id = parse_account_id(&request.market_price_oracle_id)?;
+    let definition_id = compute_stablecoin_definition_pda(program_id);
+    definition(
+        &request.collateral_definition,
+        Actor::new(collateral_definition_id, token_program_id),
+        "invalid_collateral_definition",
+    )?;
+    check_oracle(
+        &request.market_price_oracle,
+        Actor::new(market_price_oracle_id, market_price_oracle_program_id),
+        request.twap_oracle_program_id.as_deref(),
+        definition_id,
+        collateral_definition_id,
+    )?;
+    if !request
+        .engine
+        .state(Actor::new(compute_engine_pda(program_id), program_id))?
+        .is_empty()
     {
-        return Err(StablecoinApiError::new("invalid_clock"));
+        return Err(StablecoinApiError::new("already_initialized"));
     }
-
-    let stablecoin_definition_id = compute_stablecoin_definition_pda(program_id);
-    if oracle.is_some_and(|oracle| {
-        oracle.base_asset != stablecoin_definition_id
-            || oracle.quote_asset != collateral_definition_id
-    }) {
-        return Err(StablecoinApiError::new("oracle_asset_mismatch"));
-    }
-
     let initial_stability_fee_per_millisecond =
         parse_u128(&request.initial_stability_fee_per_millisecond)?;
     let initial_controller_proportional_gain =
@@ -88,7 +64,20 @@ pub fn initialize_program_plan(request: InitializeProgramPlanRequest) -> Stablec
     let maximum_oracle_price_age_milliseconds =
         parse_u64(&request.maximum_oracle_price_age_milliseconds)?;
     let initial_redemption_price = parse_u128(&request.initial_redemption_price)?;
-    if request.stablecoin_name.is_empty() {
+    fee_in_band(initial_stability_fee_per_millisecond)?;
+    ratio_in_band(initial_minimum_collateralization_ratio)?;
+    gains_in_band(
+        initial_controller_proportional_gain,
+        initial_controller_integral_gain,
+    )?;
+    timing_in_band(
+        minimum_milliseconds_between_rate_updates,
+        maximum_oracle_price_age_milliseconds,
+    )?;
+    if !(MINIMUM_REDEMPTION_PRICE..=MAXIMUM_REDEMPTION_PRICE).contains(&initial_redemption_price) {
+        return Err(StablecoinApiError::new("redemption_price_out_of_band"));
+    }
+    if !(1..=MAX_NAME_LEN).contains(&request.stablecoin_name.len()) {
         return Err(StablecoinApiError::new("invalid_stablecoin_name"));
     }
 
@@ -97,7 +86,10 @@ pub fn initialize_program_plan(request: InitializeProgramPlanRequest) -> Stablec
     if !valid_debt_limits(minimum_debt_amount, debt_ceiling) {
         return Err(StablecoinApiError::new("invalid_debt_limits"));
     }
-    let instruction = Instruction::InitializeProgram {
+    let instruction = Message::Initialize {
+        token_program_id,
+        collateral_definition_id,
+        market_price_oracle_id,
         freeze_authority_account_id: freeze_authority,
         initial_stability_fee_per_millisecond,
         initial_controller_proportional_gain,
@@ -113,220 +105,124 @@ pub fn initialize_program_plan(request: InitializeProgramPlanRequest) -> Stablec
         market_price_oracle_program_id,
     };
 
-    plan_response(
-        program_id,
-        [
-            program_id,
-            compute_protocol_parameters_pda(program_id),
-            compute_stability_fee_accumulator_pda(program_id),
-            compute_redemption_price_state_pda(program_id),
-            stablecoin_definition_id,
-            compute_stablecoin_master_holding_pda(program_id),
-            collateral_definition_id,
-            market_price_oracle_id,
-            clock_id,
-        ],
-        [true, false, false, false, false, false, false, false, false],
-        instruction,
-    )
+    let mut plan = Plan::new(program_id, program_id, true);
+    plan.add(Actor::new(program_id, token_program_id), true);
+    plan.add(Actor::new(definition_id, token_program_id), false);
+    plan.add(
+        Actor::new(compute_surplus_holding_pda(program_id), token_program_id),
+        false,
+    );
+    plan.engine(program_id);
+    plan.add(clock_actor(), false);
+    plan.message(instruction)
 }
 
 pub fn open_position_plan(request: OpenPositionPlanRequest) -> StablecoinResult {
-    let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
     let owner = parse_account_id(&request.owner_id)?;
-    let holding_id = parse_account_id(&request.user_collateral_holding_id)?;
-    let position_nonce = parse_decimal_u64(&request.position_nonce)?;
-    let initial_collateral_amount = parse_decimal_u128(&request.initial_collateral_amount)?;
-
-    let (_, parameters) = validated_protocol_parameters(program_id, &request.protocol_parameters)?;
-    if parameters.is_frozen {
+    let holding = parse_account_id(&request.user_collateral_holding_id)?;
+    let amount = parse_decimal_u128(&request.initial_collateral_amount)?;
+    let params = engine(program, &request.engine)?.parameters;
+    if params.is_frozen {
         return Err(StablecoinApiError::new("protocol_frozen"));
     }
-
-    let (collateral_definition_id, collateral_definition_account) =
-        required_account(&request.collateral_definition)?;
-    if collateral_definition_id != parameters.collateral_definition_id {
-        return Err(StablecoinApiError::new("collateral_definition_mismatch"));
+    if !request
+        .position
+        .state(Actor::new(owner, program))?
+        .is_empty()
+    {
+        return Err(StablecoinApiError::new("already_initialized"));
     }
-    let collateral_definition = TokenDefinition::try_from(&collateral_definition_account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_collateral_definition"))?;
-    if !matches!(collateral_definition, TokenDefinition::Fungible { .. }) {
-        return Err(StablecoinApiError::new("invalid_collateral_definition"));
+    let token = params.token_program_id;
+    let mut plan = Plan::new(owner, program, true);
+    plan.engine(program);
+    plan.add(
+        Actor::new(compute_position_vault_pda(program, owner), token),
+        false,
+    );
+    plan.add(Actor::new(params.collateral_definition_id, token), false);
+    if amount != 0 {
+        let source = Actor::new(holding, token);
+        let balance = holding_balance(
+            &request.user_collateral_holding,
+            source,
+            params.collateral_definition_id,
+            "invalid_user_collateral_holding",
+        )?;
+        if amount > balance {
+            return Err(StablecoinApiError::new("insufficient_collateral_balance"));
+        }
+        plan.add(source, true);
     }
-
-    let (read_holding_id, holding_account) = required_account(&request.user_collateral_holding)?;
-    if read_holding_id != holding_id {
-        return Err(StablecoinApiError::new("invalid_user_collateral_holding"));
-    }
-    let holding = TokenHolding::try_from(&holding_account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_user_collateral_holding"))?;
-    if !matches!(
-        holding,
-        TokenHolding::Fungible { definition_id, .. } if definition_id == collateral_definition_id
-    ) {
-        return Err(StablecoinApiError::new("invalid_user_collateral_holding"));
-    }
-    if holding_account.program_owner != collateral_definition_account.program_owner {
-        return Err(StablecoinApiError::new("token_program_mismatch"));
-    }
-
-    let (clock_id, _) = required_account(&request.clock)?;
-    clock_timestamp(&request.clock)?;
-
-    let position_id = compute_position_pda(program_id, owner, position_nonce);
-    let vault_id = compute_position_vault_pda(program_id, position_id);
-    plan_response(
-        program_id,
-        [
-            owner,
-            position_id,
-            vault_id,
-            holding_id,
-            collateral_definition_id,
-            compute_protocol_parameters_pda(program_id),
-            clock_id,
-        ],
-        [true, false, false, true, false, false, false],
-        Instruction::OpenPosition {
-            position_nonce,
-            initial_collateral_amount,
-        },
-    )
+    plan.message(Message::OpenPosition {
+        collateral_holding: holding,
+        initial_collateral_amount: amount,
+    })
 }
 
-/// Derive a position and its collateral vault from the stablecoin program,
-/// owner, and caller-chosen nonce.
 pub fn position_addresses(request: PositionAddressesRequest) -> StablecoinResult {
-    let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
-    let owner = parse_account_id(&request.owner_id)?;
-    let position_nonce = parse_decimal_u64(&request.position_nonce)?;
-    let position_id = compute_position_pda(program_id, owner, position_nonce);
-    let vault_id = compute_position_vault_pda(program_id, position_id);
-    Ok(json!({
-        "positionId": position_id.to_string(),
-        "positionIdHex": account_id_hex(position_id),
-        "vaultId": vault_id.to_string(),
-        "vaultIdHex": account_id_hex(vault_id),
-    }))
+    Ok(identity(
+        parse_stablecoin_program_id(&request.stablecoin_program_id)?,
+        parse_account_id(&request.owner_id)?,
+    ))
 }
 
 pub fn deposit_collateral_plan(request: DepositCollateralPlanRequest) -> StablecoinResult {
-    let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
     let owner = parse_account_id(&request.owner_id)?;
-    let position_nonce = parse_decimal_u64(&request.position_nonce)?;
+    let holding = parse_account_id(&request.user_collateral_holding_id)?;
     let amount = parse_u128(&request.amount)?;
-    let holding_id = parse_account_id(&request.user_collateral_holding_id)?;
-    let (parameters_id, parameters) =
-        validated_protocol_parameters(program_id, &request.protocol_parameters)?;
-
-    let (position_id, position) =
-        validated_position(program_id, owner, position_nonce, &request.position)?;
-
-    let expected_vault_id = compute_position_vault_pda(program_id, position_id);
-    if position.vault_account_id != expected_vault_id {
-        return Err(StablecoinApiError::new("position_vault_mismatch"));
-    }
-    let (vault_id, vault_account) = required_account(&request.vault)?;
-    if vault_id != expected_vault_id {
-        return Err(StablecoinApiError::new("vault_pda_mismatch"));
-    }
-    let vault_holding = TokenHolding::try_from(&vault_account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_position_vault"))?;
-    let vault_balance = match vault_holding {
-        TokenHolding::Fungible {
-            definition_id,
-            balance,
-        } if definition_id == parameters.collateral_definition_id => balance,
-        TokenHolding::Fungible { .. } => {
-            return Err(StablecoinApiError::new("collateral_definition_mismatch"));
+    let position = validated_position(program, owner, &request.position)?;
+    let mut plan = Plan::new(owner, program, true);
+    if amount != 0 {
+        let source = Actor::new(holding, position.token_program_id);
+        let balance = holding_balance(
+            &request.user_collateral_holding,
+            source,
+            position.collateral_definition_id,
+            "invalid_user_collateral_holding",
+        )?;
+        if amount > balance {
+            return Err(StablecoinApiError::new("insufficient_collateral_balance"));
         }
-        TokenHolding::NftMaster { .. } | TokenHolding::NftPrintedCopy { .. } => {
-            return Err(StablecoinApiError::new("invalid_position_vault"));
-        }
-    };
-
-    let (read_holding_id, holding_account) = required_account(&request.user_collateral_holding)?;
-    if read_holding_id != holding_id {
-        return Err(StablecoinApiError::new("invalid_user_collateral_holding"));
+        position
+            .collateral_amount
+            .checked_add(amount)
+            .ok_or_else(|| StablecoinApiError::new("collateral_amount_overflow"))?;
+        plan.add(source, true);
+        plan.add(
+            Actor::new(
+                compute_position_vault_pda(program, owner),
+                position.token_program_id,
+            ),
+            false,
+        );
     }
-    if holding_account.program_owner != vault_account.program_owner {
-        return Err(StablecoinApiError::new("token_program_mismatch"));
-    }
-    let holding = TokenHolding::try_from(&holding_account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_user_collateral_holding"))?;
-    let source_balance = match holding {
-        TokenHolding::Fungible {
-            definition_id,
-            balance,
-        } if definition_id == parameters.collateral_definition_id => balance,
-        TokenHolding::Fungible { .. } => {
-            return Err(StablecoinApiError::new("collateral_definition_mismatch"));
-        }
-        TokenHolding::NftMaster { .. } | TokenHolding::NftPrintedCopy { .. } => {
-            return Err(StablecoinApiError::new("invalid_user_collateral_holding"));
-        }
-    };
-    if source_balance < amount {
-        return Err(StablecoinApiError::new("insufficient_collateral_balance"));
-    }
-    vault_balance
-        .checked_add(amount)
-        .ok_or_else(|| StablecoinApiError::new("collateral_amount_overflow"))?;
-
-    plan_response(
-        program_id,
-        [owner, position_id, vault_id, holding_id, parameters_id],
-        [true, false, false, true, false],
-        Instruction::DepositCollateral { amount },
-    )
+    plan.message(Message::DepositCollateral {
+        collateral_holding: holding,
+        amount,
+    })
 }
 
-/// Preflight the maximum authorized repayment using the program's capped burn.
 pub fn repay_debt_plan(request: RepayDebtPlanRequest) -> StablecoinResult {
-    let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
     let owner = parse_account_id(&request.owner_id)?;
-    let position_nonce = parse_decimal_u64(&request.position_nonce)?;
+    let holding = parse_account_id(&request.user_stablecoin_holding_id)?;
     let amount = parse_u128(&request.amount)?;
-    let holding_id = parse_account_id(&request.user_stablecoin_holding_id)?;
-    let (parameters_id, parameters) =
-        validated_protocol_parameters(program_id, &request.protocol_parameters)?;
-
-    let (position_id, position) =
-        validated_position(program_id, owner, position_nonce, &request.position)?;
-
-    let (definition_id, definition_account) = required_account(&request.stablecoin_definition)?;
-    if definition_id != parameters.stablecoin_definition_id {
-        return Err(StablecoinApiError::new("stablecoin_definition_mismatch"));
-    }
-    let definition = TokenDefinition::try_from(&definition_account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_stablecoin_definition"))?;
-    if !matches!(definition, TokenDefinition::Fungible { .. }) {
-        return Err(StablecoinApiError::new("invalid_stablecoin_definition"));
-    }
-
-    let (read_holding_id, holding_account) = required_account(&request.user_stablecoin_holding)?;
-    if read_holding_id != holding_id {
-        return Err(StablecoinApiError::new("invalid_user_stablecoin_holding"));
-    }
-    if holding_account.program_owner != definition_account.program_owner {
-        return Err(StablecoinApiError::new("token_program_mismatch"));
-    }
-    let holding = TokenHolding::try_from(&holding_account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_user_stablecoin_holding"))?;
-    let balance = match holding {
-        TokenHolding::Fungible {
-            definition_id: holding_definition,
-            balance,
-        } if holding_definition == definition_id => balance,
-        TokenHolding::Fungible { .. } => {
-            return Err(StablecoinApiError::new("stablecoin_definition_mismatch"));
-        }
-        TokenHolding::NftMaster { .. } | TokenHolding::NftPrintedCopy { .. } => {
-            return Err(StablecoinApiError::new("invalid_user_stablecoin_holding"));
-        }
-    };
-    let (accumulator_id, accumulator) =
-        validated_stability_fee_accumulator(program_id, &request.stability_fee_accumulator)?;
+    let position = validated_position(program, owner, &request.position)?;
+    let Engine {
+        parameters,
+        fee: accumulator,
+        ..
+    } = engine(program, &request.engine)?;
+    let token = parameters.token_program_id;
+    let source = Actor::new(holding, token);
+    let balance = holding_balance(
+        &request.user_stablecoin_holding,
+        source,
+        parameters.stablecoin_definition_id,
+        "invalid_user_stablecoin_holding",
+    )?;
     let now = clock_timestamp(&request.clock)?;
     // Use the exact narrow arithmetic executed by repay_debt, including its time
     // clamp. Convert its unrepresentable projections into a fallible API result.
@@ -360,100 +256,69 @@ pub fn repay_debt_plan(request: RepayDebtPlanRequest) -> StablecoinResult {
         return Err(StablecoinApiError::new("debt_below_minimum"));
     }
 
-    plan_response(
-        program_id,
-        [
-            owner,
-            position_id,
-            definition_id,
-            holding_id,
-            compute_stablecoin_master_holding_pda(program_id),
-            accumulator_id,
-            parameters_id,
-            CLOCK_01_PROGRAM_ACCOUNT_ID,
-        ],
-        [true, false, false, true, false, false, false, false],
-        Instruction::RepayDebt { amount },
-    )
+    let mut plan = Plan::new(owner, program, true);
+    plan.engine(program);
+    plan.accrual(program, &parameters);
+    plan.add(source, true);
+    plan.message(Message::RepayDebt {
+        stablecoin_holding: holding,
+        maximum_amount: amount,
+    })
 }
 
 pub fn accrue_stability_fee_plan(request: AccrueStabilityFeePlanRequest) -> StablecoinResult {
-    let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
-    let caller = parse_account_id(&request.caller_id)?;
-    let (_, parameters) = validated_protocol_parameters(program_id, &request.protocol_parameters)?;
-    validated_stability_fee_accumulator(program_id, &request.stability_fee_accumulator)?;
-    clock_timestamp(&request.clock)?;
-
-    plan_response(
-        program_id,
-        [
-            caller,
-            compute_protocol_parameters_pda(program_id),
-            compute_stability_fee_accumulator_pda(program_id),
-            parameters.stablecoin_definition_id,
-            compute_stablecoin_master_holding_pda(program_id),
-            CLOCK_01_PROGRAM_ACCOUNT_ID,
-        ],
-        [true, false, false, false, false, false],
-        Instruction::AccrueStabilityFee,
-    )
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let params = engine(program, &request.engine)?.parameters;
+    let mut plan = Plan::new(compute_engine_pda(program), program, false);
+    plan.accrual(program, &params);
+    plan.message(Message::AccrueStabilityFee)
 }
 
 pub fn update_redemption_rate_plan(request: UpdateRedemptionRatePlanRequest) -> StablecoinResult {
-    let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
-    let caller = parse_account_id(&request.caller_id)?;
-    let (_, parameters) = validated_protocol_parameters(program_id, &request.protocol_parameters)?;
-
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let params = engine(program, &request.engine)?.parameters;
     let quote = redemption_rate_update_quote(RedemptionRateUpdateQuoteRequest {
         stablecoin_program_id: request.stablecoin_program_id,
-        protocol_parameters: request.protocol_parameters,
-        redemption_price_state: request.redemption_price_state,
+        twap_oracle_program_id: request.twap_oracle_program_id,
+        engine: request.engine,
         market_price_oracle: request.market_price_oracle,
         clock: request.clock,
     })?;
     require_ready_quote(&quote)?;
-
-    plan_response(
-        program_id,
-        [
-            caller,
-            compute_protocol_parameters_pda(program_id),
-            compute_redemption_price_state_pda(program_id),
-            parameters.market_price_oracle_id,
-            CLOCK_01_PROGRAM_ACCOUNT_ID,
-        ],
-        [true, false, false, false, false],
-        Instruction::UpdateRedemptionRate,
-    )
+    let mut plan = Plan::new(compute_engine_pda(program), program, false);
+    plan.add(clock_actor(), false);
+    plan.add(
+        Actor::new(
+            params.market_price_oracle_id,
+            params.market_price_oracle_program_id,
+        ),
+        false,
+    );
+    plan.message(Message::UpdateRedemptionRate)
 }
 
 pub fn refresh_globals_plan(request: RefreshGlobalsPlanRequest) -> StablecoinResult {
-    let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
-    let caller = parse_account_id(&request.caller_id)?;
-    let (_, parameters) = validated_protocol_parameters(program_id, &request.protocol_parameters)?;
-    validated_stability_fee_accumulator(program_id, &request.stability_fee_accumulator)?;
-    validated_redemption_price_state(program_id, &request.redemption_price_state)?;
-    // An oracle with no usable observation only skips the redemption half.
-    usable_market_price_oracle(&request.market_price_oracle, &parameters)?;
-    clock_timestamp(&request.clock)?;
-
-    plan_response(
-        program_id,
-        [
-            caller,
-            compute_protocol_parameters_pda(program_id),
-            compute_stability_fee_accumulator_pda(program_id),
-            parameters.stablecoin_definition_id,
-            compute_stablecoin_master_holding_pda(program_id),
-            compute_redemption_price_state_pda(program_id),
-            parameters.market_price_oracle_id,
-            CLOCK_01_PROGRAM_ACCOUNT_ID,
-        ],
-        [true, false, false, false, false, false, false, false],
-        Instruction::RefreshGlobals,
-    )
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let params = engine(program, &request.engine)?.parameters;
+    let consult_oracle = MarketPriceOracle::bound(
+        &request.market_price_oracle,
+        &params,
+        request.twap_oracle_program_id.as_deref(),
+    )?
+    .can_consult();
+    let mut plan = Plan::new(compute_engine_pda(program), program, false);
+    plan.accrual(program, &params);
+    if consult_oracle {
+        plan.add(
+            Actor::new(
+                params.market_price_oracle_id,
+                params.market_price_oracle_program_id,
+            ),
+            false,
+        );
+    }
+    plan.message(Message::RefreshGlobals { consult_oracle })
 }
-
 fn require_ready_quote(quote: &Value) -> Result<(), StablecoinApiError> {
     if quote.get("canSubmit").and_then(Value::as_bool) == Some(true) {
         return Ok(());
@@ -474,26 +339,6 @@ fn require_ready_quote(quote: &Value) -> Result<(), StablecoinApiError> {
         _ => "backend_error",
     };
     Err(StablecoinApiError::new(code))
-}
-
-pub(super) fn required_account(
-    read: &AccountRead,
-) -> Result<(AccountId, lee_core::account::Account), StablecoinApiError> {
-    decode_account(read).map_err(|_| StablecoinApiError::new("account_read_failed"))
-}
-
-/// Like [`required_account`], but a `not_found` read is an account that does not
-/// exist yet and decodes as `Account::default()`. Used for the market price
-/// oracle, which may be bound before it exists (spec §3.2).
-pub(super) fn optional_account(
-    read: &AccountRead,
-) -> Result<(AccountId, lee_core::account::Account), StablecoinApiError> {
-    if read.status == "not_found" {
-        let account_id = account_id_from_hex(&read.id, "account id")
-            .map_err(|_| StablecoinApiError::new("account_read_failed"))?;
-        return Ok((account_id, lee_core::account::Account::default()));
-    }
-    required_account(read)
 }
 
 pub(super) fn parse_account_id(value: &str) -> Result<AccountId, StablecoinApiError> {
@@ -557,15 +402,6 @@ fn parse_decimal_u128(value: &str) -> Result<u128, StablecoinApiError> {
         .map_err(|_| StablecoinApiError::new("invalid_numeric_value"))
 }
 
-pub(super) fn parse_decimal_u64(value: &str) -> Result<u64, StablecoinApiError> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(StablecoinApiError::new("invalid_numeric_value"));
-    }
-    value
-        .parse::<u64>()
-        .map_err(|_| StablecoinApiError::new("invalid_numeric_value"))
-}
-
 pub(super) fn parse_u64(value: &Value) -> Result<u64, StablecoinApiError> {
     match value {
         Value::Number(number) => number
@@ -601,22 +437,4 @@ pub(super) fn parse_i128(value: &Value) -> Result<i128, StablecoinApiError> {
         }
         _ => Err(StablecoinApiError::new("invalid_numeric_value")),
     }
-}
-
-pub(super) fn plan_response<const ACCOUNT_COUNT: usize>(
-    program_id: AccountId,
-    account_ids: [AccountId; ACCOUNT_COUNT],
-    signing_requirements: [bool; ACCOUNT_COUNT],
-    instruction: Instruction,
-) -> StablecoinResult {
-    // LEZ v0.2.5 decodes instruction data as Borsh, not RISC Zero's serde codec. The
-    // payload is therefore a byte array now, where it used to be an array of u32 words.
-    let instruction =
-        borsh::to_vec(&instruction).map_err(|_| StablecoinApiError::new("backend_error"))?;
-    Ok(json!({
-        "programId": account_id_hex(program_id),
-        "accountIds": account_ids.into_iter().map(account_id_hex).collect::<Vec<_>>(),
-        "signingRequirements": signing_requirements.into_iter().collect::<Vec<_>>(),
-        "instruction": instruction,
-    }))
 }

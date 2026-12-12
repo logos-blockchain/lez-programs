@@ -20,14 +20,14 @@ pub struct ProgramInfoRequest {
 #[serde(rename_all = "camelCase")]
 pub struct DecodeProtocolParametersRequest {
     pub stablecoin_program_id: String,
-    pub protocol_parameters: AccountRead,
+    pub engine: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DecodeStabilityFeeAccumulatorRequest {
     pub stablecoin_program_id: String,
-    pub stability_fee_accumulator: AccountRead,
+    pub engine: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -35,7 +35,8 @@ pub struct DecodeStabilityFeeAccumulatorRequest {
 pub struct PositionInfoRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -43,7 +44,8 @@ pub struct PositionInfoRequest {
 pub struct DecodePositionRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
     pub position: AccountRead,
 }
 
@@ -51,16 +53,14 @@ pub struct DecodePositionRequest {
 #[serde(rename_all = "camelCase")]
 pub struct DecodeRedemptionPriceStateRequest {
     pub stablecoin_program_id: String,
-    pub redemption_price_state: AccountRead,
+    pub engine: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentGlobalStateRequest {
     pub stablecoin_program_id: String,
-    pub protocol_parameters: AccountRead,
-    pub stability_fee_accumulator: AccountRead,
-    pub redemption_price_state: AccountRead,
+    pub engine: AccountRead,
     pub clock: AccountRead,
 }
 
@@ -69,11 +69,10 @@ pub struct CurrentGlobalStateRequest {
 pub struct PositionHealthRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
     pub position: AccountRead,
-    pub protocol_parameters: AccountRead,
-    pub stability_fee_accumulator: AccountRead,
-    pub redemption_price_state: AccountRead,
+    pub engine: AccountRead,
     pub clock: AccountRead,
 }
 
@@ -81,8 +80,8 @@ pub struct PositionHealthRequest {
 #[serde(rename_all = "camelCase")]
 pub struct RedemptionRateUpdateQuoteRequest {
     pub stablecoin_program_id: String,
-    pub protocol_parameters: AccountRead,
-    pub redemption_price_state: AccountRead,
+    pub twap_oracle_program_id: Option<String>,
+    pub engine: AccountRead,
     pub market_price_oracle: AccountRead,
     pub clock: AccountRead,
 }
@@ -91,19 +90,15 @@ pub struct RedemptionRateUpdateQuoteRequest {
 #[serde(rename_all = "camelCase")]
 pub struct AccrueStabilityFeePlanRequest {
     pub stablecoin_program_id: String,
-    pub caller_id: String,
-    pub protocol_parameters: AccountRead,
-    pub stability_fee_accumulator: AccountRead,
-    pub clock: AccountRead,
+    pub engine: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateRedemptionRatePlanRequest {
     pub stablecoin_program_id: String,
-    pub caller_id: String,
-    pub protocol_parameters: AccountRead,
-    pub redemption_price_state: AccountRead,
+    pub twap_oracle_program_id: Option<String>,
+    pub engine: AccountRead,
     pub market_price_oracle: AccountRead,
     pub clock: AccountRead,
 }
@@ -112,23 +107,20 @@ pub struct UpdateRedemptionRatePlanRequest {
 #[serde(rename_all = "camelCase")]
 pub struct RefreshGlobalsPlanRequest {
     pub stablecoin_program_id: String,
-    pub caller_id: String,
-    pub protocol_parameters: AccountRead,
-    pub stability_fee_accumulator: AccountRead,
-    pub redemption_price_state: AccountRead,
+    pub twap_oracle_program_id: Option<String>,
+    pub engine: AccountRead,
     pub market_price_oracle: AccountRead,
-    pub clock: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InitializeProgramPlanRequest {
     pub stablecoin_program_id: String,
+    pub twap_oracle_program_id: Option<String>,
     pub admin_id: String,
     pub freeze_authority_id: String,
     pub collateral_definition: AccountRead,
     pub market_price_oracle: AccountRead,
-    pub clock: AccountRead,
     pub initial_stability_fee_per_millisecond: Value,
     pub initial_controller_proportional_gain: Value,
     pub initial_controller_integral_gain: Value,
@@ -140,6 +132,10 @@ pub struct InitializeProgramPlanRequest {
     pub minimum_debt_amount: Value,
     pub debt_ceiling: Value,
     pub market_price_oracle_program_id: String,
+    pub token_program_id: String,
+    pub collateral_definition_id: String,
+    pub market_price_oracle_id: String,
+    pub engine: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -147,13 +143,13 @@ pub struct InitializeProgramPlanRequest {
 pub struct OpenPositionPlanRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
     pub initial_collateral_amount: String,
     pub user_collateral_holding_id: String,
     pub user_collateral_holding: AccountRead,
-    pub collateral_definition: AccountRead,
-    pub protocol_parameters: AccountRead,
-    pub clock: AccountRead,
+    pub engine: AccountRead,
+    pub position: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -161,7 +157,8 @@ pub struct OpenPositionPlanRequest {
 pub struct PositionAddressesRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -169,10 +166,9 @@ pub struct PositionAddressesRequest {
 pub struct ClosePositionPlanRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
     pub position: AccountRead,
-    pub vault: AccountRead,
-    pub protocol_parameters: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -180,7 +176,7 @@ pub struct ClosePositionPlanRequest {
 pub struct AdminPlanContext {
     pub stablecoin_program_id: String,
     pub admin_id: String,
-    pub protocol_parameters: AccountRead,
+    pub engine: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -188,7 +184,7 @@ pub struct AdminPlanContext {
 pub struct FreezeAuthorityPlanRequest {
     pub stablecoin_program_id: String,
     pub freeze_authority_id: String,
-    pub protocol_parameters: AccountRead,
+    pub engine: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -197,7 +193,6 @@ pub struct SetStabilityFeePerMillisecondPlanRequest {
     #[serde(flatten)]
     pub context: AdminPlanContext,
     pub new_rate: Value,
-    pub stability_fee_accumulator: AccountRead,
     pub clock: AccountRead,
 }
 
@@ -248,6 +243,7 @@ pub struct SetFreezeAuthorityPlanRequest {
 pub struct SetMarketPriceOraclePlanRequest {
     #[serde(flatten)]
     pub context: AdminPlanContext,
+    pub twap_oracle_program_id: Option<String>,
     pub new_oracle_id: String,
     pub new_oracle_program_id: String,
     pub new_oracle: AccountRead,
@@ -258,13 +254,12 @@ pub struct SetMarketPriceOraclePlanRequest {
 pub struct DepositCollateralPlanRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
     pub amount: Value,
     pub user_collateral_holding_id: String,
     pub position: AccountRead,
-    pub vault: AccountRead,
     pub user_collateral_holding: AccountRead,
-    pub protocol_parameters: AccountRead,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -272,14 +267,13 @@ pub struct DepositCollateralPlanRequest {
 pub struct RepayDebtPlanRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
     pub amount: Value,
     pub user_stablecoin_holding_id: String,
     pub position: AccountRead,
-    pub stablecoin_definition: AccountRead,
     pub user_stablecoin_holding: AccountRead,
-    pub stability_fee_accumulator: AccountRead,
-    pub protocol_parameters: AccountRead,
+    pub engine: AccountRead,
     pub clock: AccountRead,
 }
 
@@ -288,16 +282,15 @@ pub struct RepayDebtPlanRequest {
 pub struct WithdrawCollateralPlanRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
     pub amount: Value,
     pub user_collateral_holding_id: String,
     pub position: AccountRead,
-    pub vault: AccountRead,
-    pub user_collateral_holding: AccountRead,
-    pub stability_fee_accumulator: AccountRead,
-    pub redemption_price_state: AccountRead,
-    pub protocol_parameters: AccountRead,
-    pub clock: AccountRead,
+    pub vault: Option<AccountRead>,
+    pub user_collateral_holding: Option<AccountRead>,
+    pub engine: AccountRead,
+    pub clock: Option<AccountRead>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -305,19 +298,14 @@ pub struct WithdrawCollateralPlanRequest {
 pub struct GenerateDebtPlanRequest {
     pub stablecoin_program_id: String,
     pub owner_id: String,
-    pub position_nonce: String,
+    #[serde(default, deserialize_with = "zero_nonce")]
+    pub position_nonce: (),
     pub amount: Value,
     pub user_stablecoin_holding_id: String,
     pub position: AccountRead,
     pub stablecoin_definition: AccountRead,
     pub user_stablecoin_holding: AccountRead,
-    pub stability_fee_accumulator: AccountRead,
-    pub redemption_price_state: AccountRead,
-    /// Ignored: borrowing does not read the market-price oracle (spec §10.7).
-    /// Still accepted so existing callers keep working.
-    #[serde(default)]
-    pub market_price_oracle: Option<AccountRead>,
-    pub protocol_parameters: AccountRead,
+    pub engine: AccountRead,
     pub clock: AccountRead,
 }
 
@@ -329,4 +317,15 @@ pub struct SetDebtLimitsPlanRequest {
     pub context: AdminPlanContext,
     pub minimum_debt_amount: Value,
     pub debt_ceiling: Value,
+}
+
+// Older callers may explicitly select position zero. Reject any other selector:
+// accepting it would operate on a different position than the caller requested.
+fn zero_nonce<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    let value = String::deserialize(d)?;
+    if value.parse::<u64>() == Ok(0) && value.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(())
+    } else {
+        Err(serde::de::Error::custom("only one position per owner"))
+    }
 }

@@ -14,38 +14,14 @@ mod quote;
 mod request;
 mod withdraw;
 
-#[cfg(test)]
-mod test_support;
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod journeys;
-
-#[cfg(test)]
-mod repay_tests;
+mod actors;
 
 #[cfg(test)]
 mod health_tests;
-
 #[cfg(test)]
-mod withdraw_tests;
-
+mod test_support;
 #[cfg(test)]
-mod debt_tests;
-
-#[cfg(test)]
-mod close_tests;
-
-#[cfg(test)]
-mod admin_tests;
-
-#[cfg(test)]
-mod fee_setter_tests;
-
-#[cfg(test)]
-mod freeze_tests;
+mod tests;
 
 use std::{error::Error, fmt};
 
@@ -121,9 +97,7 @@ fn parse_stablecoin_program_id(
 ) -> Result<lee_core::account::AccountId, StablecoinApiError> {
     let program_id =
         parse_program_id(value).map_err(|_| StablecoinApiError::new("invalid_program_id"))?;
-    // The all-zero id is DEFAULT_PROGRAM_OWNER, i.e. "no program owns this" -- never a
-    // real program address.
-    if program_id == lee_core::program::DEFAULT_PROGRAM_OWNER {
+    if program_id == lee_core::account::AccountId::default() {
         return Err(StablecoinApiError::new("invalid_program_id"));
     }
     Ok(program_id)

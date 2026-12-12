@@ -11,5 +11,4 @@
 
 module:amm                    # LEZ actor-model port pending
 module:oracle                 # LEZ actor-model port pending
-module:stablecoin             # LEZ actor-model port pending
 module:token                  # LEZ actor-model port pending

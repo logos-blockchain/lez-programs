@@ -60,6 +60,7 @@
     # (Also builds from the Logos nix cache, so `ring` isn't compiled locally — it
     # fails under the nix cc-wrapper on Apple Silicon.)
     lez_core.url = "github:logos-blockchain/logos-execution-zone-module?rev=825d2a41262b9882aa0f9ca837cb03635f7980c2";
+    actor_lez_core.url = "github:logos-blockchain/logos-execution-zone-module?rev=0fd841766ad6b81e3481b873535a9826b3802161";
 
     # lez_core's own LEZ pin (v0.2.5-rc2) pre-fetches risc0's recursion zkr from
     # the risc0-artifacts S3 bucket, which RISC Zero has since made private, so a
@@ -358,23 +359,17 @@
         // (if attrs ? unit-tests then { token-module-tests = attrs.unit-tests; } else { })
       ) tokenModulePkgs;
 
-      # Stablecoin core module (modules/stablecoin): singleton discovery,
-      # ProtocolParameters decoding, and InitializeProgram orchestration. Rust
-      # owns the exact codecs and plan; the module reuses logos_execution_zone
-      # for live reads and submission.
+      # The stablecoin module uses the actor-aware lez_core wallet client.
       stablecoinModuleOutputs = logos-module-builder.lib.mkLogosModule {
         src = ./modules/stablecoin;
         configFile = ./modules/stablecoin/metadata.json;
-        flakeInputs = inputs;
+        flakeInputs = inputs // { lez_core = inputs.actor_lez_core; };
         externalLibInputs = {
           stablecoin_ffi = { input = self; packages.default = "stablecoin_ffi"; };
         };
         tests = {
           dir = ./modules/stablecoin/tests;
-          # Keep the existing mock suite and also build the real-FFI journey
-          # target declared by the test CMake file.
           mockCLibs = [ ];
-          extraCmakeFlags = [ "-DSTABLECOIN_REAL_FFI_TESTS=ON" ];
         };
       };
       stablecoinModulePkgs = stablecoinModuleOutputs.packages or { };

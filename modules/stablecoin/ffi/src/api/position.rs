@@ -1,128 +1,48 @@
-use lee_core::account::AccountId;
+use lee_core::account::{AccountId, Actor};
 use serde_json::{json, Value};
-use stablecoin_core::{compute_position_pda, compute_position_vault_pda, Position};
+use stablecoin_core::{compute_position_vault_pda, Position, StablecoinState};
 
 use super::{
-    parse_stablecoin_program_id, DecodePositionRequest, PositionInfoRequest, StablecoinApiError,
-    StablecoinResult,
+    parse_stablecoin_program_id, plan::parse_account_id, DecodePositionRequest,
+    PositionInfoRequest, StablecoinApiError, StablecoinResult,
 };
-use crate::{
-    account::{account_id_from_hex, account_id_hex, decode_account},
-    AccountRead,
-};
+use crate::{account::account_id_hex, AccountRead};
 
 pub fn position_info(request: PositionInfoRequest) -> StablecoinResult {
-    let stablecoin_program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
-    let owner_id = parse_owner_id(&request.owner_id)?;
-    let position_nonce = parse_position_nonce(&request.position_nonce)?;
-    let position_id = compute_position_pda(stablecoin_program_id, owner_id, position_nonce);
-    let vault_id = compute_position_vault_pda(stablecoin_program_id, position_id);
-
-    Ok(position_identity_value(
-        owner_id,
-        position_nonce,
-        position_id,
-        vault_id,
-    ))
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    Ok(identity(program, parse_account_id(&request.owner_id)?))
 }
 
 pub fn decode_position(request: DecodePositionRequest) -> StablecoinResult {
-    let stablecoin_program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
-    let owner_id = parse_owner_id(&request.owner_id)?;
-    let position_nonce = parse_position_nonce(&request.position_nonce)?;
-    let expected_position_id =
-        compute_position_pda(stablecoin_program_id, owner_id, position_nonce);
-    let expected_vault_id = compute_position_vault_pda(stablecoin_program_id, expected_position_id);
-    let (position_id, account) = decode_account(&request.position)
-        .map_err(|_| StablecoinApiError::new("account_read_failed"))?;
-
-    if position_id != expected_position_id {
-        return Err(StablecoinApiError::new("position_pda_mismatch"));
-    }
-    if account.program_owner != stablecoin_program_id {
-        return Err(StablecoinApiError::new("stablecoin_program_mismatch"));
-    }
-
-    let position = Position::try_from(&account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_position_data"))?;
-    if position.owner_account_id != owner_id {
-        return Err(StablecoinApiError::new("position_owner_mismatch"));
-    }
-    if position.position_nonce != position_nonce {
-        return Err(StablecoinApiError::new("position_nonce_mismatch"));
-    }
-    if position.vault_account_id != expected_vault_id {
-        return Err(StablecoinApiError::new("position_vault_mismatch"));
-    }
-
-    let mut value = position_identity_value(
-        owner_id,
-        position_nonce,
-        expected_position_id,
-        expected_vault_id,
-    );
+    let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let owner = parse_account_id(&request.owner_id)?;
+    let position = validated_position(program, owner, &request.position)?;
+    let mut value = identity(program, owner);
     value["collateralAmount"] = json!(position.collateral_amount.to_string());
     value["normalizedDebtAmount"] = json!(position.normalized_debt_amount.to_string());
-    value["openedAt"] = json!(position.opened_at.to_string());
     Ok(value)
 }
 
 pub(super) fn validated_position(
-    program_id: AccountId,
+    program: AccountId,
     owner: AccountId,
-    nonce: u64,
     read: &AccountRead,
-) -> Result<(AccountId, Position), StablecoinApiError> {
-    let (position_id, account) =
-        decode_account(read).map_err(|_| StablecoinApiError::new("account_read_failed"))?;
-    if position_id != compute_position_pda(program_id, owner, nonce) {
-        return Err(StablecoinApiError::new("position_pda_mismatch"));
+) -> Result<Position, StablecoinApiError> {
+    let bytes = read.state(Actor::new(owner, program))?;
+    if bytes.is_empty() {
+        return Err(StablecoinApiError::new("position_not_found"));
     }
-    if account.program_owner != program_id {
-        return Err(StablecoinApiError::new("stablecoin_program_mismatch"));
+    match borsh::from_slice(&bytes) {
+        Ok(StablecoinState::Position(position)) => Ok(position),
+        _ => Err(StablecoinApiError::new("invalid_position_data")),
     }
-    let position = Position::try_from(&account.data)
-        .map_err(|_| StablecoinApiError::new("invalid_position_data"))?;
-    if position.owner_account_id != owner {
-        return Err(StablecoinApiError::new("position_owner_mismatch"));
-    }
-    if position.position_nonce != nonce {
-        return Err(StablecoinApiError::new("position_nonce_mismatch"));
-    }
-    Ok((position_id, position))
 }
 
-fn parse_owner_id(value: &str) -> Result<AccountId, StablecoinApiError> {
-    let owner_id = account_id_from_hex(value, "owner id")
-        .map_err(|_| StablecoinApiError::new("invalid_account_id"))?;
-    if owner_id.value() == &[0_u8; 32] {
-        return Err(StablecoinApiError::new("invalid_account_id"));
-    }
-    Ok(owner_id)
-}
-
-fn parse_position_nonce(value: &str) -> Result<u64, StablecoinApiError> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(StablecoinApiError::new("invalid_numeric_value"));
-    }
-    value
-        .parse::<u64>()
-        .map_err(|_| StablecoinApiError::new("invalid_numeric_value"))
-}
-
-fn position_identity_value(
-    owner_id: AccountId,
-    position_nonce: u64,
-    position_id: AccountId,
-    vault_id: AccountId,
-) -> Value {
+pub(super) fn identity(program: AccountId, owner: AccountId) -> Value {
+    let vault = compute_position_vault_pda(program, owner);
     json!({
-        "ownerId": owner_id.to_string(),
-        "ownerIdHex": account_id_hex(owner_id),
-        "positionNonce": position_nonce.to_string(),
-        "positionId": position_id.to_string(),
-        "positionIdHex": account_id_hex(position_id),
-        "vaultId": vault_id.to_string(),
-        "vaultIdHex": account_id_hex(vault_id),
+        "ownerId": owner.to_string(), "ownerIdHex": account_id_hex(owner),
+        "positionId": owner.to_string(), "positionIdHex": account_id_hex(owner),
+        "vaultId": vault.to_string(), "vaultIdHex": account_id_hex(vault),
     })
 }

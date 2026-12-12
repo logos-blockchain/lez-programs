@@ -73,5 +73,9 @@ clock_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.g
 programs = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1", features = ["artifacts"] }
 
 [dev-dependencies]
+serde = { workspace = true }
+stablecoin_ffi = { path = "../../modules/stablecoin/ffi" }
+serde_json = { workspace = true }
+hex = "0.4"
 # `MAX_GAS_EXEC`: the cap on a transaction's `gas_limit`, for the cycle measurements.
 fee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
