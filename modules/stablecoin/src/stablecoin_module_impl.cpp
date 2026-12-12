@@ -125,6 +125,15 @@ bool hasString(const json& object, const char* key) {
     return field != object.end() && field->is_string();
 }
 
+bool mayWithdrawTokens(const json& request) {
+    const auto amount = request.find("amount");
+    if (amount == request.end()) return false;
+    // Every positive decimal string contains a nonzero digit. Let the FFI validate its syntax.
+    if (amount->is_string())
+        return amount->get_ref<const std::string&>().find_first_of("123456789") != std::string::npos;
+    return amount->is_number_integer() && *amount > 0;
+}
+
 }  // namespace
 
 std::vector<std::uint8_t> StablecoinModuleImpl::loadStablecoinBinary() const {
@@ -307,6 +316,19 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
         const std::string program = info.at("programIdHex");
         json request = input;
         request["stablecoinProgramId"] = program;
+        if (std::any_of(reads.begin(), reads.end(), [](Read field) {
+                return field == Read::ConfiguredOracle || field == Read::InitialOracle ||
+                       field == Read::ReplacementOracle;
+            })) {
+            // Only the host identifies the deployment whose storage uses the TWAP layout.
+            request.erase("twapOracleProgramId");
+            const char* configured = std::getenv("TWAP_ORACLE_PROGRAM_ID");
+            if (configured != nullptr && !trim(configured).empty()) {
+                const auto twap = normalizeAccountId(configured);
+                if (twap.empty()) return publicError("invalid_program_id");
+                request["twapOracleProgramId"] = twap;
+            }
+        }
         std::string payer;
         if (submit) {
             payer = normalizeAccountId(jsonString(input, "feePayerId"));
@@ -339,9 +361,21 @@ LogosMap StablecoinModuleImpl::invoke(Operation op, const LogosMap& input,
                 read("position", owner);
                 break;
             }
-            case Read::Vault:
-                read("vault", position_ids.at("vaultIdHex"));
+            case Read::WithdrawalTransfer: {
+                const auto destination = normalizeAccountId(jsonString(input, "userCollateralHoldingId"));
+                if (destination.empty()) return publicError("invalid_account_id");
+                request["userCollateralHoldingId"] = destination;
+                if (mayWithdrawTokens(input)) {
+                    read("vault", position_ids.at("vaultIdHex"));
+                    read("userCollateralHolding", destination);
+                    read("clock", info.at("clockIdHex"));
+                } else {
+                    request.erase("vault");
+                    request.erase("userCollateralHolding");
+                    request.erase("clock");
+                }
                 break;
+            }
             case Read::Clock:
                 read("clock", info.at("clockIdHex"));
                 break;
@@ -473,7 +507,7 @@ LogosMap StablecoinModuleImpl::closePosition(const LogosMap& request) {
 
 LogosMap StablecoinModuleImpl::withdrawCollateral(const LogosMap& request) {
     return invoke(stablecoin_withdraw_collateral_plan, request,
-                  {Read::Engine, Read::Position, Read::Vault, Read::CollateralHolding, Read::Clock});
+                  {Read::Engine, Read::Position, Read::WithdrawalTransfer});
 }
 
 LogosMap StablecoinModuleImpl::generateDebt(const LogosMap& request) {

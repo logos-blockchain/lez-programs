@@ -16,7 +16,7 @@ use super::{
     parse_stablecoin_program_id,
     position::{identity, validated_position},
     projection::clock_timestamp,
-    quote::{check_oracle, redemption_rate_update_quote, usable_market_price_oracle},
+    quote::{check_oracle, redemption_rate_update_quote, MarketPriceOracle},
     AccrueStabilityFeePlanRequest, DepositCollateralPlanRequest, InitializeProgramPlanRequest,
     OpenPositionPlanRequest, PositionAddressesRequest, RedemptionRateUpdateQuoteRequest,
     RefreshGlobalsPlanRequest, RepayDebtPlanRequest, StablecoinApiError, StablecoinResult,
@@ -41,6 +41,7 @@ pub fn initialize_program_plan(request: InitializeProgramPlanRequest) -> Stablec
     check_oracle(
         &request.market_price_oracle,
         Actor::new(market_price_oracle_id, market_price_oracle_program_id),
+        request.twap_oracle_program_id.as_deref(),
         definition_id,
         collateral_definition_id,
     )?;
@@ -278,6 +279,7 @@ pub fn update_redemption_rate_plan(request: UpdateRedemptionRatePlanRequest) -> 
     let params = engine(program, &request.engine)?.parameters;
     let quote = redemption_rate_update_quote(RedemptionRateUpdateQuoteRequest {
         stablecoin_program_id: request.stablecoin_program_id,
+        twap_oracle_program_id: request.twap_oracle_program_id,
         engine: request.engine,
         market_price_oracle: request.market_price_oracle,
         clock: request.clock,
@@ -298,8 +300,12 @@ pub fn update_redemption_rate_plan(request: UpdateRedemptionRatePlanRequest) -> 
 pub fn refresh_globals_plan(request: RefreshGlobalsPlanRequest) -> StablecoinResult {
     let program = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
     let params = engine(program, &request.engine)?.parameters;
-    let consult_oracle =
-        usable_market_price_oracle(&request.market_price_oracle, &params)?.is_some();
+    let consult_oracle = MarketPriceOracle::bound(
+        &request.market_price_oracle,
+        &params,
+        request.twap_oracle_program_id.as_deref(),
+    )?
+    .can_consult();
     let mut plan = Plan::new(compute_engine_pda(program), program, false);
     plan.accrual(program, &params);
     if consult_oracle {

@@ -6,6 +6,8 @@
 
 Set `STABLECOIN_PROGRAM_ID` on the module host to the deployed program **account address**, in base58 or 64-character hex. Optionally set `STABLECOIN_PROGRAM_BIN` to the deployable binary. On discovery the module checks its RISC Zero ImageID against the program loader's header at that address. A missing header returns `program_header_unavailable`. Different bytecode returns `program_binary_mismatch`. Set `STABLECOIN_DEBUG=1` for adapter diagnostics.
 
+For local TWAP price previews, set `TWAP_ORACLE_PROGRAM_ID` on the module host to the deployed TWAP program's header account address in base58 or 64-character hex. The module interprets storage as TWAP only for that producer. With this setting unset, all producers use on-chain price reads. Direct Rust and C FFI clients can supply the same trusted program address as the optional `twapOracleProgramId` field in lowercase hex.
+
 `programInfo()` returns `programId`, `engineId`, `stablecoinDefinitionId`, `surplusHoldingId` and `clockId`. Each has a lowercase hexadecimal companion, such as `engineIdHex`. `imageIdHex` is empty unless a binary was checked.
 
 ## Changes for 0.4 callers
@@ -29,7 +31,9 @@ All methods return a map with `status` and `error`. Success has `status: "ok"` a
 | `positionHealth({ownerId})` | Returns projected debt, collateral value, required collateral, `isCollateralized` and `requirementSaturated` at the top level. |
 | `redemptionRateUpdateQuote()` | Returns `canSubmit`, the current and market prices, prospective controller outputs and any blockers in `errors`. |
 
-A public account can contain several actors. The module selects the configured program's state for each read. A confirmed empty actor and a failed wallet read have different meanings. The latter returns `account_read_failed`.
+A producer can answer `ReadPrice` while using its own storage format. For a populated actor outside the configured TWAP program, the quote includes an `oracle_quote_unavailable` warning. The market price, next redemption rate and next integral term are null. The current redemption price still comes from the engine and clock. When the update interval has elapsed, `canSubmit` is true and `code` is `oracle_quote_unavailable`. Before then, `canSubmit` is false and `code` is `blocked`.
+
+A public account can contain several actors. The module selects the configured program's state for each read. A confirmed empty actor and a failed wallet read have different meanings. The latter returns `account_read_failed`. If the wallet returns an empty reply, the module checks the account with the wallet's sequencer. If the sequencer requires Basic Auth, the module reads `wallet_config.json` from `LEE_WALLET_HOME_DIR` or the default `~/.lee/wallet`. If the wallet uses a custom config file, set `STABLECOIN_WALLET_CONFIG` on the module host to that file. The module sends the configured credentials only to the sequencer URL in that file.
 
 ## Submit transactions
 
@@ -43,7 +47,7 @@ Call `initializeProgram(request)` once per deployment. The program account signs
 | --- | --- |
 | `adminId`, `freezeAuthorityId` | Initial admin and freeze authority. |
 | `tokenProgramId`, `collateralDefinitionId` | Token program and existing collateral definition. |
-| `marketPriceOracleId`, `marketPriceOracleProgramId` | Bound price account and producer. An existing TWAP price must quote stablecoin in collateral. The price actor may be created after initialization. |
+| `marketPriceOracleId`, `marketPriceOracleProgramId` | Bound price account and producer. A TWAP price may quote the stablecoin and collateral in either order. The module reports the market price in collateral per stablecoin. The price actor may be created after initialization. |
 | `stablecoinName`, `minimumDebtAmount`, `debtCeiling` | Name in 1–64 UTF-8 bytes, positive debt floor and aggregate ceiling at least equal to the floor. |
 | `initialStabilityFeePerMillisecond`, `initialMinimumCollateralizationRatio`, `initialRedemptionPrice` | Fixed-point fee multiplier, minimum collateral ratio and starting price. |
 | `initialControllerProportionalGain`, `initialControllerIntegralGain` | Initial controller gains. |
@@ -75,7 +79,7 @@ A withdrawal request can use these fields.
 
 ### Maintenance and administration
 
-`accrueStabilityFee(callerId, feePayerId)`, `updateRedemptionRate(callerId, feePayerId)` and `refreshGlobals(callerId, feePayerId)` use the engine as an unsigned root actor. The first argument remains for compatibility. A strict rate update requires a ready quote. Refresh can accrue fees while the price actor is absent.
+`accrueStabilityFee(callerId, feePayerId)`, `updateRedemptionRate(callerId, feePayerId)` and `refreshGlobals(callerId, feePayerId)` use the engine as an unsigned root actor. The first argument remains for compatibility. A strict rate update requires `canSubmit`. The engine validates the producer's reply during execution. Refresh consults a bound producer with a readable TWAP price or a custom storage format. Refresh can accrue fees while the price actor is absent.
 
 Admin requests include the current `adminId` and `feePayerId`. The admin's stablecoin actor authorizes each change.
 

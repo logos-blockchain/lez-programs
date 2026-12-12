@@ -649,6 +649,21 @@ pub fn make_silent_oracle(world: &mut World) {
     forward(world, source_actor(), &0_u8, vec![], &[]).expect("the price source stores a message");
 }
 
+/// Configure the source to answer the standard price request from its own storage format.
+pub fn publish_opaque_price(world: &mut World, version: u8, price: OraclePrice) {
+    let state = (
+        version,
+        twap_oracle_core::ReadPrice,
+        price.base_asset,
+        price.quote_asset,
+        price.price,
+        price.timestamp,
+        price.source_id,
+        u64::try_from(price.confidence_interval).expect("source supports 64-bit confidence"),
+    );
+    forward(world, source_actor(), &state, vec![], &[]).expect("the source stores its fixed reply");
+}
+
 /// Creates the price source's current-tick actor at `price` (Q64.64) and opens its window at the
 /// clock's time, quoting the stablecoin (base) in collateral (quote): the price account then
 /// holds `price` (rounded to its tick) stamped now. Once per world.

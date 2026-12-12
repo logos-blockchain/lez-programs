@@ -13,6 +13,7 @@ const std::string OWNER(64, '2');
 const std::string TOKEN(64, '3');
 const std::string COLLATERAL(64, '4');
 const std::string PAYER(64, '5');
+const std::string ORACLE(64, '6');
 const std::string TX(64, 'a');
 class ScopedEnvironment {
 public:
@@ -46,6 +47,7 @@ private:
 struct Fixture {
     ScopedEnvironment program{"STABLECOIN_PROGRAM_ID", PROGRAM.c_str()};
     ScopedEnvironment binary{"STABLECOIN_PROGRAM_BIN", nullptr};
+    ScopedEnvironment twap{"TWAP_ORACLE_PROGRAM_ID", nullptr};
     LogosModules modules;
     StablecoinModuleImpl module;
 
@@ -62,6 +64,21 @@ struct Fixture {
         modules.lez_core.accounts[account] =
             json{{"nonce", "1"}, {"actor_states", json::array({{{"program", program}, {"data", data}}})}}
                 .dump();
+    }
+    std::string seedEngine() {
+        const auto info = module.programInfo();
+        const std::string engine = info.at("engineIdHex");
+        const std::string stable = info.at("stablecoinDefinitionIdHex");
+        const std::string producer(64, '7');
+        const std::string zero(32, '0');
+        const std::string one = "01000000000000000000000000000000";
+        const std::string ms = "0100000000000000";
+        const std::string ray = "000000e83c80d09f3c2e3b0300000000";
+        // StablecoinState::Engine, parameters, fee accumulator, redemption state and no pending reply.
+        const auto parameters = OWNER + OWNER + TOKEN + stable + COLLATERAL + ORACLE + producer + ray +
+                                zero + zero + ray + ms + ms + "00" + one + one;
+        state(engine, PROGRAM, "00" + parameters + ray + ms + zero + ray + ray + zero + ms + "00");
+        return engine;
     }
     LogosMap position() { return {{"ownerId", OWNER}, {"feePayerId", PAYER}}; }
 };
@@ -149,30 +166,77 @@ LOGOS_TEST(initialize_signs_both_header_actors_and_validates_the_bound_token) {
 
 LOGOS_TEST(maintenance_reads_the_engine_and_oracle_and_grants_no_wallet_actor) {
     Fixture f;
-    const auto info = f.module.programInfo();
-    const std::string engine = info.at("engineIdHex");
-    const std::string stable = info.at("stablecoinDefinitionIdHex");
-    const std::string oracle(64, '6');
-    const std::string producer(64, '7');
-    const std::string zero(32, '0');
-    const std::string one = "01000000000000000000000000000000";
-    const std::string ms = "0100000000000000";
-    const std::string ray = "000000e83c80d09f3c2e3b0300000000";
-    // StablecoinState::Engine, parameters, fee accumulator, redemption state and no pending reply.
-    const auto parameters = OWNER + OWNER + TOKEN + stable + COLLATERAL + oracle + producer + ray +
-                            zero + zero + ray + ms + ms + "00" + one + one;
-    f.state(engine, PROGRAM, "00" + parameters + ray + ms + zero + ray + ray + zero + ms + "00");
+    const std::string engine = f.seedEngine();
     const auto params = f.module.protocolParameters();
-    LOGOS_ASSERT_EQ(params.at("protocolParameters").at("marketPriceOracleIdHex"), json(oracle));
+    LOGOS_ASSERT_EQ(params.at("protocolParameters").at("marketPriceOracleIdHex"), json(ORACLE));
     f.modules.lez_core.reads.clear();
     LOGOS_ASSERT_EQ(f.module.refreshGlobals("", PAYER).at("transactionId"), json(TX));
-    LOGOS_ASSERT(f.modules.lez_core.reads == std::vector<std::string>({engine, oracle}));
+    LOGOS_ASSERT(f.modules.lez_core.reads == std::vector<std::string>({engine, ORACLE}));
     const auto& tx = f.modules.lez_core.submissions.at(0);
     LOGOS_ASSERT_EQ(tx.accounts.at(tx.root), engine);
     LOGOS_ASSERT_EQ(tx.payer, PAYER);
     LOGOS_ASSERT(tx.grants == std::vector<bool>(4, false));
-    LOGOS_ASSERT(std::find(tx.accounts.begin(), tx.accounts.end(), oracle) == tx.accounts.end());
-    f.modules.lez_core.accounts[oracle] = "";
+    LOGOS_ASSERT(std::find(tx.accounts.begin(), tx.accounts.end(), ORACLE) == tx.accounts.end());
+    f.modules.lez_core.accounts[ORACLE] = "";
     LOGOS_ASSERT_EQ(f.module.refreshGlobals("", PAYER).at("error"), json("account_read_failed"));
     LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 1u);
+}
+
+LOGOS_TEST(only_the_host_can_identify_twap_storage_for_binding_and_refresh) {
+    Fixture f;
+    f.seedEngine();
+    const std::string producer(64, '7');
+    // TWAP Price encoding for a different pair. A custom producer may use these same bytes.
+    f.state(ORACLE, producer, "02" + OWNER + COLLATERAL + std::string(144, '0'));
+    LogosMap request = {{"adminId", OWNER}, {"feePayerId", PAYER}, {"newOracleId", ORACLE},
+                        {"newOracleProgramId", producer}, {"twapOracleProgramId", producer}};
+    LOGOS_ASSERT_EQ(f.module.setMarketPriceOracle(request).at("transactionId"), json(TX));
+    LOGOS_ASSERT_EQ(f.module.refreshGlobals("", PAYER).at("transactionId"), json(TX));
+    const auto& custom = f.modules.lez_core.submissions.back().accounts;
+    LOGOS_ASSERT(std::find(custom.begin(), custom.end(), ORACLE) != custom.end());
+
+    const std::string base58 = "93MB2qRDNVLxbmmPuYpLdAqn3u2x9ZhaVZK5wELHueP8";
+    f.modules.lez_core.base58_ids[base58] = producer;
+    request["twapOracleProgramId"] = TOKEN;
+    for (const auto& configured : {producer, base58}) {
+        ScopedEnvironment twap("TWAP_ORACLE_PROGRAM_ID", configured.c_str());
+        LOGOS_ASSERT_EQ(f.module.setMarketPriceOracle(request).at("error"), json("oracle_asset_mismatch"));
+        LOGOS_ASSERT_EQ(f.module.refreshGlobals("", PAYER).at("transactionId"), json(TX));
+        const auto& known = f.modules.lez_core.submissions.back().accounts;
+        LOGOS_ASSERT(std::find(known.begin(), known.end(), ORACLE) == known.end());
+    }
+}
+
+LOGOS_TEST(zero_withdrawal_uses_only_the_owner_and_engine) {
+    Fixture f;
+    const auto engine = f.seedEngine();
+    const std::string one = "01000000000000000000000000000000";
+    f.state(OWNER, PROGRAM, "01" + TOKEN + COLLATERAL + one + one + "00");
+    const std::string destination(64, '8');
+    f.modules.lez_core.accounts[destination] = "";  // Wallet cannot read the destination.
+    auto request = f.position();
+    request["userCollateralHoldingId"] = destination;
+    std::vector<std::uint8_t> expected_message{6};  // WithdrawCollateral { to, amount }
+    expected_message.insert(expected_message.end(), 32, 0x88);
+    expected_message.insert(expected_message.end(), 16, 0);
+
+    for (const auto& zero : {json(0), json("000")}) {
+        request["amount"] = zero;
+        f.modules.lez_core.reads.clear();
+        LOGOS_ASSERT_EQ(f.module.withdrawCollateral(request).at("transactionId"), json(TX));
+        const std::vector<std::string> expected_reads{engine, OWNER};
+        LOGOS_ASSERT(std::is_permutation(f.modules.lez_core.reads.begin(), f.modules.lez_core.reads.end(),
+                                         expected_reads.begin(), expected_reads.end()));
+        const auto& sent = f.modules.lez_core.submissions.back();
+        LOGOS_ASSERT_EQ(sent.root, 0u);
+        LOGOS_ASSERT_EQ(sent.payer, PAYER);
+        LOGOS_ASSERT(sent.accounts == std::vector<std::string>({OWNER, engine}));
+        LOGOS_ASSERT(sent.programs == std::vector<std::string>({PROGRAM, PROGRAM}));
+        LOGOS_ASSERT(sent.grants == std::vector<bool>({true, false}));
+        LOGOS_ASSERT(sent.message == expected_message);
+    }
+
+    request["amount"] = "1";
+    LOGOS_ASSERT_EQ(f.module.withdrawCollateral(request).at("error"), json("invalid_position_vault"));
+    LOGOS_ASSERT_EQ(f.modules.lez_core.submissions.size(), 2u);
 }

@@ -140,6 +140,7 @@ pub fn set_market_price_oracle_plan(request: SetMarketPriceOraclePlanRequest) ->
     check_oracle(
         &request.new_oracle,
         Actor::new(new_oracle_id, new_oracle_program_id),
+        request.twap_oracle_program_id.as_deref(),
         context.engine.parameters.stablecoin_definition_id,
         context.engine.parameters.collateral_definition_id,
     )?;

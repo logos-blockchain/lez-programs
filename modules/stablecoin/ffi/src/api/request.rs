@@ -80,6 +80,7 @@ pub struct PositionHealthRequest {
 #[serde(rename_all = "camelCase")]
 pub struct RedemptionRateUpdateQuoteRequest {
     pub stablecoin_program_id: String,
+    pub twap_oracle_program_id: Option<String>,
     pub engine: AccountRead,
     pub market_price_oracle: AccountRead,
     pub clock: AccountRead,
@@ -96,6 +97,7 @@ pub struct AccrueStabilityFeePlanRequest {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateRedemptionRatePlanRequest {
     pub stablecoin_program_id: String,
+    pub twap_oracle_program_id: Option<String>,
     pub engine: AccountRead,
     pub market_price_oracle: AccountRead,
     pub clock: AccountRead,
@@ -105,6 +107,7 @@ pub struct UpdateRedemptionRatePlanRequest {
 #[serde(rename_all = "camelCase")]
 pub struct RefreshGlobalsPlanRequest {
     pub stablecoin_program_id: String,
+    pub twap_oracle_program_id: Option<String>,
     pub engine: AccountRead,
     pub market_price_oracle: AccountRead,
 }
@@ -113,6 +116,7 @@ pub struct RefreshGlobalsPlanRequest {
 #[serde(rename_all = "camelCase")]
 pub struct InitializeProgramPlanRequest {
     pub stablecoin_program_id: String,
+    pub twap_oracle_program_id: Option<String>,
     pub admin_id: String,
     pub freeze_authority_id: String,
     pub collateral_definition: AccountRead,
@@ -239,6 +243,7 @@ pub struct SetFreezeAuthorityPlanRequest {
 pub struct SetMarketPriceOraclePlanRequest {
     #[serde(flatten)]
     pub context: AdminPlanContext,
+    pub twap_oracle_program_id: Option<String>,
     pub new_oracle_id: String,
     pub new_oracle_program_id: String,
     pub new_oracle: AccountRead,
@@ -282,10 +287,10 @@ pub struct WithdrawCollateralPlanRequest {
     pub amount: Value,
     pub user_collateral_holding_id: String,
     pub position: AccountRead,
-    pub vault: AccountRead,
-    pub user_collateral_holding: AccountRead,
+    pub vault: Option<AccountRead>,
+    pub user_collateral_holding: Option<AccountRead>,
     pub engine: AccountRead,
-    pub clock: AccountRead,
+    pub clock: Option<AccountRead>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

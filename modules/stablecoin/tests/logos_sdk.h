@@ -18,12 +18,16 @@ struct TestLezCore {
         std::vector<std::string> programs;
     };
     std::map<std::string, std::string> accounts;
+    std::map<std::string, std::string> base58_ids;
     nlohmann::json inventory = nlohmann::json::array();
     std::vector<Submission> submissions;
     std::vector<std::string> reads;
     std::string reply;
 
-    std::string account_id_from_base58(const std::string&) { return {}; }
+    std::string account_id_from_base58(const std::string& id) {
+        const auto entry = base58_ids.find(id);
+        return entry == base58_ids.end() ? std::string() : entry->second;
+    }
     std::string get_sequencer_addr() { return {}; }
     nlohmann::json list_accounts(logos::CallError*) { return inventory; }
     std::string get_account_public(const std::string& id, logos::CallError*) {

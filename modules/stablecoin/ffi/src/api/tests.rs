@@ -83,6 +83,7 @@ fn permissionless_pokes_grant_no_authority_and_can_skip_an_absent_oracle() {
     let oracle = e.parameters.market_price_oracle_id;
     let plan = refresh_globals_plan(RefreshGlobalsPlanRequest {
         stablecoin_program_id: account_id_hex(PROGRAM),
+        twap_oracle_program_id: None,
         engine: engine_read(e),
         market_price_oracle: read(Actor::new(oracle, ORACLE), vec![]),
     })
