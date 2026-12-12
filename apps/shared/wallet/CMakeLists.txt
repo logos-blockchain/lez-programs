@@ -8,8 +8,6 @@ endif()
 option(LOGOS_WALLET_BUILD_QML "Build the Logos.Wallet QML module" ON)
 option(LOGOS_WALLET_BUILD_ACCESS "Build the generated-SDK wallet adapter" ON)
 set(LOGOS_WALLET_GENERATED_DIR "" CACHE PATH "Path to generated Logos SDK sources")
-set(LOGOS_WALLET_IDL_DECODER_LIBRARY "" CACHE FILEPATH
-    "wallet_idl_decoder library required by logos_wallet_access")
 
 if(LOGOS_WALLET_BUILD_ACCESS
    AND NOT EXISTS "${LOGOS_WALLET_GENERATED_DIR}/logos_sdk.h"
@@ -27,9 +25,12 @@ endif()
 
 if(LOGOS_WALLET_BUILD_ACCESS)
     if(NOT LOGOS_WALLET_IDL_DECODER_LIBRARY)
+        # Older standalone builds cached an empty path, which skips discovery.
+        unset(LOGOS_WALLET_IDL_DECODER_LIBRARY CACHE)
         find_library(LOGOS_WALLET_IDL_DECODER_LIBRARY
             NAMES wallet_idl_decoder
             HINTS "$ENV{LOGOS_EXT_ROOT_WALLET_IDL_DECODER}/lib"
+            DOC "wallet_idl_decoder library required by logos_wallet_access"
         )
     endif()
     if(NOT LOGOS_WALLET_IDL_DECODER_INCLUDE_DIR)
