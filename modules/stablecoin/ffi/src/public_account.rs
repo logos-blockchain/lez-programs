@@ -68,16 +68,24 @@ fn account_query(
     mut endpoint: Url,
     wallet: Option<WalletConfig>,
 ) -> Result<RequestBuilder, StablecoinApiError> {
-    let Some(auth) = wallet
+    let explicit = wallet
         .map(|wallet| wallet.sequencer)
         .filter(|config| Url::parse(&config.sequencer_addr).ok().as_ref() == Some(&endpoint))
-        .and_then(|config| config.basic_auth)
-    else {
-        return Ok(client.post(endpoint));
-    };
-    // Match WalletCore::client_from_config in LEZ 0.4. The explicit header takes priority.
+        .and_then(|config| config.basic_auth);
+    // The wallet encodes URL credentials as written, without percent decoding.
+    let inline = endpoint
+        .password()
+        .map(|pwd| (endpoint.username().to_owned(), pwd.to_owned()));
     endpoint.set_password(None).map_err(|()| READ_FAILED)?;
     endpoint.set_username("").map_err(|()| READ_FAILED)?;
+    let query = client.post(endpoint);
+    let Some(auth) = explicit else {
+        return Ok(match inline {
+            Some((user, pwd)) => query.basic_auth(user, Some(pwd)),
+            None => query,
+        });
+    };
+    // WalletCore::client_from_config gives the explicit header priority.
     let mut value = format!("Basic {}", auth.username);
     if let Some(password) = auth.password {
         value.push(':');
@@ -85,7 +93,7 @@ fn account_query(
     }
     let mut header = HeaderValue::from_str(&value).map_err(|_| READ_FAILED)?;
     header.set_sensitive(true);
-    Ok(client.post(endpoint).header(AUTHORIZATION, header))
+    Ok(query.header(AUTHORIZATION, header))
 }
 
 fn snapshot(response: AccountResponse) -> StablecoinResult {
@@ -171,6 +179,16 @@ mod tests {
         let login = "https://user:pass@sample.invalid/api";
         let inline = request(Url::parse(login).unwrap(), None).unwrap();
         assert_eq!(inline.headers()[AUTHORIZATION], "Basic dXNlcjpwYXNz");
+        let escaped = Url::parse("https://u:p%40q@sample.invalid/api").unwrap();
+        let escaped = request(escaped, None).unwrap();
+        assert_eq!(escaped.headers()[AUTHORIZATION], "Basic dTpwJTQwcQ==");
+        assert!(escaped.url().password().is_none());
+
+        let user_only = Url::parse("https://user@sample.invalid/api").unwrap();
+        let user_only = request(user_only, None).unwrap();
+        assert!(!user_only.headers().contains_key(AUTHORIZATION));
+        assert!(user_only.url().username().is_empty());
+
         let explicit = request(Url::parse(login).unwrap(), Some(config(login))).unwrap();
         assert_eq!(explicit.headers().get_all(AUTHORIZATION).iter().count(), 1);
         assert_eq!(explicit.headers()[AUTHORIZATION], "Basic test:secret");
