@@ -100,7 +100,7 @@ This document specifies the **on-chain program**. The CLI, mini-app, and SDK (RF
 | Position placement | A position is the stablecoin's actor state **on the owner's own account**; one per account | The owner's signature authorizes the owner's actor, so owner checks happen where the position is. No position PDA, no nonce: the position's id is the owner's account id. |
 | Stablecoin ownership | The stablecoin definition is a token-program actor on a stablecoin PDA and is its own mint authority | Only the stablecoin program can grant that PDA's seed, so only it can mint (§10.8, §6.6). |
 | Launch | RAI-style: the market price only steers the redemption rate | `Initialize` sets the redemption price and may name an oracle that does not exist yet. Borrowing never reads the market price, so the protocol works from day one; the controller waits (rate `1.0`) until the oracle exists. See "Day 0" in §3.2. |
-| Price model | Single oracle quoting stablecoin in collateral units; redemption price in collateral-per-stablecoin | One oracle read per controller tick. Closed-loop unit system; no external reference asset. Single point of failure mitigated by the staleness gate and the freeze authority. |
+| Price model | Single oracle for the stablecoin/collateral pair in either order. Redemption price in collateral per stablecoin | One oracle read per controller tick. Closed-loop unit system; no external reference asset. Single point of failure mitigated by the staleness gate and the freeze authority. |
 | Fee accrual | RAI accumulator with surplus mint (`SAFEEngine.updateAccumulatedRate`) | Fees grow as the `accumulated_rate` multiplier, and every accrual mints `total_normalized_debt × Δaccumulator` to the protocol's surplus holding (§6.6). Supply keeps pace with total nominal debt (RFP R1); `GenerateDebt` / `RepayDebt` accrue first, like RAI's proxies calling `taxSingle`. |
 | Rate plumbing | Lazy globals + permissionless pokes | Positions store normalized debt; the engine projects the accumulator and the redemption price to "now" on demand. Pokes (`AccrueStabilityFee`, `UpdateRedemptionRate`, `RefreshGlobals`) re-anchor them and need no signature. |
 | Authority model | The program's own account initializes; the admin and the freeze authority are stored in `ProtocolParameters` and act through their own accounts | The deployer chooses the initial authorities at `Initialize`. Afterwards each role signs a message to its own account (its **seat**), which forwards it to the engine (§9.3). |
@@ -462,18 +462,24 @@ The oracle replies to `twap_oracle_core::ReadPrice` with a `twap_oracle_core::Pr
 where `price` is an `OraclePrice` (base/quote asset ids, price, observation timestamp, and the
 source's metadata). The engine uses it only when, in this order:
 
-1. `base_asset == stablecoin_definition_id` and `quote_asset == collateral_definition_id`;
+1. The base and quote asset IDs match the configured stablecoin and collateral in either order.
 2. `timestamp ≤ now` (not dated in the future);
 3. `now − timestamp ≤ maximum_oracle_price_age_milliseconds`;
 4. `price > 0`.
 
 An observation stamped exactly `now`, or exactly at the maximum age, is usable.
 
-**Scale:** `price` is `Q64.64` (`price / 2^64` raw collateral units per raw stablecoin unit;
-`twap_oracle_core::PRICE_FRACTIONAL_BITS`), not `FIXED_POINT_ONE`-scaled. Every producer must
-use this encoding. The controller converts it with `oracle_price_to_fixed_point`
-(`price × FIXED_POINT_ONE / 2^64`, rounded down, saturating at `u128::MAX`) before comparing it
-with the redemption price (§6.4).
+`price` is a Q64.64 ratio of raw quote units per raw base unit. The controller needs raw
+collateral per raw stablecoin on its own fixed-point scale. It chooses the conversion using
+the asset IDs in each reply.
+
+| Base asset | Quote asset | Market price on the controller's scale |
+| --- | --- | --- |
+| Stablecoin | Collateral | `price × FIXED_POINT_ONE / 2^64` |
+| Collateral | Stablecoin | `2^64 × FIXED_POINT_ONE / price` |
+
+Both conversions round down once and saturate at `u128::MAX`. For example, a quote of
+2 stablecoins per collateral gives the same controller input as 0.5 collateral per stablecoin.
 
 ### 4.9 Encoding and versioning
 
@@ -694,9 +700,9 @@ current_redemption_price = clamp(state.redemption_price_at_last_update
                                  MINIMUM_REDEMPTION_PRICE, MAXIMUM_REDEMPTION_PRICE)
 
 // 2. Compute signed error.
-//    oracle.price is Q64.64 (§4.8); convert it to the FIXED_POINT_ONE scale first.
+//    Convert the Q64.64 quote to fixed-point collateral per stablecoin (§4.8).
 //    error > 0 when redemption_price > market_price (protocol's target above market valuation).
-market_price = oracle.price * FIXED_POINT_ONE / 2^64
+market_price = normalize(oracle.price, oracle.base_asset, oracle.quote_asset)  // §4.8
 error: i256 = (current_redemption_price as i256) - (market_price as i256)
 
 // 3. Update integral state (clamped for anti-windup).
@@ -750,7 +756,7 @@ flowchart LR
 
     StateOld -->|project forward via<br/>compound_rate| CurRP[current_redemption_price]
     CurRP --> Err{{error = current_redemption_price − market_price}}
-    Oracle -->|"× FIXED_POINT_ONE / 2^64"| Err
+    Oracle -->|"collateral per stablecoin, fixed point (§4.8)"| Err
 
     Err --> P[proportional_term<br/>= Kp × error / FIXED_POINT_ONE]
     Err --> IDelta[integral_delta<br/>= Ki × error × Δt / FIXED_POINT_ONE]
@@ -1267,7 +1273,7 @@ Sent to the engine; no signature. Strict: every gate is a failure.
 5. **oracle → engine**: `PriceReply { price }` (delivered depth first, so before the
    assertion). The engine takes the parked `OraclePrice`, clearing `pending`, and applies the
    checks of §4.8, in order:
-   `"Market price oracle does not quote the stablecoin in collateral"`,
+   `"Market price oracle does not price the stablecoin/collateral pair"`,
    `"Market price oracle observation is dated in the future"`,
    `"Market price oracle observation is stale"`, `"Market price oracle reports zero price"`.
    Then the controller tick of §6.4 re-anchors `redemption`, and the engine emits

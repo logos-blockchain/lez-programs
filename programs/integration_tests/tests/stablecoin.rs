@@ -1277,7 +1277,10 @@ fn launches_before_the_market_price_oracle_exists() {
     assert_price_account_missing(&world, &result);
     assert_eq!(engine(&world).redemption, redemption_before);
 
-    publish_price(&mut world, 2 * ORACLE_ONE);
+    // The feed comes online with collateral as its base after the engine bound its address.
+    let collateral = world.collateral_definition;
+    let stablecoin = definition_id(&world);
+    publish_price_for_pair(&mut world, ORACLE_ONE / 2, collateral, stablecoin);
     update_redemption_rate(&mut world).expect("the update succeeds");
     assert_eq!(engine(&world).redemption.last_updated_at, T0 + 2_000);
     tick(&mut world.state, T0 + 3_000);
