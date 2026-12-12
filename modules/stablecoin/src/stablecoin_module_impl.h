@@ -43,10 +43,10 @@ public:
     /// Accrue fees at the engine. The wallet signs for the fee payer.
     LogosMap accrueStabilityFee(const std::string& caller_id, const std::string& fee_payer_id);
 
-    /// Apply a ready controller update using the bound price actor.
+    /// Request a controller update using the bound price actor's on-chain reply.
     LogosMap updateRedemptionRate(const std::string& caller_id, const std::string& fee_payer_id);
 
-    /// Accrue fees and consult the bound oracle when a price is available.
+    /// Accrue fees and consult the bound oracle when its actor is available.
     LogosMap refreshGlobals(const std::string& caller_id, const std::string& fee_payer_id);
 
     /// Create the engine and token actors with the program account as signer.
@@ -103,7 +103,7 @@ public:
 private:
     using Operation = char* (*)(const char*);
     enum class Read {
-        Engine, Position, Vault, CollateralHolding, StablecoinHolding,
+        Engine, Position, WithdrawalTransfer, CollateralHolding, StablecoinHolding,
         StablecoinDefinition, CollateralDefinition, ConfiguredOracle, InitialOracle,
         ReplacementOracle, Clock
     };

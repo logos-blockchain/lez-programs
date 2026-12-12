@@ -1,25 +1,34 @@
-use lee_core::account::Actor;
+use std::num::NonZeroU128;
+
+use lee_core::account::{AccountId, Actor};
 use serde_json::{json, Value};
 use stablecoin_core::{
     bound_redemption_price,
-    math::{compute_current_redemption_price_wide, oracle_price_to_fixed_point},
-    run_controller_tick, INTEGRAL_CLAMP, RATE_DELTA_CLAMP,
+    math::{
+        compute_current_redemption_price_wide, inverse_oracle_price_to_fixed_point,
+        oracle_price_to_fixed_point,
+    },
+    run_controller_tick, ProtocolParameters, INTEGRAL_CLAMP, RATE_DELTA_CLAMP,
 };
-use twap_oracle_core::{OraclePrice, OracleState};
+use twap_oracle_core::OracleState;
 
 use super::{
-    decode::engine, parse_stablecoin_program_id, projection::clock_timestamp,
+    decode::engine, parse_stablecoin_program_id as parse_program_id, projection::clock_timestamp,
     RedemptionRateUpdateQuoteRequest, StablecoinApiError, StablecoinResult,
 };
 
 pub fn redemption_rate_update_quote(request: RedemptionRateUpdateQuoteRequest) -> StablecoinResult {
-    let stablecoin_program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
+    let stablecoin_program_id = parse_program_id(&request.stablecoin_program_id)?;
     let stablecoin_core::Engine {
         parameters,
         redemption,
         ..
     } = engine(stablecoin_program_id, &request.engine)?;
-    let oracle = usable_market_price_oracle(&request.market_price_oracle, &parameters)?;
+    let oracle = MarketPriceOracle::bound(
+        &request.market_price_oracle,
+        &parameters,
+        request.twap_oracle_program_id.as_deref(),
+    )?;
     let now = clock_timestamp(&request.clock)?;
 
     let elapsed_milliseconds = now.saturating_sub(redemption.last_updated_at);
@@ -32,17 +41,23 @@ pub fn redemption_rate_update_quote(request: RedemptionRateUpdateQuoteRequest) -
     ));
 
     let mut errors = Vec::new();
-    match &oracle {
-        // The bound oracle has no usable observation yet (spec §3.2): the
-        // controller waits, exactly as the program's update panics.
-        None => errors.push(blocker("oracle_unavailable", json!({}))),
-        Some(oracle) => {
-            match now.checked_sub(oracle.timestamp) {
+    let mut warnings = Vec::new();
+    let market_price = match oracle {
+        MarketPriceOracle::Absent | MarketPriceOracle::WrongPair | MarketPriceOracle::NonPrice => {
+            errors.push(blocker("oracle_unavailable", json!({})));
+            None
+        }
+        MarketPriceOracle::Opaque => {
+            warnings.push(json!({"code": "oracle_quote_unavailable"}));
+            None
+        }
+        MarketPriceOracle::Price { price, timestamp } => {
+            match now.checked_sub(timestamp) {
                 None => errors.push(blocker(
                     "oracle_future",
                     json!({
                         "clockTimestamp": now.to_string(),
-                        "oracleTimestamp": oracle.timestamp.to_string(),
+                        "oracleTimestamp": timestamp.to_string(),
                     }),
                 )),
                 Some(age) if age > parameters.maximum_oracle_price_age_milliseconds => {
@@ -57,11 +72,12 @@ pub fn redemption_rate_update_quote(request: RedemptionRateUpdateQuoteRequest) -
                 }
                 Some(_) => {}
             }
-            if oracle.price == 0 {
+            if price == 0 {
                 errors.push(blocker("oracle_price_zero", json!({"marketPrice": "0"})));
             }
+            Some(price)
         }
-    }
+    };
     if elapsed_milliseconds < parameters.minimum_milliseconds_between_rate_updates {
         errors.push(blocker(
             "rate_update_too_soon",
@@ -74,12 +90,10 @@ pub fn redemption_rate_update_quote(request: RedemptionRateUpdateQuoteRequest) -
     }
 
     let can_submit = errors.is_empty();
-    // `can_submit` implies a usable oracle; there is no unusable-oracle path here.
-    let (next_rate, next_integral) = if let (true, Some(oracle)) = (can_submit, &oracle) {
-        // The oracle publishes Q64.64; the controller compares on the fixed-point scale.
+    let (next_rate, next_integral) = if let (true, Some(price)) = (can_submit, market_price) {
         let output = run_controller_tick(
             current_redemption_price,
-            oracle_price_to_fixed_point(oracle.price),
+            price,
             redemption.controller_integral_term,
             parameters.controller_proportional_gain,
             parameters.controller_integral_gain,
@@ -95,11 +109,13 @@ pub fn redemption_rate_update_quote(request: RedemptionRateUpdateQuoteRequest) -
 
     Ok(json!({
         "canSubmit": can_submit,
-        "code": if can_submit { "ready" } else { "blocked" },
+        "code": match (can_submit, market_price) {
+            (false, _) => "blocked",
+            (true, None) => "oracle_quote_unavailable",
+            (true, Some(_)) => "ready",
+        },
         "currentRedemptionPrice": current_redemption_price.to_string(),
-        "marketPrice": oracle.map_or(Value::Null, |oracle| {
-            Value::String(oracle_price_to_fixed_point(oracle.price).to_string())
-        }),
+        "marketPrice": market_price.map(|price| price.to_string()),
         "elapsedMilliseconds": elapsed_milliseconds.to_string(),
         "nextRedemptionRatePerMillisecond": next_rate,
         "nextControllerIntegralTerm": next_integral,
@@ -110,52 +126,91 @@ pub fn redemption_rate_update_quote(request: RedemptionRateUpdateQuoteRequest) -
             "rateDeltaMaximum": RATE_DELTA_CLAMP.to_string(),
         },
         "errors": errors,
-        "warnings": [],
+        "warnings": warnings,
     }))
 }
 
-/// The bound oracle's observation, or `None` when it has none the program would
-/// use — mirrors the program's `read_oracle`.
-///
-/// A read of a different account is still an error. An account that does not
-/// exist yet (bound before the market exists, spec §3.2), does not decode, or
-/// quotes another pair reads as `None`.
-pub(super) fn usable_market_price_oracle(
-    read: &crate::AccountRead,
-    parameters: &stablecoin_core::ProtocolParameters,
-) -> Result<Option<OraclePrice>, StablecoinApiError> {
-    let bytes = read.state(Actor::new(
-        parameters.market_price_oracle_id,
-        parameters.market_price_oracle_program_id,
-    ))?;
-    Ok(match borsh::from_slice(&bytes) {
-        Ok(OracleState::Price(price))
-            if price.base_asset == parameters.stablecoin_definition_id
-                && price.quote_asset == parameters.collateral_definition_id =>
-        {
-            Some(price)
+pub(super) enum MarketPriceOracle {
+    Absent,
+    WrongPair,
+    NonPrice,
+    // Custom producers can implement ReadPrice with their own storage format.
+    Opaque,
+    // Fixed-point collateral per stablecoin, in the controller's units.
+    Price { price: u128, timestamp: u64 },
+}
+
+impl MarketPriceOracle {
+    pub(super) fn bound(
+        read: &crate::AccountRead,
+        parameters: &ProtocolParameters,
+        twap_program_id: Option<&str>,
+    ) -> Result<Self, StablecoinApiError> {
+        Self::read(
+            read,
+            Actor::new(
+                parameters.market_price_oracle_id,
+                parameters.market_price_oracle_program_id,
+            ),
+            twap_program_id,
+            parameters.stablecoin_definition_id,
+            parameters.collateral_definition_id,
+        )
+    }
+
+    fn read(
+        read: &crate::AccountRead,
+        actor: Actor,
+        twap_program_id: Option<&str>,
+        stablecoin: AccountId,
+        collateral: AccountId,
+    ) -> Result<Self, StablecoinApiError> {
+        let twap_program = twap_program_id.map(parse_program_id).transpose()?;
+        let bytes = read.state(actor)?;
+        if bytes.is_empty() {
+            return Ok(Self::Absent);
         }
-        _ => None,
-    })
+        if Some(actor.program_account_id) != twap_program {
+            return Ok(Self::Opaque);
+        }
+        Ok(match borsh::from_slice(&bytes) {
+            Ok(OracleState::Price(quote)) => {
+                let pair = (quote.base_asset, quote.quote_asset);
+                let price = if pair == (stablecoin, collateral) {
+                    oracle_price_to_fixed_point(quote.price)
+                } else if pair == (collateral, stablecoin) {
+                    NonZeroU128::new(quote.price).map_or(0, inverse_oracle_price_to_fixed_point)
+                } else {
+                    return Ok(Self::WrongPair);
+                };
+                Self::Price {
+                    price,
+                    timestamp: quote.timestamp,
+                }
+            }
+            _ => Self::NonPrice,
+        })
+    }
+
+    pub(super) fn can_consult(&self) -> bool {
+        matches!(self, Self::Price { .. } | Self::Opaque)
+    }
 }
 
 /// An oracle may be bound before launch. Check an existing TWAP price against the intended pair.
 pub(super) fn check_oracle(
     read: &crate::AccountRead,
     actor: Actor,
-    base: lee_core::account::AccountId,
-    quote: lee_core::account::AccountId,
+    twap_program_id: Option<&str>,
+    stablecoin: AccountId,
+    collateral: AccountId,
 ) -> Result<(), StablecoinApiError> {
-    let bytes = read.state(actor)?;
-    if bytes.is_empty() {
-        return Ok(());
-    }
-    match borsh::from_slice(&bytes) {
-        Ok(OracleState::Price(price)) if price.base_asset == base && price.quote_asset == quote => {
+    match MarketPriceOracle::read(read, actor, twap_program_id, stablecoin, collateral)? {
+        MarketPriceOracle::WrongPair => Err(StablecoinApiError::new("oracle_asset_mismatch")),
+        MarketPriceOracle::NonPrice => Err(StablecoinApiError::new("invalid_market_price_oracle")),
+        MarketPriceOracle::Absent | MarketPriceOracle::Opaque | MarketPriceOracle::Price { .. } => {
             Ok(())
         }
-        Ok(OracleState::Price(_)) => Err(StablecoinApiError::new("oracle_asset_mismatch")),
-        _ => Err(StablecoinApiError::new("invalid_market_price_oracle")),
     }
 }
 
@@ -170,16 +225,21 @@ fn blocker(code: &'static str, details: Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use lee_core::account::AccountId;
     use stablecoin_core::{
         math::{FIXED_POINT_ONE, MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS},
         ProtocolParameters, RedemptionPriceState,
     };
+    use twap_oracle_core::OraclePrice;
 
     use super::*;
     use crate::{
         account::account_id_hex,
-        api::test_support::{clock, engine, engine_read, id, read, ORACLE, PROGRAM, TOKEN},
+        api::{
+            refresh_globals_plan,
+            test_support::{clock, engine, engine_read, id, read, ORACLE, PROGRAM, TOKEN},
+            update_redemption_rate_plan, RefreshGlobalsPlanRequest,
+            UpdateRedemptionRatePlanRequest,
+        },
         AccountRead,
     };
     fn parameters(oracle_id: AccountId) -> ProtocolParameters {
@@ -213,11 +273,27 @@ mod tests {
     }
 
     fn oracle(oracle_id: AccountId, price: u128, timestamp: u64) -> AccountRead {
-        read(
+        pair_oracle(
             Actor::new(oracle_id, ORACLE),
+            id(3),
+            id(4),
+            price,
+            timestamp,
+        )
+    }
+
+    fn pair_oracle(
+        actor: Actor,
+        base_asset: AccountId,
+        quote_asset: AccountId,
+        price: u128,
+        timestamp: u64,
+    ) -> AccountRead {
+        read(
+            actor,
             OracleState::Price(OraclePrice {
-                base_asset: id(3),
-                quote_asset: id(4),
+                base_asset,
+                quote_asset,
                 price,
                 timestamp,
                 source_id: id(10),
@@ -237,6 +313,7 @@ mod tests {
         e.redemption = redemption.clone();
         RedemptionRateUpdateQuoteRequest {
             stablecoin_program_id: account_id_hex(PROGRAM),
+            twap_oracle_program_id: Some(account_id_hex(ORACLE)),
             engine: engine_read(e),
             market_price_oracle: oracle.clone(),
             clock: clock(now),
@@ -244,6 +321,171 @@ mod tests {
     }
     fn value(request: RedemptionRateUpdateQuoteRequest) -> Value {
         redemption_rate_update_quote(request).expect("quote succeeds")
+    }
+
+    #[test]
+    fn reciprocal_prices_bind_and_produce_the_same_controller_update() {
+        let mut e = engine();
+        e.parameters.controller_proportional_gain = 2;
+        let params = &e.parameters;
+        let actor = Actor::new(params.market_price_oracle_id, ORACLE);
+        let stablecoin = params.stablecoin_definition_id;
+        let collateral = params.collateral_definition_id;
+        let now = e.redemption.last_updated_at + params.minimum_milliseconds_between_rate_updates;
+        let direct = pair_oracle(actor, stablecoin, collateral, 1 << 63, now);
+        let inverse = pair_oracle(actor, collateral, stablecoin, 2 << 64, now);
+        let twap_program_id = account_id_hex(ORACLE);
+        for observation in [&direct, &inverse] {
+            check_oracle(
+                observation,
+                actor,
+                Some(&twap_program_id),
+                stablecoin,
+                collateral,
+            )
+            .unwrap();
+        }
+        let direct_quote = value(request(params, &e.redemption, &direct, now));
+        let inverse_quote = value(request(params, &e.redemption, &inverse, now));
+        assert_eq!(inverse_quote, direct_quote);
+        assert_eq!(inverse_quote["canSubmit"], true);
+        assert_eq!(
+            inverse_quote["marketPrice"],
+            (FIXED_POINT_ONE / 2).to_string()
+        );
+        assert_eq!(
+            inverse_quote["nextRedemptionRatePerMillisecond"],
+            (FIXED_POINT_ONE + 1).to_string()
+        );
+
+        let zero = pair_oracle(actor, collateral, stablecoin, 0, now);
+        let zero_quote = value(request(params, &e.redemption, &zero, now));
+        assert_eq!(zero_quote["marketPrice"], "0");
+        assert_eq!(zero_quote["errors"][0]["code"], "oracle_price_zero");
+
+        for (base, quote) in [(stablecoin, id(9)), (id(9), collateral)] {
+            let other = pair_oracle(actor, base, quote, 1 << 64, now);
+            assert_eq!(
+                check_oracle(
+                    &other,
+                    actor,
+                    Some(&twap_program_id),
+                    stablecoin,
+                    collateral
+                )
+                .unwrap_err()
+                .code(),
+                "oracle_asset_mismatch"
+            );
+            let blocked = value(request(params, &e.redemption, &other, now));
+            assert_eq!(blocked["errors"][0]["code"], "oracle_unavailable");
+            assert!(blocked["marketPrice"].is_null());
+        }
+    }
+
+    #[test]
+    fn a_custom_producer_can_use_bytes_that_match_any_twap_layout() {
+        use twap_oracle_core::{CurrentTickState, PriceSource};
+
+        let e = engine();
+        let params = &e.parameters;
+        let actor = Actor::new(params.market_price_oracle_id, ORACLE);
+        let stablecoin = params.stablecoin_definition_id;
+        let collateral = params.collateral_definition_id;
+        let due = e.redemption.last_updated_at + params.minimum_milliseconds_between_rate_updates;
+        let other_program = account_id_hex(id(9));
+        let tick_state = OracleState::CurrentTick(CurrentTickState {
+            source: PriceSource::Key(id(8)),
+            tick: 0,
+            last_updated: due,
+            pending: None,
+        })
+        .encode();
+
+        for observation in [
+            pair_oracle(actor, stablecoin, collateral, 1 << 64, due),
+            pair_oracle(actor, id(8), collateral, 0, 0),
+            read(actor, tick_state),
+        ] {
+            for trusted in [None, Some(other_program.as_str())] {
+                check_oracle(&observation, actor, trusted, stablecoin, collateral).unwrap();
+                let mut req = request(params, &e.redemption, &observation, due);
+                req.twap_oracle_program_id = trusted.map(str::to_owned);
+                let quoted = value(req);
+                assert_eq!(quoted["canSubmit"], true);
+                assert_eq!(quoted["code"], "oracle_quote_unavailable");
+                assert!(quoted["marketPrice"].is_null());
+            }
+        }
+    }
+
+    #[test]
+    fn custom_storage_allows_an_on_chain_price_read_and_keeps_timing_checks() {
+        let e = engine();
+        let params = &e.parameters;
+        let actor = Actor::new(params.market_price_oracle_id, ORACLE);
+        let observation = read(actor, vec![0xfe, 2, 3]);
+        check_oracle(
+            &observation,
+            actor,
+            None,
+            params.stablecoin_definition_id,
+            params.collateral_definition_id,
+        )
+        .unwrap();
+
+        let due = e.redemption.last_updated_at + params.minimum_milliseconds_between_rate_updates;
+        for now in [due - 1, due] {
+            let mut req = request(params, &e.redemption, &observation, now);
+            req.twap_oracle_program_id = None;
+            let quoted = value(req.clone());
+            assert_eq!(quoted["canSubmit"], now == due);
+            assert_eq!(quoted["warnings"][0]["code"], "oracle_quote_unavailable");
+            assert_eq!(
+                quoted["currentRedemptionPrice"],
+                FIXED_POINT_ONE.to_string()
+            );
+            for key in [
+                "marketPrice",
+                "nextRedemptionRatePerMillisecond",
+                "nextControllerIntegralTerm",
+            ] {
+                assert!(quoted[key].is_null());
+            }
+            let plan = update_redemption_rate_plan(UpdateRedemptionRatePlanRequest {
+                stablecoin_program_id: req.stablecoin_program_id,
+                twap_oracle_program_id: req.twap_oracle_program_id,
+                engine: req.engine,
+                market_price_oracle: req.market_price_oracle,
+                clock: req.clock,
+            });
+            if now == due {
+                assert_eq!(quoted["code"], "oracle_quote_unavailable");
+                assert_eq!(quoted["errors"], json!([]));
+                assert_eq!(
+                    plan.unwrap()["message"],
+                    json!(borsh::to_vec(&stablecoin_core::Message::UpdateRedemptionRate).unwrap())
+                );
+            } else {
+                assert_eq!(quoted["code"], "blocked");
+                assert_eq!(quoted["errors"][0]["code"], "rate_update_too_soon");
+                assert_eq!(plan.unwrap_err().code(), "rate_update_too_soon");
+            }
+        }
+        let plan = refresh_globals_plan(RefreshGlobalsPlanRequest {
+            stablecoin_program_id: account_id_hex(PROGRAM),
+            twap_oracle_program_id: None,
+            engine: engine_read(e),
+            market_price_oracle: observation,
+        })
+        .unwrap();
+        assert_eq!(
+            plan["message"],
+            json!(borsh::to_vec(&stablecoin_core::Message::RefreshGlobals {
+                consult_oracle: true
+            })
+            .unwrap())
+        );
     }
 
     #[test]

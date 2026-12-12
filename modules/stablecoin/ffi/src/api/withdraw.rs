@@ -32,20 +32,34 @@ pub fn withdraw_collateral_plan(request: WithdrawCollateralPlanRequest) -> Stabl
     if parameters.is_frozen && position.normalized_debt_amount != 0 {
         return Err(StablecoinApiError::new("protocol_frozen"));
     }
+    let mut plan = Plan::new(owner, program_id, true);
+    plan.engine(program_id);
+    let message = Message::WithdrawCollateral {
+        to: destination_id,
+        amount,
+    };
+    if amount == 0 {
+        return plan.message(message);
+    }
+
     let token = parameters.token_program_id;
     let vault = Actor::new(compute_position_vault_pda(program_id, owner), token);
     let destination = Actor::new(destination_id, token);
-    if amount != 0 && destination == vault {
+    if destination == vault {
         return Err(StablecoinApiError::new("invalid_user_collateral_holding"));
     }
+    let missing_read = || StablecoinApiError::new("bad_request");
     let vault_balance = holding_balance(
-        &request.vault,
+        request.vault.as_ref().ok_or_else(missing_read)?,
         vault,
         parameters.collateral_definition_id,
         "invalid_position_vault",
     )?;
     let destination_balance = holding_balance(
-        &request.user_collateral_holding,
+        request
+            .user_collateral_holding
+            .as_ref()
+            .ok_or_else(missing_read)?,
         destination,
         parameters.collateral_definition_id,
         "invalid_user_collateral_holding",
@@ -60,8 +74,8 @@ pub fn withdraw_collateral_plan(request: WithdrawCollateralPlanRequest) -> Stabl
     destination_balance
         .checked_add(amount)
         .ok_or_else(|| StablecoinApiError::new("collateral_amount_overflow"))?;
-    if amount != 0 && position.normalized_debt_amount != 0 {
-        let now = clock_timestamp(&request.clock)?;
+    if position.normalized_debt_amount != 0 {
+        let now = clock_timestamp(request.clock.as_ref().ok_or_else(missing_read)?)?;
         let price = compute_current_redemption_price_wide(
             redemption.redemption_price_at_last_update,
             redemption.redemption_rate_per_millisecond,
@@ -88,16 +102,94 @@ pub fn withdraw_collateral_plan(request: WithdrawCollateralPlanRequest) -> Stabl
         {
             return Err(StablecoinApiError::new("position_undercollateralized"));
         }
-    }
-    let mut plan = Plan::new(owner, program_id, true);
-    plan.engine(program_id);
-    if amount != 0 && position.normalized_debt_amount != 0 {
         plan.add(clock_actor(), false);
     }
     plan.add(vault, false);
     plan.add(destination, false);
-    plan.message(Message::WithdrawCollateral {
-        to: destination_id,
-        amount,
-    })
+    plan.message(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use stablecoin_core::{compute_engine_pda, Position, StablecoinState};
+
+    use super::*;
+    use crate::{
+        account::account_id_hex,
+        api::test_support::{engine, engine_read, id, read, PROGRAM, TOKEN},
+    };
+
+    fn request(frozen: bool, debt: u128) -> WithdrawCollateralPlanRequest {
+        let owner = id(7);
+        let mut engine = engine();
+        engine.parameters.is_frozen = frozen;
+        let position = Position {
+            token_program_id: TOKEN,
+            collateral_definition_id: engine.parameters.collateral_definition_id,
+            collateral_amount: 10,
+            normalized_debt_amount: debt,
+            pending_burn: None,
+        };
+        WithdrawCollateralPlanRequest {
+            stablecoin_program_id: account_id_hex(PROGRAM),
+            owner_id: account_id_hex(owner),
+            position_nonce: (),
+            amount: json!("0"),
+            user_collateral_holding_id: account_id_hex(id(8)),
+            position: read(
+                Actor::new(owner, PROGRAM),
+                StablecoinState::Position(position).encode(),
+            ),
+            engine: engine_read(engine),
+            vault: None,
+            user_collateral_holding: None,
+            clock: None,
+        }
+    }
+
+    #[test]
+    fn zero_withdrawal_only_mentions_owner_and_engine() {
+        let owner = id(7);
+        let vault = compute_position_vault_pda(PROGRAM, owner);
+        let mut request = request(false, 1);
+        request.user_collateral_holding_id = account_id_hex(vault);
+        request.vault = Some(read(Actor::new(vault, TOKEN), vec![0xff]));
+        let plan = withdraw_collateral_plan(request).unwrap();
+        assert_eq!(
+            plan["accountIds"],
+            json!([
+                account_id_hex(owner),
+                account_id_hex(compute_engine_pda(PROGRAM))
+            ])
+        );
+        assert_eq!(plan["signingRequirements"], json!([true, false]));
+        assert_eq!(
+            plan["message"],
+            json!(borsh::to_vec(&Message::WithdrawCollateral {
+                to: vault,
+                amount: 0
+            })
+            .unwrap())
+        );
+    }
+
+    #[test]
+    fn zero_withdrawal_still_requires_an_owner_position_and_engine_approval() {
+        assert!(withdraw_collateral_plan(request(true, 0)).is_ok());
+        assert_eq!(
+            withdraw_collateral_plan(request(true, 1))
+                .unwrap_err()
+                .code(),
+            "protocol_frozen"
+        );
+        let mut missing_position = request(false, 0);
+        missing_position.position = read(Actor::new(id(7), PROGRAM), vec![]);
+        assert_eq!(
+            withdraw_collateral_plan(missing_position)
+                .unwrap_err()
+                .code(),
+            "position_not_found"
+        );
+    }
 }

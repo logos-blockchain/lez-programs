@@ -104,6 +104,7 @@ fn global(world: &World) -> Value {
     json!({
         "stablecoinProgramId": id(world.stablecoin), "engine": read(world, engine_id(world)),
         "clock": read(world, clock_actor().account_id), "marketPriceOracle": read(world, price_account_id(world)),
+        "twapOracleProgramId": id(world.oracle),
         "adminId": id(account(&world.admin)), "freezeAuthorityId": id(account(&world.freeze_authority))
     })
 }
@@ -360,5 +361,122 @@ fn discovery_verifies_the_binary_against_the_deployed_loader_actor() {
             .expect_err("different program")
             .code(),
         "program_binary_mismatch"
+    );
+}
+
+#[test]
+fn opaque_oracle_setter_and_keeper_plans_settle() {
+    check_custom_oracle(0xff, false);
+}
+
+#[test]
+fn custom_oracle_with_twap_shaped_storage_uses_its_live_reply() {
+    // This storage version coincides with TWAP's Price discriminant.
+    check_custom_oracle(2, true);
+}
+
+fn check_custom_oracle(version: u8, collides: bool) {
+    let mut world = world();
+    initialize(&mut world);
+    let source = source_actor();
+    let price = twap_oracle_core::OraclePrice {
+        base_asset: definition_id(&world),
+        quote_asset: world.collateral_definition,
+        price: 2 * ORACLE_ONE,
+        timestamp: T0,
+        source_id: source.account_id,
+        confidence_interval: 0,
+    };
+    publish_opaque_price(&mut world, version, price);
+    let account = world.state.get_account_by_id(source.account_id);
+    let storage = account.data.actor_state(source.program_account_id);
+    let decoded = borsh::from_slice::<twap_oracle_core::OracleState>(storage);
+    if collides {
+        let twap_oracle_core::OracleState::Price(false_price) = decoded.expect("valid TWAP bytes")
+        else {
+            panic!("expected a TWAP price");
+        };
+        assert_ne!(false_price.base_asset, definition_id(&world));
+        assert_ne!(false_price.base_asset, world.collateral_definition);
+    } else {
+        assert!(decoded.is_err());
+    }
+    let mut setter = global(&world);
+    add_fields(
+        &mut setter,
+        json!({
+            "newOracleId": id(source.account_id), "newOracleProgramId": id(source.program_account_id),
+            "newOracle": read(&world, source.account_id)
+        }),
+    );
+    let admin = world.admin.clone();
+    let setter = plan(api::set_market_price_oracle_plan, setter).expect("bind opaque producer");
+    execute(&mut world, setter, &[&admin]);
+    let parameters = engine(&world).parameters;
+    assert_eq!(parameters.market_price_oracle_id, source.account_id);
+    assert_eq!(
+        parameters.market_price_oracle_program_id,
+        source.program_account_id
+    );
+
+    let keeper = |world: &World| {
+        let mut request = global(world);
+        add_fields(
+            &mut request,
+            json!({"marketPriceOracle": read(world, source.account_id)}),
+        );
+        request
+    };
+    tick(&mut world.state, T0 + 1_000);
+    let quote = plan(api::redemption_rate_update_quote, keeper(&world)).expect("opaque quote");
+    assert_eq!(quote.get("canSubmit"), Some(&Value::Bool(true)));
+    assert_eq!(quote.get("marketPrice"), Some(&Value::Null));
+    assert_eq!(
+        quote.pointer("/warnings/0/code").and_then(Value::as_str),
+        Some("oracle_quote_unavailable")
+    );
+    let strict = plan(api::update_redemption_rate_plan, keeper(&world)).expect("strict plan");
+    execute(&mut world, strict, &[]);
+    assert_eq!(engine(&world).redemption.last_updated_at, T0 + 1_000);
+
+    tick(&mut world.state, T0 + 2_000);
+    let refresh = plan(api::refresh_globals_plan, keeper(&world)).expect("refresh plan");
+    execute(&mut world, refresh, &[]);
+    let updated = engine(&world);
+    assert_eq!(updated.redemption.last_updated_at, T0 + 2_000);
+    assert_eq!(updated.fee.last_accrued_at, T0 + 2_000);
+}
+
+#[test]
+fn reciprocal_twap_quote_matches_the_guest_update() {
+    use std::num::NonZeroU128;
+
+    use stablecoin_core::math::inverse_oracle_price_to_fixed_point;
+
+    let mut world = world();
+    initialize(&mut world);
+    tick(&mut world.state, T0 + 1_000);
+    let collateral = world.collateral_definition;
+    let stablecoin = definition_id(&world);
+    publish_price_for_pair(&mut world, ORACLE_ONE / 2, collateral, stablecoin);
+    let quote = plan(api::redemption_rate_update_quote, global(&world)).expect("reciprocal quote");
+    let published = NonZeroU128::new(oracle_price(&world).price).expect("nonzero published price");
+    assert_eq!(
+        quote.get("marketPrice"),
+        Some(&json!(
+            inverse_oracle_price_to_fixed_point(published).to_string()
+        ))
+    );
+    let strict = plan(api::update_redemption_rate_plan, global(&world)).expect("strict plan");
+    execute(&mut world, strict, &[]);
+    let updated = engine(&world).redemption;
+    assert_eq!(updated.last_updated_at, T0 + 1_000);
+    assert_eq!(
+        quote.get("nextRedemptionRatePerMillisecond"),
+        Some(&json!(updated.redemption_rate_per_millisecond.to_string()))
+    );
+    assert_eq!(
+        quote.get("nextControllerIntegralTerm"),
+        Some(&json!(updated.controller_integral_term.to_string()))
     );
 }
