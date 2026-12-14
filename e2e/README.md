@@ -28,6 +28,7 @@ suite, `<program>-module`, drives a Logos core module and `lez_core` through a h
 | `nft-private` | private holdings, prints and sealed transfers, a copy waiting for its holder, a recipient in a second wallet |
 | `token_mint_authority` | faucet claims into existing and fresh holdings, cooldown, refusals |
 | `token_mint_authority-private` | faucet claims by private claimants |
+| `token-module` | `token_module`: create, initialize, transfer, burn, mint, the mint authority (also minting into its own holding), revocation; refusals before sending and in simulation |
 | `nft-module` | `nft_module`: create, initialize, print, transfer, burn; refusals before sending and in simulation |
 
 ## Versions

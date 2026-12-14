@@ -2405,6 +2405,7 @@ dependencies = [
  "token-methods",
  "token-mint-authority-methods",
  "token_core",
+ "token_ffi",
  "token_mint_authority_core",
  "twap-oracle-methods",
  "twap_oracle_core",
@@ -4608,6 +4609,21 @@ dependencies = [
  "risc0-zkvm",
  "serde",
  "spel-attrs",
+]
+
+[[package]]
+name = "token_ffi"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "cbindgen",
+ "hex",
+ "lee_core",
+ "risc0-binfmt",
+ "risc0-zkvm",
+ "serde",
+ "serde_json",
+ "token_core",
 ]
 
 [[package]]

@@ -14,6 +14,10 @@ name = "token"
 path = "tests/token.rs"
 
 [[test]]
+name = "token_ffi"
+path = "tests/token_ffi.rs"
+
+[[test]]
 name = "token_private"
 path = "tests/token_private.rs"
 
@@ -62,6 +66,7 @@ borsh = { workspace = true }
 lee = { workspace = true }
 lee_core = { workspace = true, features = ["host", "test_utils"] }
 token_core = { workspace = true }
+token_ffi = { path = "../../modules/token/ffi" }
 nft_ffi = { path = "../../modules/nft/ffi" }
 token-methods = { path = "../token/methods" }
 nft_core = { workspace = true }

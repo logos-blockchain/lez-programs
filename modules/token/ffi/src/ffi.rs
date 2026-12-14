@@ -6,10 +6,9 @@ use std::{
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::api::{
-    self, BurnPlanRequest, CreateFungiblePlanRequest, CreateFungibleWithMetadataPlanRequest,
-    CreateNonFungiblePlanRequest, DecodeAccountRequest, DecodeDefinitionRequest,
-    DecodeHoldingRequest, DecodeMetadataRequest, InitializeHoldingPlanRequest, MintPlanRequest,
-    MintWithAuthorityPlanRequest, PrintNftPlanRequest, ProgramIdRequest, SetAuthorityPlanRequest,
+    self, BurnPlanRequest, CreateFungiblePlanRequest, DecodeAccountRequest,
+    DecodeDefinitionRequest, DecodeHoldingRequest, InitializeHoldingPlanRequest, MintPlanRequest,
+    MintWithAuthorityPlanRequest, ProgramIdRequest, SetAuthorityPlanRequest,
     SetAuthorityWithAuthorityPlanRequest, TokenResult, TransferPlanRequest,
 };
 
@@ -115,14 +114,6 @@ pub unsafe extern "C" fn token_decode_holding(request_json: *const c_char) -> *m
 #[unsafe(no_mangle)]
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
-pub unsafe extern "C" fn token_decode_metadata(request_json: *const c_char) -> *mut c_char {
-    // SAFETY: Forwarded from this function's caller contract.
-    unsafe { call::<DecodeMetadataRequest>(request_json, api::decode_metadata) }
-}
-
-#[unsafe(no_mangle)]
-/// # Safety
-/// `request_json` must be null or point to a live NUL-terminated byte string.
 pub unsafe extern "C" fn token_decode_account(request_json: *const c_char) -> *mut c_char {
     // SAFETY: Forwarded from this function's caller contract.
     unsafe { call::<DecodeAccountRequest>(request_json, api::decode_account) }
@@ -131,34 +122,17 @@ pub unsafe extern "C" fn token_decode_account(request_json: *const c_char) -> *m
 #[unsafe(no_mangle)]
 /// # Safety
 /// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn token_account_status(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<DecodeAccountRequest>(request_json, api::account_status) }
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
 pub unsafe extern "C" fn token_create_fungible_plan(request_json: *const c_char) -> *mut c_char {
     // SAFETY: Forwarded from this function's caller contract.
     unsafe { call::<CreateFungiblePlanRequest>(request_json, api::create_fungible_plan) }
-}
-
-#[unsafe(no_mangle)]
-/// # Safety
-/// `request_json` must be null or point to a live NUL-terminated byte string.
-pub unsafe extern "C" fn token_create_fungible_with_metadata_plan(
-    request_json: *const c_char,
-) -> *mut c_char {
-    // SAFETY: Forwarded from this function's caller contract.
-    unsafe {
-        call::<CreateFungibleWithMetadataPlanRequest>(
-            request_json,
-            api::create_fungible_with_metadata_plan,
-        )
-    }
-}
-
-#[unsafe(no_mangle)]
-/// # Safety
-/// `request_json` must be null or point to a live NUL-terminated byte string.
-pub unsafe extern "C" fn token_create_non_fungible_plan(
-    request_json: *const c_char,
-) -> *mut c_char {
-    // SAFETY: Forwarded from this function's caller contract.
-    unsafe { call::<CreateNonFungiblePlanRequest>(request_json, api::create_non_fungible_plan) }
 }
 
 #[unsafe(no_mangle)]
@@ -226,14 +200,6 @@ pub unsafe extern "C" fn token_set_authority_with_authority_plan(
     }
 }
 
-#[unsafe(no_mangle)]
-/// # Safety
-/// `request_json` must be null or point to a live NUL-terminated byte string.
-pub unsafe extern "C" fn token_print_nft_plan(request_json: *const c_char) -> *mut c_char {
-    // SAFETY: Forwarded from this function's caller contract.
-    unsafe { call::<PrintNftPlanRequest>(request_json, api::print_nft_plan) }
-}
-
 /// Releases a string returned by a `token_*` operation.
 ///
 /// # Safety
@@ -291,6 +257,28 @@ mod tests {
         let response = unsafe { token_program_id(std::ptr::null()) };
         // SAFETY: response was returned by token_program_id and remains live.
         unsafe { assert_failure_response(response, "bad_request") };
+    }
+
+    #[test]
+    fn malformed_authority_through_the_c_abi_is_invalid_authority() {
+        let definition = "11".repeat(32);
+        for authority in ["not-an-id", &"22".repeat(31), &"00".repeat(32)] {
+            let request = serde_json::json!({
+                "tokenProgramId": "33".repeat(32),
+                "definitionId": definition,
+                "holdingId": "44".repeat(32),
+                "authorityId": authority,
+                "amountRaw": "1",
+            });
+            let request = match CString::new(request.to_string()) {
+                Ok(value) => value,
+                Err(error) => panic!("{error}"),
+            };
+            // SAFETY: request is a live NUL-terminated CString for this call.
+            let response = unsafe { token_mint_with_authority_plan(request.as_ptr()) };
+            // SAFETY: response was returned by token_mint_with_authority_plan and remains live.
+            unsafe { assert_failure_response(response, "invalid_authority") };
+        }
     }
 
     #[test]

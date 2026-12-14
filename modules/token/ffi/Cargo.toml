@@ -9,7 +9,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 hex = "0.4"
 lee_core = { workspace = true }
-risc0-binfmt = { version = "=3.0.4", default-features = false }
+risc0-binfmt = { version = "=3.0.6", default-features = false }
 borsh = { workspace = true }
 risc0-zkvm = { workspace = true }
 serde = { workspace = true }

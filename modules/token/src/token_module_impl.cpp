@@ -1,6 +1,7 @@
 #include "token_module_impl.h"
-#include "token_instruction_words.h"
+#include "token_account_read.h"
 #include "token_program_binary.h"
+#include "token_transaction.h"
 
 #include <algorithm>
 #include <cctype>
@@ -55,11 +56,6 @@ bool isHexLength(const std::string& value, std::size_t length) {
     return std::all_of(value.begin(), value.end(), [](char c) { return hexValue(c) >= 0; });
 }
 
-bool isEvenHex(const std::string& value) {
-    return value.size() % 2 == 0
-        && std::all_of(value.begin(), value.end(), [](char c) { return hexValue(c) >= 0; });
-}
-
 std::string lowercase(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
@@ -78,20 +74,6 @@ std::string trim(const std::string& value) {
 bool isZeroId(const std::string& value) {
     return value.size() == 64
         && std::all_of(value.begin(), value.end(), [](char c) { return c == '0'; });
-}
-
-bool isAllZero(const std::string& value) {
-    return !value.empty()
-        && std::all_of(value.begin(), value.end(), [](char c) { return c == '0'; });
-}
-
-bool isDefaultPublicAccount(const std::string& owner,
-                            const std::string& balance,
-                            const std::string& nonce,
-                            const std::string& data) {
-    // The execution-zone read API represents an absent public account with
-    // Account::default(): zero owner, balance, and nonce, with no data.
-    return isZeroId(owner) && isAllZero(balance) && isAllZero(nonce) && data.empty();
 }
 
 std::string jsonString(const json& object, const char* key) {
@@ -169,12 +151,13 @@ bool isStableError(const std::string& error) {
         "bad_amount",
         "invalid_account_id",
         "invalid_authority",
-        "invalid_metadata_standard",
+        "invalid_name",
+        "duplicate_account_id",
         "account_read_failed",
         "token_program_mismatch",
+        "invalid_account_data",
         "invalid_definition_data",
         "invalid_holding_data",
-        "invalid_metadata_data",
         "backend_error",
     };
     return stable.find(error) != stable.end();
@@ -207,9 +190,9 @@ nlohmann::json TokenModuleImpl::tokenProgramInfo() {
                 {"imageIdHex", imageIdHex_}};
     }
 
-    // Since LEZ v0.2.5 a program lives at the account its `program_loader` header was
-    // deployed to, chosen at deploy time. Only TOKEN_PROGRAM_ID can name it; the binary
-    // yields an ImageID, which identifies bytecode, not an address.
+    // A program lives at the account its `program_loader` header was deployed to,
+    // chosen at deploy time. Only TOKEN_PROGRAM_ID can name it; the binary yields an
+    // ImageID, which identifies bytecode, not an address.
     const std::string configured_program = loadTokenProgramId();
     const char* binary_path = std::getenv(TOKEN_PROGRAM_BIN_ENV);
     const bool binary_configured = binary_path != nullptr && *binary_path != '\0';
@@ -242,12 +225,14 @@ nlohmann::json TokenModuleImpl::tokenProgramInfo() {
 
         const json header = readPublicAccount(program_id_hex);
         const auto account = header.find("account");
-        const std::string header_data = jsonString(header, "status") == "ok"
-                && account != header.end() && account->is_object()
-            ? jsonString(*account, "data")
+        const std::string loader_state = jsonString(header, "status") == "ok"
+                && account != header.end()
+            ? token_module::detail::actorStateHex(*account,
+                                                  token_module::detail::PROGRAM_LOADER_ID_HEX)
             : std::string();
-        if (!token_module::detail::binaryMatchesProgramHeader(image_id_hex, header_data)) {
-            TOKEN_TRACE("TOKEN_PROGRAM_BIN is not the bytecode deployed at TOKEN_PROGRAM_ID");
+        if (!token_module::detail::binaryMatchesProgramHeader(image_id_hex, loader_state)) {
+            TOKEN_TRACE("TOKEN_PROGRAM_BIN is not the bytecode deployed at TOKEN_PROGRAM_ID, "
+                        "or its header is mutable");
             return json();
         }
     }
@@ -290,33 +275,17 @@ nlohmann::json TokenModuleImpl::readPublicAccount(const std::string& account_id)
         read["status"] = "backend_error";
         return read;
     }
+    // lez_core returns nothing for an account the sequencer doesn't know, and also
+    // when the read fails; an account nobody has used yet is the common case.
     if (raw.empty()) return read;
 
-    const json account = json::parse(raw, nullptr, false);
-    if (!account.is_object()) {
+    json account;
+    if (!token_module::detail::parseLezAccount(raw, account)) {
         read["status"] = "backend_error";
         return read;
     }
-
-    std::string owner = lowercase(jsonString(account, "program_owner"));
-    std::string balance = lowercase(jsonString(account, "balance"));
-    std::string nonce = lowercase(jsonString(account, "nonce"));
-    std::string data = lowercase(jsonString(account, "data"));
-    if (!isHexLength(owner, 64) || !isHexLength(balance, 32)
-        || !isHexLength(nonce, 32) || !isEvenHex(data)) {
-        read["status"] = "backend_error";
-        return read;
-    }
-
-    if (isDefaultPublicAccount(owner, balance, nonce, data)) return read;
-
     read["status"] = "ok";
-    read["account"] = {
-        {"program_owner", std::move(owner)},
-        {"balance", std::move(balance)},
-        {"nonce", std::move(nonce)},
-        {"data", std::move(data)},
-    };
+    read["account"] = std::move(account);
     return read;
 }
 
@@ -342,51 +311,71 @@ nlohmann::json TokenModuleImpl::walletAccountIds() {
     return json(unique);
 }
 
-bool TokenModuleImpl::isFreshOwnedAccount(const std::string& account_id,
-                                          bool& fresh,
-                                          std::string& error) {
+bool TokenModuleImpl::tokenAccountStatus(const std::string& account_id,
+                                         nlohmann::json& status,
+                                         std::string& error) {
+    const json info = tokenProgramInfo();
+    if (!info.is_object()) {
+        error = "config_missing";
+        return false;
+    }
     const json read = readPublicAccount(account_id);
-    if (jsonString(read, "status") == "ok") {
-        const json info = tokenProgramInfo();
-        if (!info.is_object()) {
-            error = "config_missing";
-            return false;
-        }
-        const FfiResult decoded = callToken(token_decode_holding, {
-            {"tokenProgramId", info["programIdHex"]},
-            {"holding", read},
-        });
-        if (!decoded.ok) {
-            error = ffiError(decoded);
-            return false;
-        }
-        fresh = false;
+    const std::string read_status = jsonString(read, "status");
+    if (read_status == "not_found") {
+        status = {{"accountIdHex", account_id}, {"state", "empty"}};
         return true;
     }
-    if (jsonString(read, "status") != "not_found") {
+    if (read_status != "ok") {
         error = "backend_error";
         return false;
     }
+    const FfiResult result = callToken(token_account_status, {
+        {"tokenProgramId", info["programIdHex"]},
+        {"account", read},
+    });
+    if (!result.ok) {
+        error = ffiError(result);
+        return false;
+    }
+    status = result.value;
+    return true;
+}
 
+bool TokenModuleImpl::requireFreshOwnedAccount(const std::string& account_id,
+                                               std::string& error) {
+    json status;
+    if (!tokenAccountStatus(account_id, status, error)) return false;
+    if (jsonString(status, "state") != "empty") {
+        error = "account_not_empty";
+        return false;
+    }
+    // It signs, so the wallet must hold its key.
     const json wallet_ids = walletAccountIds();
     if (!wallet_ids.is_array()) {
         error = "backend_error";
         return false;
     }
     if (std::find(wallet_ids.begin(), wallet_ids.end(), json(account_id)) == wallet_ids.end()) {
-        error = "account_read_failed";
+        error = "account_not_owned";
         return false;
     }
-    fresh = true;
     return true;
 }
 
-bool TokenModuleImpl::requireFreshOwnedAccount(const std::string& account_id,
-                                               std::string& error) {
-    bool fresh = false;
-    if (!isFreshOwnedAccount(account_id, fresh, error)) return false;
-    if (!fresh) {
-        error = "account_read_failed";
+bool TokenModuleImpl::requireHoldingOf(const std::string& holding_id,
+                                       const std::string& definition_id,
+                                       std::string& error) {
+    json status;
+    if (!tokenAccountStatus(holding_id, status, error)) return false;
+    const std::string state = jsonString(status, "state");
+    if (state != "holding") {
+        // A never-used account isn't even admitted to the transaction, so this is
+        // the only place to say what's wrong.
+        error = "recipient_not_initialized";
+        return false;
+    }
+    if (lowercase(jsonString(status, "definitionIdHex")) != definition_id) {
+        error = "recipient_definition_mismatch";
         return false;
     }
     return true;
@@ -440,12 +429,6 @@ LogosMap TokenModuleImpl::inspectHolding(const std::string& holding_id) {
     });
 }
 
-LogosMap TokenModuleImpl::inspectMetadata(const std::string& metadata_id) {
-    return guarded([&]() {
-        return inspectAccount(metadata_id, token_decode_metadata, "metadata");
-    });
-}
-
 LogosMap TokenModuleImpl::walletTokenAccounts() {
     return guarded([&]() -> LogosMap {
         const json info = tokenProgramInfo();
@@ -464,12 +447,8 @@ LogosMap TokenModuleImpl::walletTokenAccounts() {
             // A failed read must not look like an account the wallet doesn't hold.
             if (read_status == "backend_error") return publicError("backend_error");
             if (read_status != "ok") continue;
-            const auto account = read.find("account");
-            if (account == read.end() || !account->is_object()
-                || lowercase(jsonString(*account, "program_owner")) != program_id) {
-                continue;
-            }
 
+            // Accounts without token state, or with state that doesn't decode, are skipped.
             const FfiResult decoded = callToken(token_decode_account, {
                 {"tokenProgramId", program_id},
                 {"account", read},
@@ -491,48 +470,32 @@ LogosMap TokenModuleImpl::walletTokenAccounts() {
 }
 
 LogosMap TokenModuleImpl::submitPlan(const nlohmann::json& plan,
+                                     const std::string& program_id_hex,
                                      const std::string& fee_payer_id) {
-    const auto account_ids_it = plan.find("accountIds");
-    const auto signers_it = plan.find("signingRequirements");
-    const auto instruction_it = plan.find("instruction");
-    const std::string program_id = lowercase(jsonString(plan, "programId"));
-    if (account_ids_it == plan.end() || signers_it == plan.end()
-        || instruction_it == plan.end() || !isHexLength(program_id, 64)) {
+    token_module::detail::TransactionPlan transaction;
+    if (!token_module::detail::parseTransactionPlan(plan, program_id_hex, transaction)) {
         return publicError("backend_error");
     }
 
-    const std::vector<std::string> account_ids =
-        account_ids_it->get<std::vector<std::string>>();
-    const std::vector<bool> signers = signers_it->get<std::vector<bool>>();
-    const std::vector<std::uint8_t> instruction =
-        token_module::detail::jsonInstructionLeBytes(*instruction_it);
-    if (account_ids.empty() || account_ids.size() != signers.size()
-        || instruction.empty()
-        || std::any_of(account_ids.begin(), account_ids.end(), [](const std::string& id) {
-            return !isHexLength(id, 64) || isZeroId(id);
-        })) {
-        return publicError("backend_error");
-    }
-
-    // LEZ v0.2.5 charges public transactions. The payer is always explicit: the
-    // wallet's own fallback picks among the signers, which are fresh, unfunded
-    // accounts in every create flow. It may be a signer or any other funded
-    // wallet account (which co-signs), but never a non-signing participant.
+    // Every public transaction is charged. The payer is always explicit: the wallet's
+    // own fallback picks among the signers, which are fresh, unfunded accounts in the
+    // create flow. It may be a signer or any other funded wallet account (which
+    // co-signs), but never a mention that doesn't sign.
     const std::string payer = normalizeAccountId(fee_payer_id);
-    if (payer.empty()) return publicError("invalid_fee_payer");
-    for (std::size_t i = 0; i < account_ids.size(); ++i) {
-        if (lowercase(account_ids[i]) == payer && !signers[i]) {
-            return publicError("invalid_fee_payer");
-        }
+    if (payer.empty() || !token_module::detail::payerAllowed(transaction, payer)) {
+        return publicError("invalid_fee_payer");
     }
 
     logos::CallError call_error;
     const std::string raw = modules().lez_core.send_generic_public_transaction(
-        account_ids,
-        signers,
-        instruction,
-        program_id,
+        transaction.accountIds,
+        transaction.rootMention,
+        transaction.signingRequirements,
+        transaction.message,
         payer,
+        transaction.actorPrograms,
+        std::string(),  // the wallet's default fee parameters
+        false,          // send, not a dry run
         &call_error);
     if (!call_error.ok()) {
         TOKEN_TRACE("lez_core submission transport failure: " << call_error.code);
@@ -544,7 +507,11 @@ LogosMap TokenModuleImpl::submitPlan(const nlohmann::json& plan,
     const std::string transaction_id = jsonString(reply, "tx_hash");
     if (success == reply.end() || !success->is_boolean() || !success->get<bool>()
         || transaction_id.empty()) {
-        return publicError("wallet_submission_failed");
+        // The wallet simulates first and refuses a send that would revert; lez_core
+        // reports why only as far as the wallet FFI does (often just an error code).
+        LogosMap result = publicError("transaction_refused");
+        result["reason"] = jsonString(reply, "error");
+        return result;
     }
 
     LogosMap result = publicOk();
@@ -573,10 +540,7 @@ LogosMap TokenModuleImpl::planAndSubmit(TokenOperation planner,
 
     const FfiResult result = callToken(planner, request);
     if (!result.ok) return publicError(ffiError(result));
-    if (lowercase(jsonString(result.value, "programId")) != configured_program) {
-        return publicError("backend_error");
-    }
-    return submitPlan(result.value, fee_payer_id);
+    return submitPlan(result.value, configured_program, fee_payer_id);
 }
 
 LogosMap TokenModuleImpl::createFungible(const std::string& definition_target_id,
@@ -608,84 +572,6 @@ LogosMap TokenModuleImpl::createFungible(const std::string& definition_target_id
     });
 }
 
-LogosMap TokenModuleImpl::createFungibleWithMetadata(
-    const std::string& definition_target_id,
-    const std::string& holding_target_id,
-    const std::string& metadata_target_id,
-    const std::string& name,
-    const nlohmann::json& total_supply_raw,
-    const std::string& mint_authority,
-    const std::string& metadata_standard,
-    const std::string& uri,
-    const std::string& creators,
-    const std::string& fee_payer_id) {
-    return guarded([&]() -> LogosMap {
-        const std::string definition = normalizeAccountId(definition_target_id);
-        const std::string holding = normalizeAccountId(holding_target_id);
-        const std::string metadata = normalizeAccountId(metadata_target_id);
-        if (definition.empty() || holding.empty() || metadata.empty()) {
-            return publicError("invalid_account_id");
-        }
-        std::string error;
-        if (!requireFreshOwnedAccount(definition, error)
-            || !requireFreshOwnedAccount(holding, error)
-            || !requireFreshOwnedAccount(metadata, error)) {
-            return publicError(error);
-        }
-        std::string authority;
-        if (!normalizeAuthority(mint_authority, authority)) {
-            return publicError("invalid_authority");
-        }
-        return planAndSubmit(token_create_fungible_with_metadata_plan, {
-            {"definitionTargetId", definition},
-            {"holdingTargetId", holding},
-            {"metadataTargetId", metadata},
-            {"name", name},
-            {"totalSupplyRaw", total_supply_raw},
-            {"mintAuthority", authority},
-            {"metadataStandard", metadata_standard},
-            {"uri", uri},
-            {"creators", creators},
-        }, fee_payer_id);
-    });
-}
-
-LogosMap TokenModuleImpl::createNonFungible(
-    const std::string& definition_target_id,
-    const std::string& master_holding_target_id,
-    const std::string& metadata_target_id,
-    const std::string& name,
-    const nlohmann::json& printable_supply_raw,
-    const std::string& metadata_standard,
-    const std::string& uri,
-    const std::string& creators,
-    const std::string& fee_payer_id) {
-    return guarded([&]() -> LogosMap {
-        const std::string definition = normalizeAccountId(definition_target_id);
-        const std::string master = normalizeAccountId(master_holding_target_id);
-        const std::string metadata = normalizeAccountId(metadata_target_id);
-        if (definition.empty() || master.empty() || metadata.empty()) {
-            return publicError("invalid_account_id");
-        }
-        std::string error;
-        if (!requireFreshOwnedAccount(definition, error)
-            || !requireFreshOwnedAccount(master, error)
-            || !requireFreshOwnedAccount(metadata, error)) {
-            return publicError(error);
-        }
-        return planAndSubmit(token_create_non_fungible_plan, {
-            {"definitionTargetId", definition},
-            {"masterHoldingTargetId", master},
-            {"metadataTargetId", metadata},
-            {"name", name},
-            {"printableSupplyRaw", printable_supply_raw},
-            {"metadataStandard", metadata_standard},
-            {"uri", uri},
-            {"creators", creators},
-        }, fee_payer_id);
-    });
-}
-
 LogosMap TokenModuleImpl::initializeHolding(const std::string& definition_id,
                                             const std::string& holding_target_id,
                                             const std::string& fee_payer_id) {
@@ -710,16 +596,20 @@ LogosMap TokenModuleImpl::transfer(const std::string& sender_holding_id,
         const std::string sender = normalizeAccountId(sender_holding_id);
         const std::string recipient = normalizeAccountId(recipient_holding_id);
         if (sender.empty() || recipient.empty()) return publicError("invalid_account_id");
-        bool recipient_fresh = false;
+
+        json sender_status;
         std::string error;
-        if (!isFreshOwnedAccount(recipient, recipient_fresh, error)) {
-            return publicError(error);
+        if (!tokenAccountStatus(sender, sender_status, error)) return publicError(error);
+        if (jsonString(sender_status, "state") != "holding") {
+            return publicError("invalid_holding_data");
         }
+        const std::string definition = lowercase(jsonString(sender_status, "definitionIdHex"));
+        if (!requireHoldingOf(recipient, definition, error)) return publicError(error);
+
         return planAndSubmit(token_transfer_plan, {
             {"senderHoldingId", sender},
             {"recipientHoldingId", recipient},
             {"amountRaw", amount_raw},
-            {"recipientIsFresh", recipient_fresh},
         }, fee_payer_id);
     });
 }
@@ -748,14 +638,12 @@ LogosMap TokenModuleImpl::mint(const std::string& definition_id,
         const std::string definition = normalizeAccountId(definition_id);
         const std::string holding = normalizeAccountId(holding_id);
         if (definition.empty() || holding.empty()) return publicError("invalid_account_id");
-        bool holding_fresh = false;
         std::string error;
-        if (!isFreshOwnedAccount(holding, holding_fresh, error)) return publicError(error);
+        if (!requireHoldingOf(holding, definition, error)) return publicError(error);
         return planAndSubmit(token_mint_plan, {
             {"definitionId", definition},
             {"holdingId", holding},
             {"amountRaw", amount_raw},
-            {"holdingIsFresh", holding_fresh},
         }, fee_payer_id);
     });
 }
@@ -771,15 +659,13 @@ LogosMap TokenModuleImpl::mintWithAuthority(const std::string& definition_id,
         const std::string authority = normalizeAccountId(authority_id);
         if (definition.empty() || holding.empty()) return publicError("invalid_account_id");
         if (authority.empty()) return publicError("invalid_authority");
-        bool holding_fresh = false;
         std::string error;
-        if (!isFreshOwnedAccount(holding, holding_fresh, error)) return publicError(error);
+        if (!requireHoldingOf(holding, definition, error)) return publicError(error);
         return planAndSubmit(token_mint_with_authority_plan, {
             {"definitionId", definition},
             {"holdingId", holding},
             {"authorityId", authority},
             {"amountRaw", amount_raw},
-            {"holdingIsFresh", holding_fresh},
         }, fee_payer_id);
     });
 }
@@ -819,22 +705,6 @@ LogosMap TokenModuleImpl::setAuthorityWithAuthority(
             {"definitionId", definition},
             {"authorityId", current_authority},
             {"newAuthority", next_authority},
-        }, fee_payer_id);
-    });
-}
-
-LogosMap TokenModuleImpl::printNft(const std::string& master_holding_id,
-                                   const std::string& printed_holding_target_id,
-                                   const std::string& fee_payer_id) {
-    return guarded([&]() -> LogosMap {
-        const std::string master = normalizeAccountId(master_holding_id);
-        const std::string printed = normalizeAccountId(printed_holding_target_id);
-        if (master.empty() || printed.empty()) return publicError("invalid_account_id");
-        std::string error;
-        if (!requireFreshOwnedAccount(printed, error)) return publicError(error);
-        return planAndSubmit(token_print_nft_plan, {
-            {"masterHoldingId", master},
-            {"printedHoldingTargetId", printed},
         }, fee_payer_id);
     });
 }

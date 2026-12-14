@@ -1,15 +1,14 @@
 use lee_core::account::AccountId;
 use risc0_binfmt::ProgramBinary;
 use serde_json::{json, Value};
-use token_core::{Instruction, MetadataStandard, NewTokenDefinition, NewTokenMetadata};
+use token_core::{Message, MAX_NAME_LEN};
 
 use super::{
     parse_token_program_id,
     request::{
-        BurnPlanRequest, CreateFungiblePlanRequest, CreateFungibleWithMetadataPlanRequest,
-        CreateNonFungiblePlanRequest, InitializeHoldingPlanRequest, MintPlanRequest,
-        MintWithAuthorityPlanRequest, PrintNftPlanRequest, ProgramIdRequest,
-        SetAuthorityPlanRequest, SetAuthorityWithAuthorityPlanRequest, TransferPlanRequest,
+        BurnPlanRequest, CreateFungiblePlanRequest, InitializeHoldingPlanRequest, MintPlanRequest,
+        MintWithAuthorityPlanRequest, ProgramIdRequest, SetAuthorityPlanRequest,
+        SetAuthorityWithAuthorityPlanRequest, TransferPlanRequest,
     },
     TokenApiError, TokenResult,
 };
@@ -17,15 +16,11 @@ use crate::account::{account_id_from_hex, account_id_hex};
 
 /// Computes a binary's ImageID.
 ///
-/// Since LEZ v0.2.5 this is **not** the program's address. A program is addressed by
-/// its deployed `ProgramHeader` account, and that account's id is chosen at deploy
-/// time -- `CreateHeader` writes the header into whatever undeployed account the
-/// deployer names. Use this to check that a binary matches a header's `image_id`
-/// field, not to work out where the program lives.
+/// This is **not** the program's address: a program is addressed by the `ProgramHeader`
+/// account it was deployed to. Use this to check that a binary matches a header's
+/// `image_id`, not to work out where the program lives.
 ///
-/// `imageIdBase58` is the same bytes as a base58 account id. That is the address a
-/// header *would* have if deployed at the image-id bijection address, which is a
-/// convention (the genesis/test harness uses it), not a guarantee.
+/// `imageIdBase58` is the same bytes as a base58 account id.
 pub fn program_id(request: ProgramIdRequest) -> TokenResult {
     let elf = hex::decode(&request.elf).map_err(|_| TokenApiError::new("bad_request"))?;
     let binary = ProgramBinary::decode(&elf).map_err(|_| TokenApiError::new("bad_request"))?;
@@ -33,213 +28,178 @@ pub fn program_id(request: ProgramIdRequest) -> TokenResult {
         .compute_image_id()
         .map_err(|_| TokenApiError::new("backend_error"))?
         .into();
-    let bijection_id = AccountId::from(image_id);
+    // The words little-endian, as the header stores `image_id`.
+    let mut bytes = [0_u8; 32];
+    for (chunk, word) in bytes.chunks_exact_mut(4).zip(image_id) {
+        chunk.copy_from_slice(&word.to_le_bytes());
+    }
+    let bijection_id = AccountId::new(bytes);
     Ok(json!({
         "imageId": hex::encode(bijection_id.into_value()),
         "imageIdBase58": bijection_id.to_string(),
     }))
 }
 
-pub fn create_fungible_plan(request: CreateFungiblePlanRequest) -> TokenResult {
-    let program_id = parse_token_program_id(&request.token_program_id)?;
-    let definition_target =
-        parse_account_id(&request.definition_target_id, "definition target id")?;
-    let holding_target = parse_account_id(&request.holding_target_id, "holding target id")?;
-    let total_supply = parse_amount(&request.total_supply_raw)?;
-    let mint_authority = parse_authority_sentinel(&request.mint_authority, definition_target)?;
-    let instruction = Instruction::NewFungibleDefinition {
-        name: request.name,
-        total_supply,
-        mint_authority,
-    };
-    plan_response(
-        program_id,
-        [definition_target, holding_target],
-        [true, true],
-        instruction,
-    )
+/// One account the transaction names, and whether it signs.
+struct Mention {
+    id: AccountId,
+    signs: bool,
 }
 
-pub fn create_fungible_with_metadata_plan(
-    request: CreateFungibleWithMetadataPlanRequest,
-) -> TokenResult {
+const fn signer(id: AccountId) -> Mention {
+    Mention { id, signs: true }
+}
+
+const fn declared(id: AccountId) -> Mention {
+    Mention { id, signs: false }
+}
+
+/// Root to `(definition, token)`. Signs: definition, holding.
+pub fn create_fungible_plan(request: CreateFungiblePlanRequest) -> TokenResult {
     let program_id = parse_token_program_id(&request.token_program_id)?;
-    let definition_target =
-        parse_account_id(&request.definition_target_id, "definition target id")?;
-    let holding_target = parse_account_id(&request.holding_target_id, "holding target id")?;
-    let metadata_target = parse_account_id(&request.metadata_target_id, "metadata target id")?;
+    let definition = parse_account_id(&request.definition_target_id)?;
+    let holding = parse_account_id(&request.holding_target_id)?;
+    if request.name.is_empty() || request.name.len() > MAX_NAME_LEN {
+        return Err(TokenApiError::new("invalid_name"));
+    }
     let total_supply = parse_amount(&request.total_supply_raw)?;
-    let mint_authority = parse_authority_sentinel(&request.mint_authority, definition_target)?;
-    let metadata_standard = parse_metadata_standard(&request.metadata_standard)?;
-    let instruction = Instruction::NewDefinitionWithMetadata {
-        new_definition: NewTokenDefinition::Fungible {
+    let mint_authority = parse_authority_sentinel(&request.mint_authority, definition)?;
+    plan_response(
+        program_id,
+        [signer(definition), signer(holding)],
+        &Message::NewDefinition {
             name: request.name,
             total_supply,
             mint_authority,
+            holding,
         },
-        metadata: Box::new(NewTokenMetadata {
-            standard: metadata_standard,
-            uri: request.uri,
-            creators: request.creators,
-        }),
-    };
-    plan_response(
-        program_id,
-        [definition_target, holding_target, metadata_target],
-        [true, true, true],
-        instruction,
     )
 }
 
-pub fn create_non_fungible_plan(request: CreateNonFungiblePlanRequest) -> TokenResult {
-    let program_id = parse_token_program_id(&request.token_program_id)?;
-    let definition_target =
-        parse_account_id(&request.definition_target_id, "definition target id")?;
-    let master_target = parse_account_id(
-        &request.master_holding_target_id,
-        "master holding target id",
-    )?;
-    let metadata_target = parse_account_id(&request.metadata_target_id, "metadata target id")?;
-    let printable_supply = parse_amount(&request.printable_supply_raw)?;
-    let metadata_standard = parse_metadata_standard(&request.metadata_standard)?;
-    let instruction = Instruction::NewDefinitionWithMetadata {
-        new_definition: NewTokenDefinition::NonFungible {
-            name: request.name,
-            printable_supply,
-        },
-        metadata: Box::new(NewTokenMetadata {
-            standard: metadata_standard,
-            uri: request.uri,
-            creators: request.creators,
-        }),
-    };
-    plan_response(
-        program_id,
-        [definition_target, master_target, metadata_target],
-        [true, true, true],
-        instruction,
-    )
-}
-
+/// Root to `(holding, token)`, which asks the definition. Signs: holding.
 pub fn initialize_holding_plan(request: InitializeHoldingPlanRequest) -> TokenResult {
     let program_id = parse_token_program_id(&request.token_program_id)?;
-    let definition_id = parse_account_id(&request.definition_id, "definition id")?;
-    let holding_target = parse_account_id(&request.holding_target_id, "holding target id")?;
+    let definition = parse_account_id(&request.definition_id)?;
+    let holding = parse_account_id(&request.holding_target_id)?;
     plan_response(
         program_id,
-        [definition_id, holding_target],
-        [false, true],
-        Instruction::InitializeAccount,
+        [signer(holding), declared(definition)],
+        &Message::InitializeHolding { definition },
     )
 }
 
+/// Root to the sender's holding. Signs: sender. The recipient must already hold the token.
 pub fn transfer_plan(request: TransferPlanRequest) -> TokenResult {
     let program_id = parse_token_program_id(&request.token_program_id)?;
-    let sender = parse_account_id(&request.sender_holding_id, "sender holding id")?;
-    let recipient = parse_account_id(&request.recipient_holding_id, "recipient holding id")?;
+    let sender = parse_account_id(&request.sender_holding_id)?;
+    let recipient = parse_account_id(&request.recipient_holding_id)?;
     let amount = parse_amount(&request.amount_raw)?;
     plan_response(
         program_id,
-        [sender, recipient],
-        [true, request.recipient_is_fresh],
-        Instruction::Transfer {
-            amount_to_transfer: amount,
+        [signer(sender), declared(recipient)],
+        &Message::Transfer {
+            to: recipient,
+            amount,
         },
     )
 }
 
+/// Root to the holding, which lowers its definition's supply. Signs: holding.
 pub fn burn_plan(request: BurnPlanRequest) -> TokenResult {
     let program_id = parse_token_program_id(&request.token_program_id)?;
-    let definition = parse_account_id(&request.definition_id, "definition id")?;
-    let holding = parse_account_id(&request.holding_id, "holding id")?;
+    let definition = parse_account_id(&request.definition_id)?;
+    let holding = parse_account_id(&request.holding_id)?;
     let amount = parse_amount(&request.amount_raw)?;
     plan_response(
         program_id,
-        [definition, holding],
-        [false, true],
-        Instruction::Burn {
-            amount_to_burn: amount,
-        },
+        [signer(holding), declared(definition)],
+        &Message::Burn { amount },
     )
 }
 
+/// Self authority: root to `(definition, token)`. Signs: definition.
 pub fn mint_plan(request: MintPlanRequest) -> TokenResult {
     let program_id = parse_token_program_id(&request.token_program_id)?;
-    let definition = parse_account_id(&request.definition_id, "definition id")?;
-    let holding = parse_account_id(&request.holding_id, "holding id")?;
+    let definition = parse_account_id(&request.definition_id)?;
+    let holding = parse_account_id(&request.holding_id)?;
     let amount = parse_amount(&request.amount_raw)?;
     plan_response(
         program_id,
-        [definition, holding],
-        [true, request.holding_is_fresh],
-        Instruction::Mint {
-            amount_to_mint: amount,
+        [signer(definition), declared(holding)],
+        &Message::Mint {
+            definition,
+            to: holding,
+            amount,
         },
     )
 }
 
+/// External authority: root to `(authority, token)`, which forwards. Signs: authority.
+///
+/// An authority may mint into its own holding: the account is then named once, signing.
 pub fn mint_with_authority_plan(request: MintWithAuthorityPlanRequest) -> TokenResult {
     let program_id = parse_token_program_id(&request.token_program_id)?;
-    let definition = parse_account_id(&request.definition_id, "definition id")?;
-    let holding = parse_account_id(&request.holding_id, "holding id")?;
-    let authority = parse_account_id(&request.authority_id, "authority id")?;
-    reject_zero_account_id(authority, "invalid_authority")?;
+    let definition = parse_account_id(&request.definition_id)?;
+    let holding = parse_account_id(&request.holding_id)?;
+    let authority = parse_authority_id(&request.authority_id)?;
     let amount = parse_amount(&request.amount_raw)?;
+    let mut mentions = vec![signer(authority), declared(definition)];
+    if holding != authority {
+        mentions.push(declared(holding));
+    }
     plan_response(
         program_id,
-        [definition, holding, authority],
-        [false, request.holding_is_fresh, true],
-        Instruction::MintWithAuthority {
-            amount_to_mint: amount,
+        mentions,
+        &Message::Mint {
+            definition,
+            to: holding,
+            amount,
         },
     )
 }
 
+/// Self authority: root to `(definition, token)`. Signs: definition.
 pub fn set_authority_plan(request: SetAuthorityPlanRequest) -> TokenResult {
     let program_id = parse_token_program_id(&request.token_program_id)?;
-    let definition = parse_account_id(&request.definition_id, "definition id")?;
+    let definition = parse_account_id(&request.definition_id)?;
     let new_authority = parse_authority_sentinel(&request.new_authority, definition)?;
     plan_response(
         program_id,
-        [definition],
-        [true],
-        Instruction::SetAuthority { new_authority },
+        [signer(definition)],
+        &Message::SetAuthority {
+            definition,
+            new_authority,
+        },
     )
 }
 
+/// External authority: root to `(authority, token)`, which forwards. Signs: authority.
 pub fn set_authority_with_authority_plan(
     request: SetAuthorityWithAuthorityPlanRequest,
 ) -> TokenResult {
     let program_id = parse_token_program_id(&request.token_program_id)?;
-    let definition = parse_account_id(&request.definition_id, "definition id")?;
-    let authority = parse_account_id(&request.authority_id, "authority id")?;
-    reject_zero_account_id(authority, "invalid_authority")?;
+    let definition = parse_account_id(&request.definition_id)?;
+    let authority = parse_authority_id(&request.authority_id)?;
     let new_authority = parse_authority_sentinel(&request.new_authority, definition)?;
     plan_response(
         program_id,
-        [definition, authority],
-        [false, true],
-        Instruction::SetAuthorityWithAuthority { new_authority },
+        [signer(authority), declared(definition)],
+        &Message::SetAuthority {
+            definition,
+            new_authority,
+        },
     )
 }
 
-pub fn print_nft_plan(request: PrintNftPlanRequest) -> TokenResult {
-    let program_id = parse_token_program_id(&request.token_program_id)?;
-    let master = parse_account_id(&request.master_holding_id, "master holding id")?;
-    let printed = parse_account_id(
-        &request.printed_holding_target_id,
-        "printed holding target id",
-    )?;
-    plan_response(
-        program_id,
-        [master, printed],
-        [true, true],
-        Instruction::PrintNft,
-    )
+fn parse_account_id(value: &str) -> Result<AccountId, TokenApiError> {
+    account_id_from_hex(value).ok_or_else(|| TokenApiError::new("invalid_account_id"))
 }
 
-fn parse_account_id(value: &str, label: &str) -> Result<AccountId, TokenApiError> {
-    account_id_from_hex(value, label).map_err(|_| TokenApiError::new("invalid_account_id"))
+fn parse_authority_id(value: &str) -> Result<AccountId, TokenApiError> {
+    let authority =
+        account_id_from_hex(value).ok_or_else(|| TokenApiError::new("invalid_authority"))?;
+    reject_zero_account_id(authority, "invalid_authority")?;
+    Ok(authority)
 }
 
 fn parse_amount(value: &Value) -> Result<u128, TokenApiError> {
@@ -272,22 +232,12 @@ fn parse_amount_string(value: &str) -> Result<u128, TokenApiError> {
         .map_err(|_| TokenApiError::new("bad_amount"))
 }
 
-fn parse_metadata_standard(value: &str) -> Result<MetadataStandard, TokenApiError> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "simple" => Ok(MetadataStandard::Simple),
-        "expanded" => Ok(MetadataStandard::Expanded),
-        _ => Err(TokenApiError::new("invalid_metadata_standard")),
-    }
-}
-
+/// `none`, `self` (the definition) or an account id.
 fn parse_authority_sentinel(
     value: &str,
     self_id: AccountId,
 ) -> Result<Option<AccountId>, TokenApiError> {
     let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return Err(TokenApiError::new("invalid_authority"));
-    }
     if trimmed.eq_ignore_ascii_case("none") {
         return Ok(None);
     }
@@ -295,8 +245,8 @@ fn parse_authority_sentinel(
         reject_zero_account_id(self_id, "invalid_authority")?;
         return Ok(Some(self_id));
     }
-    let authority = parse_account_id(trimmed, "authority id")
-        .map_err(|_| TokenApiError::new("invalid_authority"))?;
+    let authority =
+        account_id_from_hex(trimmed).ok_or_else(|| TokenApiError::new("invalid_authority"))?;
     reject_zero_account_id(authority, "invalid_authority")?;
     Ok(Some(authority))
 }
@@ -308,20 +258,29 @@ fn reject_zero_account_id(account_id: AccountId, code: &'static str) -> Result<(
     Ok(())
 }
 
-fn plan_response<const N: usize>(
+/// The transaction for `lez_core`'s `send_generic_public_transaction`.
+///
+/// Every mention is the token program's actor on that account, and the first is the root.
+/// `message` is the Borsh-encoded `token_core::Message`, as an array of bytes.
+fn plan_response(
     program_id: AccountId,
-    account_ids: [AccountId; N],
-    signing_requirements: [bool; N],
-    instruction: Instruction,
+    mentions: impl Into<Vec<Mention>>,
+    message: &Message,
 ) -> TokenResult {
-    // LEZ v0.2.5 decodes instruction data as Borsh, not RISC Zero's serde codec. The
-    // payload is therefore a byte array now, where it used to be an array of u32 words.
-    let instruction =
-        borsh::to_vec(&instruction).map_err(|_| TokenApiError::new("backend_error"))?;
+    let mentions = mentions.into();
+    for (index, mention) in mentions.iter().enumerate() {
+        if mentions[..index].iter().any(|other| other.id == mention.id) {
+            return Err(TokenApiError::new("duplicate_account_id"));
+        }
+    }
+    let message = borsh::to_vec(message).map_err(|_| TokenApiError::new("backend_error"))?;
+    let program_id_hex = account_id_hex(program_id);
     Ok(json!({
-        "programId": account_id_hex(program_id),
-        "accountIds": account_ids.into_iter().map(account_id_hex).collect::<Vec<_>>(),
-        "signingRequirements": signing_requirements.into_iter().collect::<Vec<_>>(),
-        "instruction": instruction,
+        "programId": program_id_hex,
+        "accountIds": mentions.iter().map(|mention| account_id_hex(mention.id)).collect::<Vec<_>>(),
+        "rootMention": 0,
+        "signingRequirements": mentions.iter().map(|mention| mention.signs).collect::<Vec<_>>(),
+        "actorPrograms": vec![program_id_hex; mentions.len()],
+        "message": message,
     }))
 }

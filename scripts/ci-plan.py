@@ -65,8 +65,13 @@ def module(name, *paths):
     }
 
 
-def app(name, *paths):
-    return {"kind": "app", "name": name, "paths": [*paths, "scripts/test-apps.sh"]}
+def app(name, *paths, package=None):
+    """An app's tests; with a package, the job also builds the app (its C++ against the
+    modules' generated SDK) as that root flake package."""
+    entry = {"kind": "app", "name": name, "paths": [*paths, "scripts/test-apps.sh"]}
+    if package:
+        entry["package"] = package
+    return entry
 
 
 def e2e_suite(name):
@@ -136,7 +141,7 @@ COMPONENTS = [
     module("nft", "programs/nft/core/"),
     app("wallet", "apps/shared/wallet/"),
     app("amm", "apps/amm/", "apps/shared/wallet/"),
-    app("token", "apps/token/"),
+    app("token", "apps/token/", "modules/token/", package="token-ui"),
     e2e("token"),
     e2e("token-private"),
     e2e("nft"),
@@ -144,11 +149,12 @@ COMPONENTS = [
     e2e("token_mint_authority"),
     e2e("token_mint_authority-private"),
     e2e("nft-module"),
+    e2e("token-module"),
     {
         "kind": "single",
         "name": "integration",
-        # nft_ffi.rs runs the module's FFI plans through the guest.
-        "paths": ["programs/", "modules/nft/ffi/"],
+        # token_ffi.rs and nft_ffi.rs run the modules' FFI plans through the guests.
+        "paths": ["programs/", "modules/token/ffi/", "modules/nft/ffi/"],
     },
     {
         "kind": "single",
