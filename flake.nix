@@ -3,8 +3,7 @@
 
   # Fetch the prebuilt lez_core wallet-ffi (and its deps, e.g. `ring`) from the
   # Logos Cachix instead of compiling locally — CI builds the module on macos-15 +
-  # ubuntu with its native LEZ pin (v0.4.1-interim / v0.2.4 wallet-ffi), so this
-  # hits for both. Building the
+  # ubuntu with its native LEZ pin, so this hits for both. Building the
   # wallet-ffi from source fails on Apple Silicon (ring's ARM asm vs the nix
   # cc-wrapper), so the cache is effectively required on macOS. First `nix build`
   # prompts to trust this config (or set accept-flake-config = true).
@@ -35,36 +34,19 @@
     # match the metadata.json `dependencies` entry so the builder can resolve it
     # as a module dependency.
     #
-    # Upstream logos-blockchain/logos-execution-zone-module, pinned to the build
-    # whose transitive logos-execution-zone (wallet-ffi) is v0.2.5-rc2, matching
-    # the local `wallet`/`spel` CLIs and the deployed sequencer.
+    # Upstream logos-blockchain/logos-execution-zone-module 0.8.1 plus PR #90, whose
+    # transitive logos-execution-zone (wallet-ffi) is v0.4.1: the LEZ the programs
+    # build against, the local `wallet`/`spel` CLIs and the deployed sequencer.
+    #
+    # PR #90's head, not a release: 0.8.x never sets `FfiAccountMention.authorizes`,
+    # so the wallet strips every account's authority and each send that needs a
+    # signer reverts. Move to the release that merges it.
     #
     # The wallet-ffi and the sequencer must agree on the JSON-RPC API, the
     # wallet-storage schema and the key-derivation domains, so this pin moves with
-    # the deployed sequencer's version. v0.2.5 changed all three: `PrivateKeyHolder`
-    # gained `authorization_secret_key`, so a v0.2.4 wallet-ffi cannot even parse a
-    # storage.json the current CLI wrote ("Failed to load storage"), and the key
-    # domains moved to /LEE-Keys/v1/..., so it would derive different account ids
-    # even if it could. The previous `0.4.1-interim` pin (acf0cd50) was a v0.2.4
-    # wallet-ffi held back deliberately to avoid a Borsh migration; that migration
-    # has since happened, so the reason to hold back is gone.
-    #
-    # This is the module's `main`. Do NOT bump to the newer
-    # `marvin/adapt-ffi-program-kind` branch: its C++ is written against a
-    # POST-v0.2.5-rc2 wallet-ffi (it sets `FfiProgramWithDependencies::self_account_id`
-    # / `self_kind` / `self_program_header` / `self_membership_proof`, which
-    # logos-execution-zone#846 adds and rc2 does not have) while its own flake still
-    # pins rc2, so it does not compile. It becomes the right pin once we move off
-    # rc2; until then `main` is the newest coherent combination.
-    #
-    # (Also builds from the Logos nix cache, so `ring` isn't compiled locally — it
-    # fails under the nix cc-wrapper on Apple Silicon.)
-    lez_core.url = "github:logos-blockchain/logos-execution-zone-module?rev=825d2a41262b9882aa0f9ca837cb03635f7980c2";
-
-    # lez_core's own LEZ pin (v0.2.5-rc2) pre-fetches risc0's recursion zkr from
-    # the risc0-artifacts S3 bucket, which RISC Zero has since made private, so a
-    # from-source wallet-ffi build fails with a 403.
-    lez_core.inputs.logos-execution-zone.url = "github:logos-blockchain/logos-execution-zone?rev=6477ce33c311f82b962daae1583fb647b9894b39";
+    # the deployed sequencer's version. Every module and app flake pins the same
+    # rev; `make check-lez-core-version` enforces it.
+    lez_core.url = "github:logos-blockchain/logos-execution-zone-module?rev=c4a403de2e8a9eb5b02e51890090b636740956d3";
 
   };
 
