@@ -22,14 +22,14 @@ inspector (framework from
   store — the "add an unlisted token by id" path. No pool / submit involved.
   Reads D's id from `testnet/custom-token-manifest.json`, written by the setup.
 - `faucet-swap.mjs` funds a **brand-new** account ("Token A Holder 2") that starts
-  with no token A: it `initialize_account`s the account's token A holding, then
-  submits a **FaucetMint** through the token-mint-authority program (both via `spel`,
-  out of band from the UI) to mint token A into it — the faucet only mints into an
-  **existing** holding, so the init must come first — then **refreshes** the UI so
-  the newly-funded holding appears in the sell picker, selects it, and swaps **A→B**,
-  verifying the pool reserves changed **on-chain**. Reads `testnet/faucet.json`
-  (written by the setup) and needs `spel` on `PATH` plus `LEE_WALLET_HOME_DIR`
-  pointing at the isolated test wallet.
+  with no token A: it submits a **FaucetMint** through the token-mint-authority
+  program (via `spel`, out of band from the UI) from holder2 into its fresh token A
+  holding. The holding signs the claim, so the token program initializes it. The test
+  then **refreshes** the UI so the newly-funded holding appears in the sell picker,
+  selects it, and swaps **A→B**, verifying the pool reserves changed **on-chain**. The
+  UI's fee payer pays the swap's fee. Reads `testnet/faucet.json` (written by the
+  setup) and needs `spel` on `PATH` plus `LEE_WALLET_HOME_DIR` pointing at the
+  isolated test wallet.
 
 ## Isolation
 
@@ -56,7 +56,8 @@ local sequencer running, and the guest binaries built (`make build-programs`):
 nix build .#test-framework -o apps/amm/result-mcp
 
 # 1. Bootstrap the isolated wallet + deploy programs + create the pool.
-#    Writes apps/amm/tests/testnet/{.wallet, amm-tokens.json}. Nothing else is touched.
+#    Writes apps/amm/tests/testnet/{.wallet, amm-tokens.json, amm-pools.json, ...}
+#    and prints the launch command for step 2. Nothing else is touched.
 TEST_SEQUENCER_ADDR=http://127.0.0.1:3040 apps/amm/tests/testnet/setup-amm-testnet.sh
 
 # 2. Terminal 1 — launch the UI against ONLY the isolated wallet + test tokens.
@@ -68,6 +69,7 @@ LEE_WALLET_HOME_DIR=$(pwd)/apps/amm/tests/testnet/.wallet \
   AMM_PROGRAM_ID=<deployed-amm-program-id> \
   AMM_CONFIG_ID=<amm-config-id> \
   TOKENS_CONFIG=$(pwd)/apps/amm/tests/testnet/amm-tokens.json \
+  AMM_POOLS_CONFIG=$(pwd)/apps/amm/tests/testnet/amm-pools.json \
   CUSTOM_TOKEN_CONFIG=$(pwd)/apps/amm/tests/testnet/custom-tokens.json \
   nix run .#amm-ui
 
@@ -91,14 +93,11 @@ nix build .#integration-test -L
 
 ## Notes
 
-- **Wallet password.** The wallet's key storage is encrypted with a password —
-  the one you enter to **unlock** it (the UI's **Connect** modal) so the app can
-  sign transactions. First-time setup reads a throwaway password (the script
-  feeds it via stdin, so it doesn't block), then `restore-keys` rebuilds the
-  wallet from the test mnemonic and sets the **real** password to
-  `TEST_WALLET_PASSWORD` (default `test`). So **unlock the UI with `test`**.
-  Prefer no password? Run with `TEST_WALLET_PASSWORD=""` and unlock with an empty
-  password.
+- **Wallet password.** The setup restores the test wallet with the storage password
+  in `TEST_WALLET_PASSWORD`, empty by default, so its keys are stored in the clear
+  and `wallet`/`spel` never prompt. Unlock the UI's **Connect** modal with the same
+  password: empty by default. With a password set, export the same
+  `TEST_WALLET_PASSWORD` for `faucet-swap.mjs`.
 - **Re-bootstrap.** `FORCE_BOOTSTRAP=1 apps/amm/tests/testnet/setup-amm-testnet.sh`
   re-restores the isolated `.wallet` (rewrites only that directory).
 - **Overrides.** `TEST_WALLET_HOME`, `TEST_MNEMONIC`, `TEST_WALLET_PASSWORD`,

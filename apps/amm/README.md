@@ -342,8 +342,10 @@ selects two tokens, enters a sell amount, submits a swap end-to-end, and then
 verifies the pool reserves actually changed on-chain (read back from the
 sequencer via the app's `resolvePoolAccount`).
 
-Use an initialized LEZ 0.4 pool and wallet for the steps below. The older
-testnet setup script uses pre-0.4 token and AMM instruction arguments.
+The steps below need an initialized LEZ 0.4 pool and wallet.
+[`tests/testnet/setup-amm-testnet.sh`](tests/testnet/setup-amm-testnet.sh) creates
+both on a local LEZ v0.4.1 sequencer, in an isolated test wallet; see
+[`tests/README.md`](tests/README.md) for that full run.
 
 The test framework itself — the `test()` / `run()` / `app.*` API that the tests
 import from `test-framework/framework.mjs` — comes from the
