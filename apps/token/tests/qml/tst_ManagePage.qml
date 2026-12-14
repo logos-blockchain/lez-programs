@@ -22,13 +22,14 @@ Item {
             property bool initialSync: false
             property var liveDefinitions: []
             property string definitionsError: ""
+            property var unavailable: []
             property int walletDefinitionsCalls: 0
 
             function walletDefinitions() {
                 ++walletDefinitionsCalls
                 if (definitionsError.length > 0)
                     return { status: "error", error: definitionsError }
-                return { status: "ok", definitions: liveDefinitions }
+                return { status: "ok", definitions: liveDefinitions, unavailable: unavailable }
             }
         }
     }
@@ -164,7 +165,7 @@ Item {
                 definitionId: definitionHex,
                 name: "Pending",
                 type: "fungible",
-                instruction: "new_fungible_definition",
+                instruction: "createFungible",
                 authority: "",
                 holdings: [],
                 source: "pending",
@@ -178,7 +179,7 @@ Item {
                 definitionId: definitionBase58,
                 name: "Confirmed",
                 type: "fungible",
-                instruction: "new_fungible_definition",
+                instruction: "createFungible",
                 authority: "",
                 holdings: [],
                 source: "network"
@@ -217,6 +218,81 @@ Item {
             verify(fixture.store.liveDefinitionsLoaded)
             compare(fixture.page.loadError, "")
             compare(fixture.store.liveDefinitions.length, 1)
+        }
+
+        function test_nftRecordsShowTheirDefinitionMetadata() {
+            const fixture = createFixture()
+            const nft = record(tokenA, "Art", "network")
+            nft.type = "nonFungible"
+            nft.instruction = "createNft"
+            nft.authorityMode = "masterHolding"
+            nft.printableCopies = "3"
+            nft.metadataStandard = "Simple"
+            nft.metadataUri = "ipfs://art"
+            nft.creators = "me"
+            nft.metadata = { standard: "Simple", uri: "ipfs://art", creators: "me" }
+            nft.holdings = [{ id: tokenB, wallet: "connected wallet", role: "nftMaster", printBalance: "3" }]
+            fixture.backend.liveDefinitions = [nft, record(tokenB, "Token B", "network")]
+            fixture.page.refreshLiveDefinitions()
+
+            fixture.page.typeFilter = "nonFungible"
+            tryCompare(fixture.page, "selectedId", tokenA)
+            verify(fixture.page.selectedIsNft)
+            compare(fixture.page.filteredDefinitions.length, 1)
+            compare(fixture.page.authorityTitle(fixture.page.selectedDefinition), "Master holding")
+        }
+
+        // An account can hold a Token definition and an NFT definition: two rows, each
+        // selectable on its own and under its own filter.
+        function test_tokenAndNftAtOneAddressAreSeparateRows() {
+            const fixture = createFixture()
+            const nft = record(tokenA, "Art", "network")
+            nft.type = "nonFungible"
+            nft.instruction = "createNft"
+            fixture.backend.liveDefinitions = [record(tokenA, "Coin", "network"), nft]
+            fixture.page.refreshLiveDefinitions()
+            compare(fixture.store.allDefinitions.length, 2)
+            compare(fixture.page.filteredDefinitions.length, 2)
+
+            fixture.page.typeFilter = "fungible"
+            compare(fixture.page.filteredDefinitions.length, 1)
+            tryCompare(fixture.page, "selectedType", "fungible")
+            compare(fixture.page.selectedDefinition.name, "Coin")
+
+            fixture.page.typeFilter = "nonFungible"
+            compare(fixture.page.filteredDefinitions.length, 1)
+            tryCompare(fixture.page, "selectedType", "nonFungible")
+            compare(fixture.page.selectedDefinition.name, "Art")
+            verify(fixture.page.selectedIsNft)
+
+            fixture.page.typeFilter = "all"
+            compare(fixture.page.selectedDefinition.name, "Art")
+            fixture.page.select(fixture.page.filteredDefinitions[0])
+            compare(fixture.page.selectedDefinition.name, "Coin")
+            fixture.page.select(fixture.page.filteredDefinitions[1])
+            compare(fixture.page.selectedDefinition.name, "Art")
+
+            // A refresh keeps the NFT row selected rather than the Token row at its address.
+            fixture.page.refreshLiveDefinitions()
+            compare(fixture.page.selectedDefinition.name, "Art")
+            compare(fixture.store.findDefinition(tokenA, "fungible").name, "Coin")
+            compare(fixture.store.findDefinition(tokenA, "nonFungible").name, "Art")
+        }
+
+        function test_invalidProgramConfigurationIsShown() {
+            const fixture = createFixture()
+            fixture.backend.liveDefinitions = [record(tokenA, "Token A", "network")]
+            fixture.backend.unavailable = [{ program: "NFT", error: "config_invalid" }]
+            fixture.page.refreshLiveDefinitions()
+
+            verify(fixture.store.liveDefinitionsLoaded)
+            compare(fixture.store.allDefinitions.length, 1)
+            verify(fixture.page.loadWarning.indexOf("NFT Program") !== -1, fixture.page.loadWarning)
+            compare(findChild(fixture.page, "tokenManageStatus").text, fixture.page.loadWarning)
+
+            fixture.backend.unavailable = []
+            fixture.page.refreshLiveDefinitions()
+            compare(fixture.page.loadWarning, "")
         }
 
         function test_refreshesOnceWhenBackgroundPollSyncsNewBlocks() {

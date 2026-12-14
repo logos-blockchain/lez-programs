@@ -151,6 +151,14 @@ unset _prog _i
 # current-tick actor lives on its account, and it signs the oracle's creation.
 ACCOUNT_LABELS+=(collateral-def collateral-holding stablecoin-admin stablecoin-oracle-source)
 
+# The NFT program's accounts come after those, for the same reason. The token app's
+# Basecamp e2e reads its address from the nft-header label.
+ACCOUNT_LABELS+=(nft-header)
+for _i in $(seq 1 "$DEPLOY_SEGMENT_SLOTS"); do
+  ACCOUNT_LABELS+=("nft-seg-${_i}")
+done
+unset _i
+
 ###############################################################################
 # CONFIG — non-account parameters (edit freely)
 ###############################################################################
@@ -172,6 +180,7 @@ TWAP_BIN="${TWAP_BIN:-$(guest_bin twap_oracle)}"
 # PDA every test token is minted against, so it MUST be the exact bin deployed below.
 MINT_AUTHORITY_BIN="${MINT_AUTHORITY_BIN:-$(guest_bin token_mint_authority)}"
 STABLECOIN_BIN="${STABLECOIN_BIN:-$(guest_bin stablecoin)}"
+NFT_BIN="${NFT_BIN:-$(guest_bin nft)}"
 
 # --- IDLs ---
 TOKEN_IDL="artifacts/token-idl.json"
@@ -524,13 +533,14 @@ require_cmd spel
 require_cmd cargo
 require_cmd jq
 require_file "$TOKEN_BIN"; require_file "$AMM_BIN"; require_file "$TWAP_BIN"; require_file "$MINT_AUTHORITY_BIN"
+require_file "$NFT_BIN"
 require_file "$TOKEN_IDL"; require_file "$AMM_IDL"; require_file "$MINT_AUTHORITY_IDL"
 if [ "$DEPLOY_STABLECOIN" = "1" ]; then
   require_file "$STABLECOIN_BIN"; require_file "$STABLECOIN_IDL"; require_file "$TWAP_IDL"
 fi
 kv "repo root"        "$REPO_ROOT"
 kv "token bin" "$TOKEN_BIN"; kv "amm bin" "$AMM_BIN"; kv "twap bin" "$TWAP_BIN"
-kv "mint-authority bin" "$MINT_AUTHORITY_BIN"
+kv "mint-authority bin" "$MINT_AUTHORITY_BIN"; kv "nft bin" "$NFT_BIN"
 if [ "$DEPLOY_STABLECOIN" = "1" ]; then kv "stablecoin bin" "$STABLECOIN_BIN"; fi
 
 # Decide whether keys need restoring from the key material (storage.json), NOT the
@@ -640,6 +650,7 @@ deploy_program token          "$TOKEN_BIN"          >/dev/null
 deploy_program amm            "$AMM_BIN"            >/dev/null
 deploy_program twap           "$TWAP_BIN"           >/dev/null
 deploy_program mint-authority "$MINT_AUTHORITY_BIN" >/dev/null
+deploy_program nft            "$NFT_BIN"            >/dev/null
 if [ "$DEPLOY_STABLECOIN" = "1" ]; then
   deploy_program stablecoin "$STABLECOIN_BIN" >/dev/null
 fi
@@ -655,6 +666,7 @@ TOKEN_PID="$(acct_id token-header)";                     kv "token program id"  
 AMM_PID="$(acct_id amm-header)";                         kv "amm program id"            "$AMM_PID"
 TWAP_PID="$(acct_id twap-header)";                       kv "twap program id"           "$TWAP_PID"
 MINT_AUTHORITY_PID="$(acct_id mint-authority-header)";   kv "mint-authority program id" "$MINT_AUTHORITY_PID"
+NFT_PID="$(acct_id nft-header)";                         kv "nft program id"            "$NFT_PID"
 if [ "$DEPLOY_STABLECOIN" = "1" ]; then
   STABLECOIN_PID="$(acct_id stablecoin-header)";         kv "stablecoin program id"     "$STABLECOIN_PID"
 fi

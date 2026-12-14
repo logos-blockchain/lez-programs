@@ -154,8 +154,10 @@ process hosting the module. Optionally add `NFT_PROGRAM_BIN`: the module then re
 the bytecode deployed at `NFT_PROGRAM_ID` to be that binary, behind an immutable header
 (`wallet program-loader deploy --immutable`), and reports its ImageID as `imageIdHex`. A
 mutable header could be updated to other bytecode at the same address, so it doesn't
-count. A binary alone, one that doesn't match, or a mutable header leaves the module
-unconfigured (`config_missing`). `NFT_DEBUG=1` emits adapter diagnostics to the module's stderr.
+count. Without `NFT_PROGRAM_ID` (a binary alone included) the module is unconfigured
+(`config_missing`). An invalid `NFT_PROGRAM_ID`, or a binary that is unreadable, doesn't
+match or sits behind a mutable header, is `config_invalid`; a failed header read is
+`backend_error`. `NFT_DEBUG=1` emits adapter diagnostics to the module's stderr.
 
 A manual session with `logosctl` (from `github:logos-co/logos-logoscore-cli`, which
 loads the dev `nft-module-install` / `lez_core#install` variants):

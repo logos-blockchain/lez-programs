@@ -208,7 +208,10 @@
       tokenAppOutputs = logos-module-builder.lib.mkLogosQmlModule {
         src = ./apps/token;
         configFile = ./apps/token/metadata.json;
-        flakeInputs = inputs // { token_module = tokenModuleOutputs; };
+        flakeInputs = inputs // {
+          token_module = tokenModuleOutputs;
+          nft_module = nftModuleOutputs;
+        };
         externalLibInputs = { };
         preConfigure = ''
           cmakeFlagsArray+=("-DLOGOS_WALLET_SOURCE_DIR=${./apps/shared/wallet}")

@@ -25,13 +25,19 @@
       url = "path:../../modules/token";
       inputs.lez_core.follows = "lez_core";
     };
+
+    # The NFT core module (metadata.json `nft_module`), the same way.
+    nft_module = {
+      url = "path:../../modules/nft";
+      inputs.lez_core.follows = "lez_core";
+    };
   };
 
   # Self-contained so the release CI can build it as its own module
   # (module_path=apps/token, `nix build .#lgx-portable`). The UI links no
-  # external lib of its own — the Token Program logic lives in token_ffi, linked
-  # by the token_module core module, which the UI reaches via
-  # modules().token_module. Kept in sync with the repo-root flake's
+  # external lib of its own — the Token and NFT Program logic lives in token_ffi
+  # and nft_ffi, linked by the token_module and nft_module core modules, which
+  # the UI reaches via modules().token_module and modules().nft_module. Kept in sync with the repo-root flake's
   # tokenAppOutputs (preConfigure + the Basecamp-safe wallet staging in
   # postInstall).
   outputs = inputs@{ logos-module-builder, shared_wallet, ... }:

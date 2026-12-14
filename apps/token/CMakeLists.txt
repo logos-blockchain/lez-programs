@@ -35,6 +35,8 @@ logos_module(
         src/TokenUiPlugin.cpp
         src/TokenUiBackend.h
         src/TokenUiBackend.cpp
+        src/WalletDefinitions.h
+        src/WalletDefinitions.cpp
     FIND_PACKAGES
         Qt6Gui
     LINK_LIBRARIES

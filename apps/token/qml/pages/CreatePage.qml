@@ -14,7 +14,6 @@ Item {
     property var runtime: null
     property int tokenKind: 0
     property int authorityMode: 0
-    property bool metadataEnabled: false
     property int metadataStandard: 0
     property int step: 0
     property bool prepared: false
@@ -38,20 +37,28 @@ Item {
     }
 
     readonly property bool isFungible: tokenKind === 0
-    readonly property bool requiresMetadata: !isFungible
-    readonly property bool hasMetadata: requiresMetadata || metadataEnabled
+    // The NFT Program stores metadata on the definition; fungible tokens have none.
+    readonly property bool hasMetadata: !isFungible
     readonly property string maximumU128: "340282366920938463463374607431768211455"
-    readonly property string instructionName: !isFungible ? "createNonFungible" : hasMetadata ? "createFungibleWithMetadata" : "createFungible"
+    readonly property string instructionName: isFungible ? "createFungible" : "createNft"
     readonly property string supplyLabel: isFungible ? qsTr("Initial raw supply") : qsTr("Printable supply")
     readonly property string supplyValue: supplyField.text.length > 0 ? supplyField.text : qsTr("Not set")
     readonly property string authorityValue: !isFungible ? qsTr("Master holding controls printing") : authorityMode === 0 ? qsTr("Fixed supply") : authorityMode === 1 ? qsTr("Definition account") : externalAuthorityField.text.length > 0 ? externalAuthorityField.text : qsTr("External account required")
-    readonly property bool validSupply: isUnsignedU128(supplyField.text)
+    // The programs' limits, checked again when the plan is built: a name of 1 to 64 UTF-8
+    // bytes, NFT metadata strings of at most 256, and a printable supply above zero.
+    readonly property int maximumNameBytes: 64
+    readonly property int maximumMetadataBytes: 256
+    readonly property bool validName: utf8Length(nameField.text) >= 1 && utf8Length(nameField.text) <= maximumNameBytes
+    readonly property bool zeroNftSupply: !isFungible && /^0+$/.test(supplyField.text)
+    readonly property bool validSupply: isUnsignedU128(supplyField.text) && !zeroNftSupply
+    readonly property bool validUri: isFungible || utf8Length(metadataUriField.text) <= maximumMetadataBytes
+    readonly property bool validCreators: isFungible || utf8Length(creatorsField.text) <= maximumMetadataBytes
     readonly property bool validDefinitionTarget: isAccountId(definitionTargetField.text)
     readonly property bool validHoldingTarget: isAccountId(holdingTargetField.text)
-    readonly property bool validMetadataTarget: !hasMetadata || isAccountId(metadataTargetField.text)
     readonly property bool validExternalAuthority: !isFungible || authorityMode !== 2 || (isAccountId(externalAuthorityField.text) && externalAuthorityField.text !== "11111111111111111111111111111111")
-    readonly property bool canContinue: validSupply && validExternalAuthority
-    readonly property bool canPrepare: canContinue && validDefinitionTarget && validHoldingTarget && validMetadataTarget
+    readonly property bool canContinue: validName && validSupply && validExternalAuthority
+                                        && validUri && validCreators
+    readonly property bool canPrepare: canContinue && validDefinitionTarget && validHoldingTarget
     readonly property bool walletReady: root.backend !== null && root.backend.isWalletOpen
                                       && root.backend.initialSync !== true
     readonly property bool synchronizing: root.backend !== null
@@ -60,8 +67,8 @@ Item {
                                               || root.backend.syncStatus === "syncing")
     readonly property bool canSubmit: canPrepare && root.walletReady
                                       && !root.submitting && !root.prepared
-    readonly property int validTargetCount: (validDefinitionTarget ? 1 : 0) + (validHoldingTarget ? 1 : 0) + (hasMetadata && validMetadataTarget ? 1 : 0)
-    readonly property int targetCount: hasMetadata ? 3 : 2
+    readonly property int validTargetCount: (validDefinitionTarget ? 1 : 0) + (validHoldingTarget ? 1 : 0)
+    readonly property int targetCount: 2
 
     function isUnsignedU128(value) {
         if (!/^[0-9]+$/.test(value))
@@ -73,6 +80,39 @@ Item {
         if (normalized.length > maximumU128.length)
             return false;
         return normalized <= maximumU128;
+    }
+
+    // Bytes in the string's UTF-8 encoding, which is what the programs limit.
+    function utf8Length(value) {
+        var text = String(value || "");
+        var bytes = 0;
+        for (var index = 0; index < text.length; ++index) {
+            var code = text.charCodeAt(index);
+            if (code < 0x80) {
+                bytes += 1;
+            } else if (code < 0x800) {
+                bytes += 2;
+            } else if (code >= 0xD800 && code <= 0xDBFF && index + 1 < text.length
+                       && text.charCodeAt(index + 1) >= 0xDC00 && text.charCodeAt(index + 1) <= 0xDFFF) {
+                bytes += 4;
+                ++index;
+            } else {
+                bytes += 3;
+            }
+        }
+        return bytes;
+    }
+
+    function supplyHint() {
+        if (zeroNftSupply)
+            return qsTr("An NFT needs a printable supply of at least 1.");
+        if (!validSupply)
+            return isFungible
+                ? qsTr("Enter an unsigned 128-bit integer between 0 and %1.").arg(maximumU128)
+                : qsTr("Enter an unsigned 128-bit integer between 1 and %1.").arg(maximumU128);
+        return isFungible
+            ? qsTr("Raw u128 value. Display decimals are inferred by clients, not stored here.")
+            : qsTr("Units the master holds, at least 1. Each print takes one; the master keeps the last.");
     }
 
     function isAccountId(value) {
@@ -93,9 +133,23 @@ Item {
         clearDraftState();
         definitionTargetField.text = "";
         holdingTargetField.text = "";
-        metadataTargetField.text = "";
         step = 0;
         scroll.contentY = 0;
+    }
+
+    // A module's refusal as a sentence. transaction_refused carries the wallet's reason.
+    function failureMessage(fungible, result) {
+        var error = result && result.error ? String(result.error) : "unknown_error";
+        if (error === "fee_payer_required")
+            return qsTr("No funded public account to pay the network fee. Fund one, then pick it as the fee payer in the wallet menu.");
+        if (error === "account_not_empty")
+            return qsTr("A target account already holds state of this program. Use fresh wallet accounts.");
+        if (error === "account_not_owned")
+            return qsTr("A target account is not a public account of the connected wallet.");
+        if (error === "transaction_refused" && result.reason)
+            return qsTr("The wallet refused the transaction in simulation: %1").arg(result.reason);
+        var program = fungible ? qsTr("Token Program") : qsTr("NFT Program");
+        return qsTr("%1 rejected the request: %2").arg(program).arg(error);
     }
 
     function watch(result, success, failure) {
@@ -110,8 +164,6 @@ Item {
             return;
 
         var fields = [definitionTargetField, holdingTargetField];
-        if (root.hasMetadata)
-            fields.push(metadataTargetField);
 
         var pendingFields = [];
         for (var index = 0; index < fields.length; ++index) {
@@ -147,8 +199,6 @@ Item {
 
     function selectTokenKind(kind) {
         tokenKind = kind;
-        if (requiresMetadata)
-            metadataEnabled = true;
         clearDraftState();
     }
 
@@ -158,35 +208,20 @@ Item {
         externalAuthorityField.text = "";
         definitionTargetField.text = "";
         holdingTargetField.text = "";
-        metadataTargetField.text = "";
         metadataUriField.text = "";
         creatorsField.text = "";
 
         if (pattern === "fixed") {
             tokenKind = 0;
             authorityMode = 0;
-            metadataEnabled = false;
             metadataStandard = 0;
             nameField.text = qsTr("Fixed supply token");
             supplyField.text = "7654321";
             return;
         }
 
-        if (pattern === "metadata") {
-            tokenKind = 0;
-            authorityMode = 2;
-            metadataEnabled = true;
-            metadataStandard = 1;
-            nameField.text = qsTr("Metadata token");
-            supplyField.text = "10000000000000000000000000";
-            metadataUriField.text = "data:application/json;base64,...";
-            creatorsField.text = qsTr("Creator or authority label");
-            return;
-        }
-
         tokenKind = 1;
         authorityMode = 0;
-        metadataEnabled = true;
         metadataStandard = 1;
         nameField.text = qsTr("NFT collection");
         supplyField.text = "64";
@@ -203,7 +238,6 @@ Item {
             hasMetadata: hasMetadata,
             definitionTargetId: String(definitionTargetField.text),
             holdingTargetId: String(holdingTargetField.text),
-            metadataTargetId: String(metadataTargetField.text),
             name: String(nameField.text),
             supply: String(supplyField.text),
             authorityMode: authorityMode,
@@ -219,26 +253,14 @@ Item {
         var pending;
         root.submitting = true;
         root.errorMessage = "";
-        root.preparedMessage = qsTr("Submitting to the Token Program…");
+        root.preparedMessage = request.fungible ? qsTr("Submitting to the Token Program…") : qsTr("Submitting to the NFT Program…");
 
         if (!request.fungible && root.backend) {
-            pending = root.backend.createNonFungible(
+            pending = root.backend.createNft(
                 request.definitionTargetId,
                 request.holdingTargetId,
-                request.metadataTargetId,
                 request.name,
                 request.supply,
-                request.metadataStandard,
-                request.metadataUri,
-                request.creators);
-        } else if (request.hasMetadata && root.backend) {
-            pending = root.backend.createFungibleWithMetadata(
-                request.definitionTargetId,
-                request.holdingTargetId,
-                request.metadataTargetId,
-                request.name,
-                request.supply,
-                request.mintAuthority,
                 request.metadataStandard,
                 request.metadataUri,
                 request.creators);
@@ -257,9 +279,7 @@ Item {
             root.submitting = false;
             if (!result || result.status !== "ok") {
                 root.prepared = false;
-                root.errorMessage = result && result.error === "fee_payer_required"
-                    ? qsTr("No funded public account to pay the network fee. Fund one, then pick it as the fee payer in the wallet menu.")
-                    : qsTr("Token Program rejected the request: %1").arg(result && result.error ? result.error : qsTr("unknown_error"));
+                root.errorMessage = root.failureMessage(request.fungible, result);
                 return;
             }
 
@@ -271,7 +291,7 @@ Item {
                 type: definitionType,
                 definitionId: request.definitionTargetId,
                 holdingId: request.holdingTargetId,
-                metadataId: request.hasMetadata ? request.metadataTargetId : "",
+                metadataId: "",
                 rawSupply: request.supply,
                 displaySupply: request.supply,
                 inferredDecimals: "",
@@ -281,7 +301,7 @@ Item {
                 metadataStandard: request.hasMetadata ? request.metadataStandardDisplay : "",
                 metadataUri: request.hasMetadata ? request.metadataUri : "",
                 creators: request.hasMetadata ? request.creators : "",
-                description: qsTr("Submitted to the Token Program."),
+                description: request.fungible ? qsTr("Submitted to the Token Program.") : qsTr("Submitted to the NFT Program."),
                 source: "pending",
                 instruction: request.instruction,
                 printableCopies: !request.fungible ? request.supply : "",
@@ -294,8 +314,7 @@ Item {
                     type: definitionType,
                     totalSupplyRaw: request.fungible ? request.supply : undefined,
                     printableSupply: !request.fungible ? request.supply : undefined,
-                    mintAuthority: request.fungible && request.authorityMode === 2 ? request.externalAuthority : request.fungible && request.authorityMode === 1 ? request.definitionTargetId : undefined,
-                    metadataId: request.hasMetadata ? request.metadataTargetId : undefined
+                    mintAuthority: request.fungible && request.authorityMode === 2 ? request.externalAuthority : request.fungible && request.authorityMode === 1 ? request.definitionTargetId : undefined
                 },
                 holding: {
                     id: request.holdingTargetId,
@@ -315,7 +334,6 @@ Item {
 
             if (request.hasMetadata) {
                 draft.metadata = {
-                    id: request.metadataTargetId,
                     standard: request.metadataStandardDisplay,
                     uri: request.metadataUri,
                     creators: request.creators
@@ -332,7 +350,7 @@ Item {
         }, function(error) {
             root.submitting = false;
             root.prepared = false;
-            root.errorMessage = qsTr("Token Program request failed: %1").arg(error);
+            root.errorMessage = qsTr("Request failed: %1").arg(error);
         });
     }
 
@@ -350,12 +368,6 @@ Item {
             objectName: "tokenFixedTemplate"
             text: qsTr("Fixed supply")
             onTriggered: root.setPattern("fixed")
-        }
-
-        MenuItem {
-            objectName: "tokenMetadataTemplate"
-            text: qsTr("Metadata-backed fungible")
-            onTriggered: root.setPattern("metadata")
         }
 
         MenuItem {
@@ -649,7 +661,7 @@ Item {
                                 color: "#A9A098"
                                 font.pixelSize: 13
                                 wrapMode: Text.Wrap
-                                text: root.isFungible ? qsTr("One initial holding receives the full raw supply.") : qsTr("Metadata is required. The initial master holding controls printing.")
+                                text: root.isFungible ? qsTr("One initial holding receives the full raw supply.") : qsTr("The master holding receives the print rights; a printable supply of N allows N − 1 prints. Metadata is stored on the definition.")
                             }
 
                             Rectangle {
@@ -691,9 +703,20 @@ Item {
                                 background: Rectangle {
                                     radius: 7
                                     color: "#101010"
-                                    border.color: nameField.activeFocus ? "#F26A21" : "#343434"
+                                    border.color: nameField.activeFocus ? "#F26A21" : !root.validName ? "#D85F4B" : "#343434"
                                     border.width: 1
                                 }
+                            }
+
+                            Text {
+                                objectName: "tokenNameHint"
+                                Layout.fillWidth: true
+                                visible: !root.validName
+                                Layout.preferredHeight: visible ? implicitHeight : 0
+                                color: "#F08A76"
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                                text: qsTr("Enter a name of 1 to %1 bytes (UTF-8).").arg(root.maximumNameBytes)
                             }
 
                             Text {
@@ -732,11 +755,12 @@ Item {
                             }
 
                             Text {
+                                objectName: "tokenSupplyHint"
                                 Layout.fillWidth: true
                                 color: root.validSupply ? "#A9A098" : "#F08A76"
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
-                                text: root.validSupply ? qsTr("Raw u128 value. Display decimals are inferred by clients, not stored here.") : qsTr("Enter an unsigned 128-bit integer between 0 and 340282366920938463463374607431768211455.")
+                                text: root.supplyHint()
                             }
 
                             ColumnLayout {
@@ -825,6 +849,8 @@ Item {
 
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                visible: root.hasMetadata
+                                Layout.preferredHeight: visible ? implicitHeight : 0
                                 spacing: 8
 
                                 RowLayout {
@@ -845,52 +871,7 @@ Item {
                                         Text {
                                             color: "#A9A098"
                                             font.pixelSize: 12
-                                            text: root.requiresMetadata ? qsTr("Required for non-fungible definitions") : qsTr("Optional for fungible definitions")
-                                        }
-                                    }
-
-                                CheckBox {
-                                    id: metadataCheckBox
-
-                                    objectName: "tokenMetadataCheckBox"
-
-                                        Layout.alignment: Qt.AlignVCenter
-                                        Accessible.name: qsTr("Include metadata account")
-                                        checked: root.hasMetadata
-                                        enabled: !root.requiresMetadata
-                                        text: qsTr("Include")
-
-                                        onToggled: {
-                                            root.metadataEnabled = checked;
-                                            root.clearDraftState();
-                                        }
-
-                                        contentItem: Text {
-                                            leftPadding: metadataCheckBox.indicator.width + metadataCheckBox.spacing
-                                            color: metadataCheckBox.enabled ? "#B8ADA3" : "#6D6761"
-                                            font.pixelSize: 12
-                                            text: metadataCheckBox.text
-                                            verticalAlignment: Text.AlignVCenter
-                                        }
-
-                                        indicator: Rectangle {
-                                            implicitWidth: 18
-                                            implicitHeight: 18
-                                            x: metadataCheckBox.leftPadding
-                                            y: metadataCheckBox.topPadding + (metadataCheckBox.availableHeight - height) / 2
-                                            radius: 4
-                                            color: metadataCheckBox.checked ? "#F26A21" : "#101010"
-                                            border.color: metadataCheckBox.activeFocus ? "#FFB26B" : metadataCheckBox.checked ? "#F26A21" : "#8E8780"
-                                            border.width: metadataCheckBox.activeFocus ? 2 : 1
-
-                                            Rectangle {
-                                                anchors.centerIn: parent
-                                                width: 6
-                                                height: 6
-                                                radius: 3
-                                                color: "#151515"
-                                                visible: metadataCheckBox.checked
-                                            }
+                                            text: qsTr("Stored on the NFT definition")
                                         }
                                     }
                                 }
@@ -906,7 +887,7 @@ Item {
                                         color: "#A9A098"
                                         font.pixelSize: 12
                                         wrapMode: Text.Wrap
-                                        text: qsTr("Only the standard, URI, creators, definition link, and primary-sale date are stored. URI content is not validated by the program.")
+                                        text: qsTr("Only the standard, URI (up to 256 bytes) and creators (up to 256 bytes) are stored. URI content is not validated by the program.")
                                     }
 
                                     RowLayout {
@@ -955,6 +936,8 @@ Item {
                                     TextField {
                                         id: metadataUriField
 
+                                        objectName: "tokenMetadataUriField"
+
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 44
                                         Accessible.name: qsTr("Metadata URI")
@@ -969,9 +952,20 @@ Item {
                                         background: Rectangle {
                                             radius: 7
                                             color: "#101010"
-                                            border.color: metadataUriField.activeFocus ? "#F26A21" : "#343434"
+                                            border.color: metadataUriField.activeFocus ? "#F26A21" : !root.validUri ? "#D85F4B" : "#343434"
                                             border.width: 1
                                         }
+                                    }
+
+                                    Text {
+                                        objectName: "tokenMetadataUriHint"
+                                        Layout.fillWidth: true
+                                        visible: !root.validUri
+                                        Layout.preferredHeight: visible ? implicitHeight : 0
+                                        color: "#F08A76"
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                        text: qsTr("The URI can be at most %1 bytes (UTF-8).").arg(root.maximumMetadataBytes)
                                     }
 
                                     Text {
@@ -982,6 +976,8 @@ Item {
 
                                     TextField {
                                         id: creatorsField
+
+                                        objectName: "tokenCreatorsField"
 
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 44
@@ -997,9 +993,20 @@ Item {
                                         background: Rectangle {
                                             radius: 7
                                             color: "#101010"
-                                            border.color: creatorsField.activeFocus ? "#F26A21" : "#343434"
+                                            border.color: creatorsField.activeFocus ? "#F26A21" : !root.validCreators ? "#D85F4B" : "#343434"
                                             border.width: 1
                                         }
+                                    }
+
+                                    Text {
+                                        objectName: "tokenCreatorsHint"
+                                        Layout.fillWidth: true
+                                        visible: !root.validCreators
+                                        Layout.preferredHeight: visible ? implicitHeight : 0
+                                        color: "#F08A76"
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                        text: qsTr("Creators can be at most %1 bytes (UTF-8).").arg(root.maximumMetadataBytes)
                                     }
                                 }
                             }
@@ -1107,7 +1114,7 @@ Item {
                                         color: "#A9A098"
                                         font.pixelSize: 12
                                         wrapMode: Text.Wrap
-                                        text: root.hasMetadata ? qsTr("A definition account, an initial holding, and a metadata account.") : qsTr("A definition account and an initial holding.")
+                                        text: root.isFungible ? qsTr("A definition account and an initial holding.") : qsTr("A definition account and a master holding.")
                                     }
                                 }
                             }
@@ -1217,52 +1224,6 @@ Item {
                                 color: holdingTargetField.text.length === 0 || root.validHoldingTarget ? "#A9A098" : "#F08A76"
                                 font.pixelSize: 12
                                 text: holdingTargetField.text.length === 0 || root.validHoldingTarget ? qsTr("Fresh public wallet account; receives the initial state.") : qsTr("Enter a base58 account ID or 64-character hex account ID.")
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                visible: root.hasMetadata
-                                Layout.preferredHeight: visible ? implicitHeight : 0
-                                spacing: 7
-
-                                Text {
-                                    color: "#A9A098"
-                                    font.pixelSize: 12
-                                    text: qsTr("Metadata target account")
-                                }
-
-                                TextField {
-                                    id: metadataTargetField
-
-                                    objectName: "tokenMetadataTargetField"
-
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 44
-                                    Accessible.name: qsTr("Metadata target account ID")
-                                    clip: true
-                                    color: "#E7E1D8"
-                                    font.family: "monospace"
-                                    font.pixelSize: 13
-                                    placeholderText: qsTr("New authorized account ID")
-                                    placeholderTextColor: "#8E8780"
-                                    selectByMouse: true
-
-                                    onTextEdited: root.clearDraftState()
-
-                                    background: Rectangle {
-                                        radius: 7
-                                        color: "#101010"
-                                        border.color: metadataTargetField.activeFocus ? "#F26A21" : metadataTargetField.text.length > 0 && !root.validMetadataTarget ? "#D85F4B" : "#343434"
-                                        border.width: 1
-                                    }
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    color: metadataTargetField.text.length === 0 || root.validMetadataTarget ? "#A9A098" : "#F08A76"
-                                    font.pixelSize: 12
-                                    text: metadataTargetField.text.length === 0 || root.validMetadataTarget ? qsTr("Fresh public wallet account; stores the metadata record.") : qsTr("Enter a base58 account ID or 64-character hex account ID.")
-                                }
                             }
 
                             RowLayout {
@@ -1467,9 +1428,8 @@ Item {
 
                                 Repeater {
                                     model: [
-                                        { label: qsTr("Definition"), value: definitionTargetField.text, ok: root.validDefinitionTarget, metadata: false },
-                                        { label: root.isFungible ? qsTr("Initial holding") : qsTr("Master holding"), value: holdingTargetField.text, ok: root.validHoldingTarget, metadata: false },
-                                        { label: qsTr("Metadata"), value: metadataTargetField.text, ok: root.validMetadataTarget, metadata: true }
+                                        { label: qsTr("Definition"), value: definitionTargetField.text, ok: root.validDefinitionTarget },
+                                        { label: root.isFungible ? qsTr("Initial holding") : qsTr("Master holding"), value: holdingTargetField.text, ok: root.validHoldingTarget }
                                     ]
 
                                     delegate: RowLayout {
@@ -1478,7 +1438,6 @@ Item {
                                         required property var modelData
 
                                         Layout.fillWidth: true
-                                        visible: !reviewTargetRow.modelData.metadata || root.hasMetadata
                                         spacing: 8
 
                                         Text {
@@ -1522,7 +1481,7 @@ Item {
                                     color: "#F2D8C7"
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
-                                    text: root.hasMetadata ? qsTr("Metadata-backed definitions use typed serialization.") : qsTr("Fungible definitions use the standard Token Program fields.")
+                                    text: root.isFungible ? qsTr("Submitted to the Token Program.") : qsTr("Submitted to the NFT Program, with the metadata on the definition.")
                                 }
                             }
 
@@ -1842,7 +1801,7 @@ Item {
                                     color: "#A9A098"
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
-                                    text: root.step === 0 ? qsTr("Account targets appear next.") : root.step === 1 ? qsTr("Review unlocks when every target is valid.") : root.prepared ? qsTr("Transaction submitted to the Token Program.") : qsTr("Ready for final review.")
+                                    text: root.step === 0 ? qsTr("Account targets appear next.") : root.step === 1 ? qsTr("Review unlocks when every target is valid.") : root.prepared ? (root.isFungible ? qsTr("Transaction submitted to the Token Program.") : qsTr("Transaction submitted to the NFT Program.")) : qsTr("Ready for final review.")
                                 }
                             }
                         }

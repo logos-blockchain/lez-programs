@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the app test suites: shared wallet C++ and QML, AMM C++ and QML, token QML,
+# Runs the app test suites: shared wallet C++ and QML, AMM C++ and QML, token C++ and QML,
 # inside the flake's app-tests dev shell (Qt from its nixpkgs pin). The AMM QML
 # tests also need the Logos design system: set LOGOS_DESIGN_SYSTEM to a built
 # package to skip building it.
@@ -46,6 +46,10 @@ if [[ "${apps}" == *" amm "* ]]; then
   cmake -S apps/amm/tests/cpp -B "${build_dir}/amm" -G Ninja
   cmake --build "${build_dir}/amm"
 fi
+if [[ "${apps}" == *" token "* ]]; then
+  cmake -S apps/token/tests/cpp -B "${build_dir}/token" -G Ninja
+  cmake --build "${build_dir}/token"
+fi
 
 failed=0
 run() {
@@ -73,6 +77,7 @@ if [[ "${apps}" == *" amm "* ]]; then
     -import "${wallet_qml}" -input apps/amm/tests/qml
 fi
 if [[ "${apps}" == *" token "* ]]; then
+  run "token C++" ctest --test-dir "${build_dir}/token" --output-on-failure
   run "token QML" qmltestrunner -import "${qt_qml}" -input apps/token/tests/qml
 fi
 

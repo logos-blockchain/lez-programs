@@ -39,7 +39,7 @@ public:
     /// accepts 32-byte hex or base58. Success adds `definition`; failures use
     /// invalid_account_id, account_read_failed, nft_program_mismatch (no NFT state
     /// on the account), invalid_definition_data, invalid_account_data,
-    /// config_missing, or backend_error.
+    /// config_missing, config_invalid, or backend_error.
     LogosMap inspectDefinition(const std::string& definition_id);
 
     /// Reads and decodes an NFT holding: a master (`printBalanceRaw`) or a copy
@@ -106,6 +106,7 @@ private:
 
     std::vector<std::uint8_t> loadNftBinary() const;
     std::string loadNftProgramId() const;
+    // The configured program, or {"error": config_missing | config_invalid | backend_error}.
     nlohmann::json nftProgramInfo();
     std::string normalizeAccountId(const std::string& id);
     nlohmann::json readPublicAccount(const std::string& account_id);

@@ -18,8 +18,8 @@ class LogosWalletProvider;
 class WalletController;
 
 // Source-side implementation of the Token UI view contract. Wallet lifecycle
-// stays in the reusable shared wallet classes; token reads and submissions are
-// forwarded to the token_module core module.
+// stays in the reusable shared wallet classes; fungible token reads and
+// submissions go to the token_module core module, NFT ones to nft_module.
 class TokenUiBackend : public TokenUiBackendSimpleSource {
     Q_OBJECT
     Q_PROPERTY(WalletAccountModel* accountModel READ accountModel CONSTANT)
@@ -47,26 +47,20 @@ public slots:
     QVariantMap tokenProgramInfo() override;
     QVariantMap inspectDefinition(QString definitionId) override;
     QVariantMap inspectHolding(QString holdingId) override;
-    QVariantMap inspectMetadata(QString metadataId) override;
     QVariantMap walletTokenAccounts() override;
+    QVariantMap nftProgramInfo() override;
+    QVariantMap inspectNftDefinition(QString definitionId) override;
+    QVariantMap inspectNftHolding(QString holdingId) override;
+    QVariantMap walletNftAccounts() override;
     QVariantMap walletDefinitions() override;
 
     QVariantMap createFungible(QString definitionTargetId, QString holdingTargetId,
                                QString name, QString totalSupplyRaw,
                                QString mintAuthority) override;
-    QVariantMap createFungibleWithMetadata(QString definitionTargetId,
-                                            QString holdingTargetId,
-                                            QString metadataTargetId, QString name,
-                                            QString totalSupplyRaw,
-                                            QString mintAuthority,
-                                            QString metadataStandard, QString uri,
-                                            QString creators) override;
-    QVariantMap createNonFungible(QString definitionTargetId,
-                                  QString masterHoldingTargetId,
-                                  QString metadataTargetId, QString name,
-                                  QString printableSupplyRaw,
-                                  QString metadataStandard, QString uri,
-                                  QString creators) override;
+    QVariantMap createNft(QString definitionTargetId, QString masterTargetId,
+                          QString name, QString printableSupplyRaw,
+                          QString metadataStandard, QString uri,
+                          QString creators) override;
 
     QVariantMap initializeHolding(QString definitionId, QString holdingTargetId) override;
     QVariantMap transfer(QString senderHoldingId, QString recipientHoldingId,
@@ -78,7 +72,12 @@ public slots:
     QVariantMap setAuthority(QString definitionId, QString newAuthority) override;
     QVariantMap setAuthorityWithAuthority(QString definitionId, QString authorityId,
                                           QString newAuthority) override;
-    QVariantMap printNft(QString masterHoldingId, QString printedHoldingTargetId) override;
+
+    QVariantMap initializeNftHolding(QString definitionId,
+                                     QString holdingTargetId) override;
+    QVariantMap transferNft(QString senderHoldingId, QString recipientHoldingId) override;
+    QVariantMap printNft(QString masterHoldingId, QString recipientHoldingId) override;
+    QVariantMap burnNft(QString definitionId, QString holdingId, QString amountRaw) override;
 
 private:
     void syncWalletState();

@@ -4,11 +4,11 @@
   "type": "ui_qml",
   "category": "token",
   "display_name": "Token",
-  "description": "Logos UI module for creating and inspecting Token Program assets",
+  "description": "Logos UI module for creating and inspecting Token and NFT Program assets",
   "main": "token_ui_plugin",
   "view": "qml/Main.qml",
   "icon": "icons/token.png",
-  "dependencies": [{ "name": "lez_core", "version": "0.8.1" }, "token_module"],
+  "dependencies": [{ "name": "lez_core", "version": "0.8.1" }, "token_module", "nft_module"],
 
   "nix": {
     "packages": {

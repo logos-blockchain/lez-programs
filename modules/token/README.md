@@ -190,8 +190,11 @@ set, the module reads the program loader's actor state on `TOKEN_PROGRAM_ID` (a
 tagged `ProgramHeader`) and requires its `image_id` to match, behind an immutable
 header (`wallet program-loader deploy --immutable`), then reports it as
 `imageIdHex`. A mutable header could be updated to other bytecode at the same
-address, so it doesn't count. A binary alone, one that does not match the
-deployment, or a mutable header leaves the module unconfigured (`config_missing`).
+address, so it doesn't count. Without `TOKEN_PROGRAM_ID` (a binary alone
+included) the module is unconfigured (`config_missing`). An invalid
+`TOKEN_PROGRAM_ID`, or a binary that is unreadable, does not match the deployment
+or sits behind a mutable header, is `config_invalid`; a failed header read is
+`backend_error`.
 
 Set `TOKEN_DEBUG=1` on the daemon to emit safe adapter diagnostics to module
 stderr. Debug logging never includes wallet storage or recovery material.
