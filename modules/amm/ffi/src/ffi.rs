@@ -5,15 +5,19 @@ use std::{
 
 use serde::{de::DeserializeOwned, Serialize};
 
-use crate::api::{
-    self, AddLiquidityPlanRequest, AddLiquidityQuoteRequest, AmmApiError, AmmResult,
-    ConfigAccountRequest, ConfigIdRequest, CreateOraclePriceAccountPlanRequest,
-    CreatePoolPlanRequest, CreatePoolQuoteRequest, CreatePriceObservationsPlanRequest,
-    FeeTiersRequest, PairIdsRequest, PoolIdRequest, ProgramIdRequest, RemoveLiquidityPlanRequest,
-    RemoveLiquidityQuoteRequest, ResolvePoolRequest, ResolveTokensRequest, SwapExactInPlanRequest,
-    SwapExactInQuoteRequest, SwapExactOutPlanRequest, SwapExactOutQuoteRequest, SwapPairRequest,
-    SyncReservesPlanRequest, TokenHoldingsRequest, TransferOwnershipPlanRequest,
-    WithdrawProtocolFeesPlanRequest,
+use crate::{
+    api::{
+        self, AddLiquidityPlanRequest, AddLiquidityQuoteRequest, AmmApiError, AmmResult,
+        ConfigAccountRequest, ConfigIdRequest, CreateOraclePriceAccountPlanRequest,
+        CreatePoolPlanRequest, CreatePoolQuoteRequest, CreatePriceObservationsPlanRequest,
+        FeeTiersRequest, PairIdsRequest, PoolIdRequest, ProgramIdRequest,
+        RemoveLiquidityPlanRequest, RemoveLiquidityQuoteRequest, ResolvePoolRequest,
+        ResolveTokensRequest, SwapExactInPlanRequest, SwapExactInQuoteRequest,
+        SwapExactOutPlanRequest, SwapExactOutQuoteRequest, SwapPairRequest,
+        SyncReservesPlanRequest, TokenHoldingsRequest, TransferOwnershipPlanRequest,
+        WithdrawProtocolFeesPlanRequest,
+    },
+    public_account::{read_public_account, PublicAccountRequest},
 };
 
 #[derive(Serialize)]
@@ -80,6 +84,13 @@ fn encode_envelope(envelope: &Envelope) -> *mut c_char {
         Err(_) => CString::new(r#"{"ok":false,"error":"response contains NUL"}"#)
             .map_or(std::ptr::null_mut(), CString::into_raw),
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn amm_read_public_account(request_json: *const c_char) -> *mut c_char {
+    call::<PublicAccountRequest>(request_json, |request| {
+        read_public_account(request).map_err(Into::into)
+    })
 }
 
 #[unsafe(no_mangle)]

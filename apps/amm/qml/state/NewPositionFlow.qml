@@ -7,6 +7,9 @@ QtObject {
     property var runtime: null
     property bool active: false
 
+    readonly property bool walletConnected: root.backend !== null && root.backend.isWalletOpen === true
+    onWalletConnectedChanged: if (!root.walletConnected) root.pendingLpHolding = null
+
     readonly property bool walletStateReady: root.backend !== null
                                                && root.backend.walletStateReady === true
     readonly property var viewState: ({
@@ -29,6 +32,7 @@ QtObject {
     property bool quoteLoading: false
     property bool quoteStale: true
     property bool submitting: false
+    property var pendingLpHolding: null
     property string transactionId: ""
     property string flowErrorCode: ""
     property string quoteErrorCode: ""
@@ -309,11 +313,16 @@ QtObject {
 
     // Add liquidity to an existing pool via the addLiquidity op. The minted LP goes to the
     // holding the user chose (createLpNew=false), consolidating an existing position — or to a
-    // fresh account when they opt to create one. The submit reuses the addLiquidityQuote result
-    // (maxAmounts + minimumLp) carried on the snapshot. No confirmation poll yet.
+    // fresh account when they opt to create one. The module confirms initialization
+    // before it submits the deposit. Retries reuse the new LP account.
     function addLiquidity(snapshot) {
         if (!snapshot.createLpNew && String(snapshot.lpHoldingId || "").length > 0) {
-            root.submitAddLiquidity(snapshot, String(snapshot.lpHoldingId))
+            root.submitAddLiquidity(snapshot, String(snapshot.lpHoldingId), false)
+            return
+        }
+        const definition = String(snapshot.lpDefinitionId || "")
+        if (definition && root.pendingLpHolding && root.pendingLpHolding.definition === definition) {
+            root.submitAddLiquidity(snapshot, root.pendingLpHolding.id, true)
             return
         }
         root.runtime.watch(root.backend.createAccountPublic(),
@@ -322,20 +331,22 @@ QtObject {
                     root.finishSubmitFailure(root.quoteError("wallet_submission_failed"))
                     return
                 }
-                root.submitAddLiquidity(snapshot, String(lpId))
+                root.pendingLpHolding = { definition: definition, id: String(lpId) }
+                root.submitAddLiquidity(snapshot, String(lpId), true)
             },
             function(error) {
                 root.finishSubmitFailure(root.quoteError("wallet_submission_failed"))
             })
     }
 
-    function submitAddLiquidity(snapshot, lpHoldingId) {
+    function submitAddLiquidity(snapshot, lpHoldingId, initializeLpHolding) {
         var request = {
             "tokenAId": snapshot.request.tokenAId,
             "tokenBId": snapshot.request.tokenBId,
             "holdingAId": snapshot.holdingAId,
             "holdingBId": snapshot.holdingBId,
             "lpHoldingId": lpHoldingId,
+            "initializeLpHolding": initializeLpHolding,
             "maxAmountA": snapshot.request.maxAmountA,
             "maxAmountB": snapshot.request.maxAmountB,
             "minLp": snapshot.minLp,
@@ -346,6 +357,8 @@ QtObject {
             function(result) {
                 if (result && result.status === "ok"
                         && String(result.transactionId || "").length > 0) {
+                    if (initializeLpHolding)
+                        root.pendingLpHolding = null
                     root.submitting = false
                     root.transactionId = String(result.transactionId)
                     root.flowErrorCode = ""

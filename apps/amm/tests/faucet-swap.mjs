@@ -7,8 +7,9 @@
 //      with NO token A, so it is absent from the swap's sell-account picker.
 //   2. We submit a FaucetMint through the token-mint-authority program (via spel,
 //      out of band from the UI — the UI has no faucet feature) which mints token A
-//      to holder2's holding. This is the whole point of setting every test token's
-//      mint_authority to the faucet PDA in setup-amm-testnet.sh.
+//      to holder2's holding, initializing it (the holding signs the claim). This
+//      is the whole point of setting every test token's mint_authority to the
+//      faucet PDA in setup-amm-testnet.sh.
 //   3. Because the app already loaded its holdings snapshot BEFORE the mint, the new
 //      holding does not appear on its own — the UI must be REFRESHED. We call
 //      backend.refreshBalances() (re-scan the wallet from the sequencer) followed by
@@ -24,7 +25,8 @@
 //   * the app is running against the isolated test wallet + test token config.
 //   * `spel` is on PATH and LEE_WALLET_HOME_DIR points at the SAME isolated wallet
 //     the app uses (defaults to apps/amm/tests/testnet/.wallet if unset), so the
-//     faucet mint is signed by the same keys.
+//     faucet mint is signed by the same keys. The app's fee payer (the wallet
+//     control's choice, by default its best-funded account) pays the swap's fee.
 // ---------------------------------------------------------------------------
 
 import { resolve } from "node:path";
@@ -50,10 +52,9 @@ const MANIFEST_PATH = new URL("./testnet/faucet.json", import.meta.url).pathname
 const WALLET_HOME =
   process.env.LEE_WALLET_HOME_DIR ||
   new URL("./testnet/.wallet", import.meta.url).pathname;
-// The isolated wallet stores its keys in the clear (see setup), so spel signs
-// non-interactively; feed the test password on stdin anyway in case a build of
-// spel prompts, so the test never hangs.
-const WALLET_PASSWORD = process.env.TEST_WALLET_PASSWORD ?? "test";
+// The test wallet's storage password; setup-amm-testnet.sh leaves it empty (the
+// keys are stored in the clear) unless TEST_WALLET_PASSWORD sets one.
+const WALLET_PASSWORD = process.env.TEST_WALLET_PASSWORD ?? "";
 
 // The swap's account model exposes each holding's id as hex (the FFI does
 // hex::encode(account_id), and the backend takes *Hex holding ids), while the
@@ -88,7 +89,7 @@ function loadManifest() {
   const m = JSON.parse(raw);
   for (const key of [
     "tokenProgramId", "tokenIdl", "faucetProgramId", "faucetIdl", "recipient", "mintAllowance",
-    "userHolding", "tokenDefinition", "mintAuthority", "clock", "feePayer", "fundAmount",
+    "userHolding", "tokenDefinition", "mintAuthority", "clock", "feePayer",
   ]) {
     if (!m[key]) throw new Error(`faucet manifest is missing "${key}"`);
   }
@@ -256,158 +257,79 @@ async function saveShot(app, name) {
 
 // --- spel transactions (out of band from the UI) ----------------------------
 
-// Run a spel program instruction against the isolated test wallet. Returns the
-// combined stdout+stderr. On a non-zero exit, throws UNLESS the output matches one
-// of `tolerate` (a list of regexes for expected, benign failures on re-runs), in
-// which case it returns the output with `.tolerated = <matched index>` attached.
-function runSpel(args, { tolerate = [], feePayer } = {}) {
-  // Since LEZ v0.2.5 a non-exempt public transaction is rejected ("Incorrect fee")
-  // unless it carries a fee declaration; spel builds one from --fee-payer. That is a
-  // global, so it goes before the `--` that starts the instruction.
-  const full = [...args];
-  if (feePayer) full.splice(full.indexOf("--"), 0, "--fee-payer", feePayer);
-  console.log(`    $ spel ${full.join(" ")}`);
-  const env = { ...process.env, LEE_WALLET_HOME_DIR: WALLET_HOME };
+// spel and the wallet read the isolated test wallet and its storage password from the
+// environment (LEE_WALLET_PASSWORD keeps them from prompting).
+const SPEL_ENV = {
+  ...process.env, LEE_WALLET_HOME_DIR: WALLET_HOME, LEE_WALLET_PASSWORD: WALLET_PASSWORD,
+};
+
+// The state an account holds under one program, decoded with that program's IDL
+// (`spel inspect <account>@<program>`), e.g. `{ Holding: { definition_id, balance } }`.
+// null when the account holds no state under that program.
+function inspectState(idl, programId, account) {
   try {
-    return execFileSync("spel", full, {
-      cwd: REPO_ROOT, env, input: `${WALLET_PASSWORD}\n`, encoding: "utf8",
-    });
-  } catch (err) {
-    const out = `${err.stdout || ""}${err.stderr || ""}`;
-    const idx = tolerate.findIndex((re) => re.test(out));
-    if (idx >= 0) { const r = new String(out); r.tolerated = idx; return r; }
-    throw new Error(`spel ${full[full.indexOf("--") + 1]} failed:\n${out}`);
-  }
-}
-
-const confirmed = (out) =>
-  /Transaction confirmed/i.test(out) && /included in a block/i.test(out);
-
-// The swap is signed by holder2's HOLDING account, and the AMM module submits with
-// the wallet's default payer — the first signing account, i.e. that holding. So it
-// needs a native balance of its own or the sequencer rejects the fee declaration and
-// the UI reports an empty response. setup-amm-testnet.sh can't do this for us: the
-// holding doesn't exist until initializeHolding() creates it, and `initialize_account`
-// asserts the target is still Account::default() (balance AND nonce zero), so the
-// funding has to land after it. Idempotent — a re-run tops up only what fell short.
-function fundHolding(m) {
-  const id = m.userHolding;
-  const target = BigInt(m.fundAmount);
-  const env = { ...process.env, LEE_WALLET_HOME_DIR: WALLET_HOME };
-  const wallet = (args) =>
-    execFileSync("wallet", args, { cwd: REPO_ROOT, env, input: `${WALLET_PASSWORD}\n`, encoding: "utf8" });
-
-  let balance = 0n;
-  try {
-    // A never-funded account simply isn't on chain yet; no match means zero.
-    const match = /"balance":(\d+)/.exec(wallet(["account", "get", "-a", `Public/${id}`]));
-    if (match) balance = BigInt(match[1]);
-  } catch { /* not on chain yet -> zero */ }
-
-  if (balance >= target) {
-    console.log(`    holder2 holding already funded for fees (${balance})`);
-    return;
-  }
-  console.log(`    $ wallet auth-transfer send --from Public/${m.feePayer} --to Public/${id} --amount ${target}`);
-  const out = wallet([
-    "auth-transfer", "send", "--from", `Public/${m.feePayer}`, "--to", `Public/${id}`, "--amount", String(target),
-  ]);
-  if (!confirmed(out) && !/included in block/i.test(out))
-    throw new Error(`funding holder2's holding was not confirmed:\n${out}`);
-  console.log(`    ✅ funded holder2 holding for fees (${target})`);
-}
-
-// Is holder2's token A holding already an initialized TokenHolding on-chain? Read-only
-// `spel inspect`: it exits non-zero when the account is absent/uninitialized (empty
-// data can't decode as a TokenHolding). To avoid mistaking a default/empty decode for
-// a real holding, also require the output to reference token A's definition id (in
-// either encoding) — a decoded token A holding carries it.
-function holdingInitialized(m) {
-  let out;
-  try {
-    out = execFileSync(
-      "spel",
-      ["--idl", m.tokenIdl, "inspect", m.userHolding, "--type", "TokenHolding"],
-      { cwd: REPO_ROOT, env: { ...process.env, LEE_WALLET_HOME_DIR: WALLET_HOME }, encoding: "utf8" },
+    const out = execFileSync(
+      "spel", ["--idl", idl, "--program", programId, "inspect", `${account}@${programId}`],
+      { cwd: REPO_ROOT, env: SPEL_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
+    return JSON.parse(out);
   } catch {
-    return false; // non-zero exit -> not initialized (or unreachable; init will surface it)
+    return null;
   }
-  return out.includes(m.tokenDefinition) || new RegExp(base58ToHex(m.tokenDefinition), "i").test(out);
 }
 
-// Create holder2's token A holding (a zeroized TokenHolding), unless it already exists.
-// The faucet only mints into an EXISTING holding — it doesn't sign user_holding, so it
-// cannot create a fresh one — so this must run first. `initialize_account` DOES sign
-// account_to_initialize, so the fresh-account Claim::Authorized succeeds here. On a
-// re-run we skip it (already initialized); the tolerate list still guards a race.
-function initializeHolding(m) {
-  if (holdingInitialized(m)) {
-    console.log("    holder2 token A holding already initialized — skipping init");
-    return "exists";
-  }
-  const out = runSpel(
-    [
-      "--idl", m.tokenIdl, "--program", m.tokenProgramId, "--", "initialize-account",
-      "--definition-account", m.tokenDefinition,
-      "--account-to-initialize", m.userHolding,
-    ],
-    { tolerate: [/Uninitialized accounts can be initialized/i, /already/i], feePayer: m.feePayer },
-  );
-  if (out.tolerated !== undefined) {
-    console.log("    holder2 token A holding already initialized (race) — continuing");
-    return "exists";
-  }
-  console.log(confirmed(out) ? "    ✅ initialized holder2 token A holding" : "    initialize_account exited 0");
-  return "created";
+// Is holder2's token A holding already a token A holding on-chain?
+function holdingExists(m) {
+  return inspectState(m.tokenIdl, m.tokenProgramId, m.userHolding)?.Holding != null;
 }
 
-// Has the faucet already minted to holder2? The faucet claims a MintAllowance PDA on
-// the FIRST mint and rewrites it thereafter, so the account existing == a mint has
-// happened (and, within 24h, the cooldown is active). Read-only `spel inspect`: exits
-// non-zero when the allowance is absent; when present, confirm it's holder2's record
-// (it carries recipient_id) before treating it as "already minted".
+// Has the faucet already minted to holder2? The faucet creates the claimant's
+// allowance (one per claimant and token definition) on the first claim, so the
+// allowance existing means a claim landed, and within 24h the cooldown is active.
 function mintAlreadyDone(m) {
-  let out;
-  try {
-    out = execFileSync(
-      "spel",
-      ["--idl", m.faucetIdl, "inspect", m.mintAllowance, "--type", "MintAllowance"],
-      { cwd: REPO_ROOT, env: { ...process.env, LEE_WALLET_HOME_DIR: WALLET_HOME }, encoding: "utf8" },
-    );
-  } catch {
-    return false; // no allowance account -> no prior mint
-  }
-  return out.includes(m.recipient) || new RegExp(base58ToHex(m.recipient), "i").test(out);
+  return inspectState(m.faucetIdl, m.faucetProgramId, m.mintAllowance)?.Allowance != null;
 }
 
-// Submit the FaucetMint into holder2's (now existing) token A holding, UNLESS a mint
-// was already done (the allowance PDA exists → the 24h per-(recipient, token) cooldown
-// is/was active). Returns:
+// Submit a FaucetMint from holder2 into its token A holding, UNLESS a mint was already
+// done (the 24h per-(claimant, token) cooldown is/was active). The message goes to
+// the claimant's (holder2's) faucet actor, which must sign; it declares every actor
+// the claim reaches. A destination with no holding yet signs too, so the token program
+// initializes it, so no separate holding initialization is needed. spel exits 0 when
+// the claim changed state and 2 when it was refused in simulation. Returns:
 //   "confirmed" — the mint landed on-chain (the normal, clean-run case),
-//   "cooldown"  — skipped (or blocked) because holder2 was already funded by a prior run.
+//   "cooldown"  — skipped (or refused) because holder2 was already funded by a prior run.
 function faucetMint(m) {
   if (mintAlreadyDone(m)) {
     console.log("    faucet already minted to holder2 (allowance exists) — skipping mint (cooldown)");
     return "cooldown";
   }
-  const out = runSpel(
-    [
-      "--idl", m.faucetIdl, "--program", m.faucetProgramId, "--", "faucet-mint",
-      "--recipient", m.recipient,
-      "--mint-allowance", m.mintAllowance,
-      "--user-holding", m.userHolding,
-      "--token-definition", m.tokenDefinition,
-      "--mint-authority", m.mintAuthority,
-      "--clock", m.clock,
-    ],
-    { tolerate: [/cooldown has not elapsed/i], feePayer: m.feePayer },
-  );
-  if (out.tolerated !== undefined) {
-    console.log("    faucet cooldown active — holder2 was funded by a previous run; continuing");
-    return "cooldown";
+  const signers = ["--signer", m.recipient];
+  if (!holdingExists(m)) signers.push("--signer", m.userHolding);
+  const args = [
+    "--idl", m.faucetIdl, "--program", m.faucetProgramId, "--fee-payer", m.feePayer, "send",
+    "--root", m.recipient, ...signers, "--no-auto-actors",
+    "--actor", m.mintAllowance, "--actor", m.clock, "--actor", m.userHolding,
+    "--actor", `${m.userHolding}@${m.tokenProgramId}`,
+    "--actor", `${m.mintAuthority}@${m.tokenProgramId}`,
+    "--actor", `${m.tokenDefinition}@${m.tokenProgramId}`,
+    "--", "faucet-mint",
+    "--token-program-id", m.tokenProgramId,
+    "--definition", m.tokenDefinition,
+    "--to", m.userHolding,
+  ];
+  console.log(`    $ spel ${args.join(" ")}`);
+  try {
+    execFileSync("spel", args, { cwd: REPO_ROOT, env: SPEL_ENV, encoding: "utf8" });
+  } catch (err) {
+    const out = `${err.stdout || ""}${err.stderr || ""}`;
+    if (/cooldown has not elapsed/i.test(out)) {
+      console.log("    faucet cooldown active — holder2 was funded by a previous run; continuing");
+      return "cooldown";
+    }
+    throw new Error(`spel faucet-mint failed (exit ${err.status}):\n${out}`);
   }
-  console.log(confirmed(out) ? "    ✅ faucet mint confirmed on-chain" : "    faucet mint exited 0 (no marker)");
+  if (!holdingExists(m)) throw new Error("faucet-mint exited 0 but holder2 holds no token A");
+  console.log("    ✅ faucet mint confirmed on-chain");
   return "confirmed";
 }
 
@@ -439,12 +361,9 @@ test("amm faucet-swap: mint token A to a fresh account, refresh, then swap", asy
   const before = await probeSelectable(app, "swapSellAccountSelector", userHoldingHex);
   console.log(`    holder2 holding selectable before mint: ${before}`);
 
-  // 4. Create holder2's token A holding, give it a native balance so it can pay its
-  //    own swap fee, then mint into it via the faucet — all out of band from the UI.
-  //    The initialize step is required because the faucet only mints into an EXISTING
-  //    holding (see initializeHolding()), and it must precede the funding.
-  initializeHolding(m);
-  fundHolding(m);
+  // 4. Mint token A into holder2's fresh holding via the faucet, out of band from
+  //    the UI. The claim initializes the holding. The holding needs no native
+  //    balance: the UI pays the swap's fee from the wallet's fee payer.
   const mintResult = faucetMint(m);
   if (mintResult === "cooldown" && !before) {
     // Cooldown but the account was NOT funded — inconsistent; fail loudly.

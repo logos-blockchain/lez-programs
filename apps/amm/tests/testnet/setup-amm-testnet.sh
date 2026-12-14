@@ -799,14 +799,10 @@ unset _reserves
 ###############################################################################
 # 10. Fund the UI-signing accounts so they can pay transaction fees
 ###############################################################################
-# Since LEZ v0.2.5 every public transaction reserves a fee, and the UI submits with
-# an EMPTY payer, which wallet-ffi reads as "self-pay from the first signing
-# account". For a swap that is `user_input_holding` (the only signer -- see
-# modules/amm/ffi/src/api/swap.rs); for add/remove liquidity it is `user_a`. Those
-# are the holding accounts below, and they are created with a zero native balance,
-# so without this step the sequencer refuses the transaction outright
-# ("Incorrect fee" / PayerCannotFund) -- before execution, so nothing reaches a
-# block and the UI just sees a failed submit.
+# Since LEZ v0.2.5 every public transaction pays a fee. The UI pays it from the fee
+# payer chosen in its wallet control -- by default the best-funded public account,
+# which here is the deploy payer. Funding the holdings below as well lets any of them
+# be chosen as the fee payer, and lets spel sign with them without a separate payer.
 #
 # This MUST run after section 8: the creating instructions (the token's and the
 # pool's `new_definition`) assert their targets equal `Account::default()`, and a
@@ -814,8 +810,7 @@ unset _reserves
 # burns the account's nonce.
 #
 # `holder2-a-holding` is deliberately NOT funded: it holds nothing yet. faucet-swap.mjs
-# claims into it, with its signature, which initializes it. It needs funding between
-# that claim and its first swap.
+# claims into it, with its signature, which initializes it.
 FUND_AMOUNT="${TEST_FUND_AMOUNT:-1000000000000}"
 FUND_ACCOUNTS=(token-a-holding token-b-holding token-c-holding token-d-holding lp-holding holder2)
 
@@ -984,7 +979,6 @@ cat > "$FAUCET_MANIFEST_OUT" <<JSON
   "mintAuthority": "$MINT_AUTHORITY_PDA",
   "clock": "$CLOCK_ACTOR",
   "feePayer": "$DEPLOY_PAYER",
-  "fundAmount": "$FUND_AMOUNT",
   "tokenASymbol": "$TOKEN_A_SYMBOL",
   "tokenBSymbol": "$TOKEN_B_SYMBOL"
 }
