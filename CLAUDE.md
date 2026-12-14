@@ -38,8 +38,9 @@ RISC0_DEV_MODE=1 cargo test -p twap_oracle_program
 # Build and run the Logos module test suites (amm, token, nft, stablecoin, oracle)
 make test-modules
 
-# Run the spel e2e suites (e2e/) against a fresh local sequencer; needs make build-programs,
-# spel, and a LEZ checkout with sequencer_service (standalone) and wallet built. See e2e/README.md
+# Run the e2e suites (e2e/, and the module suites in modules/<module>/tests/e2e/) against a
+# fresh local sequencer; needs make build-programs, spel, nix for the module suites, and a LEZ
+# checkout with sequencer_service (standalone) and wallet built. See e2e/README.md
 LEZ_DIR=<logos-execution-zone checkout> make e2e [SUITES="token nft"]
 
 # Format
@@ -70,7 +71,7 @@ network is not sufficient.
 
 ## CI
 
-Each program, module and app is its own CI job. `scripts/ci-plan.py` picks the jobs a PR touches (all of them on pushes to `main` or when a global file such as `Cargo.lock` changes). When adding a program or module, register it in `COMPONENTS` in that script along with every in-repo crate it builds against; the plan job fails for unregistered ones. Each e2e suite (`e2e/suites/<suite>.sh`) is its own job too, registered as `e2e("<suite>")`; its `# Programs:` line decides which program changes rerun it.
+Each program, module and app is its own CI job. `scripts/ci-plan.py` picks the jobs a PR touches (all of them on pushes to `main` or when a global file such as `Cargo.lock` changes). When adding a program or module, register it in `COMPONENTS` in that script along with every in-repo crate it builds against; the plan job fails for unregistered ones. Each e2e suite (`e2e/suites/<suite>.sh`, or a module suite `modules/<module>/tests/e2e/<suite>.sh`) is its own job too, registered as `e2e("<suite>")`; its `# Programs:` line decides which program changes rerun it.
 
 To land a cross-cutting change one layer at a time (e.g. a LEZ bump: programs first, then module FFIs, then apps), list the components that aren't ported yet in `.github/known-broken.txt`. CI skips them and adds a warning. Remove each entry in the PR that fixes that component. Dry-run locally with `scripts/ci-plan.py --files <path>...`.
 

@@ -222,11 +222,13 @@ jobs:
       - name: Integration tests
         run: cargo test -p integration_tests
 
-  # The spel suites in e2e/suites, one job per suite, each against its own local standalone
-  # sequencer, as spel's smoke test does. The three jobs before them build what the suites
-  # share once, in parallel: LEZ's sequencer and wallet at the lee_core tag in Cargo.toml, spel
-  # at the spel-attrs tag, and the guests. The first two are cached by tag and by the hash of
-  # e2e/build-tools.sh, which builds them.
+  # The e2e suites, one job per suite, each against its own local standalone sequencer, as
+  # spel's smoke test does: the spel suites in e2e/suites, and the module suites in
+  # modules/<module>/tests/e2e, which drive a module through logoscore. The three jobs before
+  # them build what the suites share once, in parallel: LEZ's sequencer and wallet at the
+  # lee_core tag in Cargo.toml, spel at the spel-attrs tag, and the guests. The first two are
+  # cached by tag and by the hash of e2e/build-tools.sh, which builds them. All three hand
+  # their binaries to the suite jobs as artifacts of the run.
   e2e-lez:
     name: E2E → sequencer and wallet
     needs: plan
@@ -337,7 +339,8 @@ jobs:
     needs: [plan, e2e-lez, e2e-spel, e2e-guests]
     if: needs.plan.outputs.e2e != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A module suite builds its module through nix first, as the module job does.
+    timeout-minutes: ${{ matrix.nix && 120 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -366,6 +369,11 @@ jobs:
           # One cache for every suite that runs cargo: they build the same crates, and a cache
           # per suite (over 2 GB each) crowds the others out of the repo's 10 GB.
           cache-key: e2e
+
+      # Only for a module suite (its e2e_init line lists nix): it builds logosctl and the
+      # module installs.
+      - if: matrix.nix
+        uses: ./.github/actions/install-nix
 
       - uses: actions/download-artifact@v4
         with:
