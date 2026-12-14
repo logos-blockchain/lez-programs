@@ -108,6 +108,7 @@ COMPONENTS = [
     # against the stablecoin guest.
     module("stablecoin", "programs/stablecoin/", "programs/token/", "programs/twap_oracle/core/"),
     module("token", "programs/token/core/"),
+    module("nft", "programs/nft/core/"),
     app("wallet", "apps/shared/wallet/"),
     app("amm", "apps/amm/", "apps/shared/wallet/"),
     app("token", "apps/token/"),
@@ -120,7 +121,8 @@ COMPONENTS = [
     {
         "kind": "single",
         "name": "integration",
-        "paths": ["programs/"],
+        # nft_ffi.rs runs the module's FFI plans through the guest.
+        "paths": ["programs/", "modules/nft/ffi/"],
     },
     {
         "kind": "single",

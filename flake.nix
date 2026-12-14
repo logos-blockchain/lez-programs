@@ -121,6 +121,12 @@
           header = "token_ffi.h";
         };
 
+        nftFfi = mkHostFfi {
+          package = "nft_ffi";
+          sourceDir = "modules/nft/ffi";
+          header = "nft_ffi.h";
+        };
+
         oracleFfi = mkHostFfi {
           package = "oracle_ffi";
           sourceDir = "modules/oracle/ffi";
@@ -139,6 +145,7 @@
         packages.oracle_ffi = oracleFfi;
         packages.stablecoin_ffi = stablecoinFfi;
         packages.token_ffi = tokenFfi;
+        packages.nft_ffi = nftFfi;
       }
     );
 
@@ -340,6 +347,35 @@
         // (if attrs ? unit-tests then { token-module-tests = attrs.unit-tests; } else { })
       ) tokenModulePkgs;
 
+      # NFT core module (modules/nft): NFT Program inspection and transaction
+      # planning/submission, built like the token module. Links nft_ffi and reuses
+      # the host-loaded wallet module.
+      nftModuleOutputs = logos-module-builder.lib.mkLogosModule {
+        src = ./modules/nft;
+        configFile = ./modules/nft/metadata.json;
+        flakeInputs = inputs;
+        externalLibInputs = {
+          nft_ffi = { input = self; packages.default = "nft_ffi"; };
+        };
+        tests = {
+          dir = ./modules/nft/tests;
+          # The adapter suite scripts nft_ffi itself (tests/mocks).
+          mockCLibs = [ ];
+        };
+      };
+      nftModulePkgs = nftModuleOutputs.packages or { };
+
+      # Explicit nft-module-* aliases, for the collision reason given for the token
+      # module's above.
+      nftModuleAliases = builtins.mapAttrs (
+        system: attrs:
+        (if attrs ? lgx then { nft-module-lgx = attrs.lgx; } else { })
+        // (if attrs ? lgx-portable then { nft-module-lgx-portable = attrs.lgx-portable; } else { })
+        // (if attrs ? install then { nft-module-install = attrs.install; } else { })
+        // (if attrs ? install-portable then { nft-module-install-portable = attrs.install-portable; } else { })
+        // (if attrs ? unit-tests then { nft-module-tests = attrs.unit-tests; } else { })
+      ) nftModulePkgs;
+
       # Stablecoin core module (modules/stablecoin): singleton discovery,
       # ProtocolParameters decoding, and InitializeProgram orchestration. Rust
       # owns the exact codecs and plan; the module reuses logos_execution_zone
@@ -471,6 +507,8 @@
           ammModAliasPkgs = ammModuleAliases.${system} or { };
           tokenModSysPkgs = tokenModulePkgs.${system} or { };
           tokenModAliasPkgs = tokenModuleAliases.${system} or { };
+          nftModSysPkgs = nftModulePkgs.${system} or { };
+          nftModAliasPkgs = nftModuleAliases.${system} or { };
           oracleModSysPkgs = oracleModulePkgs.${system} or { };
           oracleModAliasPkgs = oracleModuleAliases.${system} or { };
           stablecoinModSysPkgs = stablecoinModulePkgs.${system} or { };
@@ -489,6 +527,9 @@
         // (builtins.removeAttrs tokenModSysPkgs [ "default" ])
         // (if tokenModSysPkgs ? default then { token-module = tokenModSysPkgs.default; } else { })
         // tokenModAliasPkgs
+        // (builtins.removeAttrs nftModSysPkgs [ "default" ])
+        // (if nftModSysPkgs ? default then { nft-module = nftModSysPkgs.default; } else { })
+        // nftModAliasPkgs
         // (builtins.removeAttrs stablecoinModSysPkgs [ "default" ])
         // (if stablecoinModSysPkgs ? default then { stablecoin-module = stablecoinModSysPkgs.default; } else { })
         // stablecoinModAliasPkgs

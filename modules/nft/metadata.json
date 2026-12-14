@@ -1,0 +1,32 @@
+{
+  "name": "nft_module",
+  "version": "0.1.0",
+  "type": "core",
+  "interface": "universal",
+  "category": "nft",
+  "description": "Universal Logos core module for LEZ NFT account reads and transactions",
+  "main": "nft_module_plugin",
+  "dependencies": [
+    {
+      "name": "lez_core",
+      "version": "0.8.1"
+    }
+  ],
+  "nix": {
+    "packages": {
+      "build": [],
+      "runtime": []
+    },
+    "external_libraries": [
+      {
+        "name": "nft_ffi"
+      }
+    ],
+    "cmake": {
+      "find_packages": [],
+      "extra_sources": [],
+      "extra_include_dirs": [],
+      "extra_link_libraries": []
+    }
+  }
+}

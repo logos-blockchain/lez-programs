@@ -2396,6 +2396,7 @@ dependencies = [
  "lee_core",
  "nft-methods",
  "nft_core",
+ "nft_ffi",
  "programs",
  "serde_json",
  "spel-framework-core",
@@ -2813,6 +2814,20 @@ dependencies = [
  "risc0-zkvm",
  "serde",
  "spel-attrs",
+]
+
+[[package]]
+name = "nft_ffi"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "cbindgen",
+ "hex",
+ "lee_core",
+ "nft_core",
+ "risc0-binfmt",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

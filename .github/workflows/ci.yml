@@ -165,6 +165,11 @@ jobs:
       - name: Module tests
         run: nix build --no-link -L .#${{ matrix.name }}-module-tests
 
+      # The plugin itself: the only build that compiles the adapter against the
+      # generated SDK clients, not the tests' stand-ins.
+      - name: Module
+        run: nix build --no-link -L .#${{ matrix.name }}-module
+
   app:
     name: Apps → ${{ matrix.name }}
     needs: plan

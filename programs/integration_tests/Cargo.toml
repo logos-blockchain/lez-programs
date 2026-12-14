@@ -22,6 +22,10 @@ name = "nft"
 path = "tests/nft.rs"
 
 [[test]]
+name = "nft_ffi"
+path = "tests/nft_ffi.rs"
+
+[[test]]
 name = "nft_private"
 path = "tests/nft_private.rs"
 
@@ -58,6 +62,7 @@ borsh = { workspace = true }
 lee = { workspace = true }
 lee_core = { workspace = true, features = ["host", "test_utils"] }
 token_core = { workspace = true }
+nft_ffi = { path = "../../modules/nft/ffi" }
 token-methods = { path = "../token/methods" }
 nft_core = { workspace = true }
 nft-methods = { path = "../nft/methods" }
