@@ -257,6 +257,17 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: ./e2e/build-tools.sh lez /tmp/lez
 
+      # The suite jobs take the binaries from this run's artifact, not the cache: the cache only
+      # spares rebuilds, and GitHub may evict an entry before the suites restore it.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-lez
+          path: |
+            /tmp/lez/target/release/sequencer_service
+            /tmp/lez/target/release/wallet
+          if-no-files-found: error
+          retention-days: 1
+
   e2e-spel:
     name: E2E → spel
     needs: plan
@@ -289,6 +300,14 @@ jobs:
       - name: Build spel
         if: steps.cache.outputs.cache-hit != 'true'
         run: ./e2e/build-tools.sh spel /tmp/spel
+
+      # Like the sequencer and wallet: the suite jobs take it from this run's artifact.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-spel
+          path: /tmp/spel/target/release/spel
+          if-no-files-found: error
+          retention-days: 1
 
   e2e-guests:
     name: E2E → guests
@@ -339,28 +358,26 @@ jobs:
       - if: matrix.cargo
         uses: ./.github/actions/setup-rust
         with:
-          cache-key: e2e-${{ matrix.name }}
+          # One cache for every suite that runs cargo: they build the same crates, and a cache
+          # per suite (over 2 GB each) crowds the others out of the repo's 10 GB.
+          cache-key: e2e
 
-      - name: Restore the sequencer and wallet
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: |
-            /tmp/lez/target/release/sequencer_service
-            /tmp/lez/target/release/wallet
-          key: ${{ runner.os }}-lez-bins-${{ needs.plan.outputs.e2e-lez }}-${{ hashFiles('e2e/build-tools.sh') }}
-          fail-on-cache-miss: true
+          name: e2e-lez
+          path: /tmp/lez/target/release
 
-      - name: Restore spel
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: /tmp/spel/target/release/spel
-          key: ${{ runner.os }}-spel-${{ needs.plan.outputs.e2e-spel }}-${{ hashFiles('e2e/build-tools.sh') }}
-          fail-on-cache-miss: true
+          name: e2e-spel
+          path: /tmp/spel/target/release
 
+      # Artifacts don't keep the executable bit.
       - name: Put spel on PATH
         run: |
+          chmod +x /tmp/lez/target/release/sequencer_service /tmp/lez/target/release/wallet
           mkdir -p ~/.local/bin
-          cp /tmp/spel/target/release/spel ~/.local/bin/
+          install -m 755 /tmp/spel/target/release/spel ~/.local/bin/
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - uses: actions/download-artifact@v4

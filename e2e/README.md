@@ -63,9 +63,11 @@ Each suite is its own job, `E2E → <program>` or `E2E → <program> (private)`,
 `run.sh <suite>` against its own sequencer and uploads `WORK_DIR/logs` when it fails. `scripts/ci-plan.py` picks the suites a PR
 touches: a change to the suite, to `e2e/lib/` or `run.sh`, to a program the suite deploys, or
 to a global file. Three jobs build what the suites share once, in parallel:
-`E2E → sequencer and wallet` and `E2E → spel` run `build-tools.sh` at the pinned tags and cache
-the binaries by tag and by `build-tools.sh`'s hash; `E2E → guests` builds the guests every
-selected suite deploys and hands them to the suite jobs. A suite listed in
+`E2E → sequencer and wallet` and `E2E → spel` run `build-tools.sh` at the pinned tags, and
+cache the binaries by tag and by `build-tools.sh`'s hash to skip the next build; `E2E → guests`
+builds the guests every selected suite deploys. All three hand what they built to the suite
+jobs as artifacts of the run, which, unlike cache entries, GitHub doesn't evict while the run
+needs them. A suite listed in
 `.github/known-broken.txt` as `e2e:<suite>` is skipped.
 
 ## Adding a suite
