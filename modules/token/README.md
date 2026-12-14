@@ -187,7 +187,7 @@ ls result/lib/          # token_module_plugin.dylib  libtoken_ffi.dylib
 
 # The wallet module it depends on — the SAME pin the repo-root flake and
 # amm_module use. See apps/amm/README.md for the fuller build notes.
-nix build 'github:logos-blockchain/logos-execution-zone-module?rev=825d2a41262b9882aa0f9ca837cb03635f7980c2' \
+nix build 'github:logos-blockchain/logos-execution-zone-module?rev=c4a403de2e8a9eb5b02e51890090b636740956d3' \
   --out-link result-lez
 ls result-lez/lib/      # lez_core_plugin.dylib  libwallet_ffi.dylib
 ```
