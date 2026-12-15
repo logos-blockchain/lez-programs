@@ -19,6 +19,7 @@ members = [
     "programs/integration_tests/methods",
     "tools/risc0-packager",
     "tools/idl-gen",
+    "modules/nft/ffi",
     # Not yet ported to LEZ's actor model.
     # Each returns to the workspace with its port:
     "modules/amm/ffi",

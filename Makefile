@@ -81,5 +81,5 @@ release:
 .PHONY: test-modules
 test-modules:
 	nix build --no-link -L \
-		.#amm-module-tests .#token-module-tests \
+		.#amm-module-tests .#token-module-tests .#nft-module-tests \
 		.#stablecoin-module-tests .#oracle-module-tests

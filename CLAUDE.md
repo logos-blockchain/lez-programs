@@ -35,7 +35,7 @@ RISC0_DEV_MODE=1 cargo test -p ata_program
 RISC0_DEV_MODE=1 cargo test -p stablecoin_program
 RISC0_DEV_MODE=1 cargo test -p twap_oracle_program
 
-# Build and run the Logos module test suites (amm, token, stablecoin, oracle)
+# Build and run the Logos module test suites (amm, token, nft, stablecoin, oracle)
 make test-modules
 
 # Run the spel e2e suites (e2e/) against a fresh local sequencer; needs make build-programs,
