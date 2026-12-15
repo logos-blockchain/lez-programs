@@ -65,10 +65,16 @@ def module(name, *paths):
     }
 
 
-def app(name, *paths, package=None):
-    """An app's tests; with a package, the job also builds the app (its C++ against the
-    modules' generated SDK) as that root flake package."""
-    entry = {"kind": "app", "name": name, "paths": [*paths, "scripts/test-apps.sh"]}
+def app(name, *paths, label=None, package=None):
+    """An app's C++ and QML unit tests; `label` names its CI job when `name` doesn't say what
+    it is. With a package, the job also builds the app (its C++ against the modules'
+    generated SDK) as that root flake package."""
+    entry = {
+        "kind": "app",
+        "name": name,
+        "label": label or name,
+        "paths": [*paths, "scripts/test-apps.sh"],
+    }
     if package:
         entry["package"] = package
     return entry
@@ -101,18 +107,23 @@ def e2e(name):
     # The tools the suite checks for in its e2e_init line, of those the job sets up on request.
     tools = re.search(r"^e2e_init\b(.*)$", text, re.MULTILINE)
     tools = tools.group(1).split() if tools else []
-    base, kind = name, None
-    for suffix in ("-private", "-module"):
-        if name.endswith(suffix):
-            base, kind = name.removesuffix(suffix), suffix[1:]
     # A module suite also reruns on a change to its module. Judged inside the repo: the
     # checkout's own path may contain a `modules` directory.
     relative = suite.relative_to(REPO)
-    module_paths = [f"modules/{relative.parts[1]}/"] if relative.parts[0] == "modules" else []
+    module = relative.parts[1] if relative.parts[0] == "modules" else None
+    module_paths = [f"modules/{module}/"] if module else []
+    # The job label says how the suite drives the chain: a module suite through logoscore, the
+    # others through the spel CLI.
+    if module:
+        label = f"logoscore → {module}_module"
+    elif name.endswith("-private"):
+        label = f"spel-cli → {name.removesuffix('-private')} (private)"
+    else:
+        label = f"spel-cli → {name}"
     return {
         "kind": "e2e",
         "name": name,
-        "label": base + (f" ({kind})" if kind else ""),
+        "label": label,
         "programs": " ".join(programs),
         # Whether the job sets up Rust or Nix: a suite that runs cargo or nix lists it in its
         # e2e_init line.
@@ -140,7 +151,13 @@ COMPONENTS = [
     module("token", "programs/token/core/"),
     module("nft", "programs/nft/core/"),
     # Its contract tests run WalletControl against each app's QtRO backend contract.
-    app("wallet", "apps/shared/wallet/", "apps/amm/src/AmmUiBackend.rep", "apps/token/src/TokenUiBackend.rep"),
+    app(
+        "wallet",
+        "apps/shared/wallet/",
+        "apps/amm/src/AmmUiBackend.rep",
+        "apps/token/src/TokenUiBackend.rep",
+        label="shared wallet",
+    ),
     app("amm", "apps/amm/", "apps/shared/wallet/"),
     app("token", "apps/token/", "apps/shared/wallet/", "modules/token/", package="token-ui"),
     e2e("token"),
