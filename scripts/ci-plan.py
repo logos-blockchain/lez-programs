@@ -69,27 +69,52 @@ def app(name, *paths):
     return {"kind": "app", "name": name, "paths": [*paths, "scripts/test-apps.sh"]}
 
 
+def e2e_suite(name):
+    """The file of the suite <name>: e2e/suites/<name>.sh, or a module suite,
+    modules/<module>/tests/e2e/<name>.sh."""
+    found = [REPO / "e2e" / "suites" / f"{name}.sh", *REPO.glob(f"modules/*/tests/e2e/{name}.sh")]
+    found = [f for f in found if f.exists()]
+    if len(found) != 1:
+        sys.exit(f"e2e suite {name}: expected one file, found {[str(f.relative_to(REPO)) for f in found]}")
+    return found[0]
+
+
 def e2e(name):
     """A suite in e2e/suites, named after the program it tests, with -private for its private
-    calls. Its `# Programs:` header line names the programs it deploys, whose guests the job
-    builds."""
-    suite = REPO / "e2e" / "suites" / f"{name}.sh"
+    calls; or a module suite in modules/<module>/tests/e2e, named <program>-module. Its
+    `# Programs:` header line names the programs it deploys, whose guests the job builds."""
+    suite = e2e_suite(name)
+    text = suite.read_text()
     programs = [
         p
-        for line in suite.read_text().splitlines()
+        for line in text.splitlines()
         if line.startswith("# Programs: ")
         for p in line.removeprefix("# Programs: ").split()
     ]
     if not programs:
         sys.exit(f"{suite.relative_to(REPO)}: no '# Programs:' line")
+    # The tools the suite checks for in its e2e_init line, of those the job sets up on request.
+    tools = re.search(r"^e2e_init\b(.*)$", text, re.MULTILINE)
+    tools = tools.group(1).split() if tools else []
+    base, kind = name, None
+    for suffix in ("-private", "-module"):
+        if name.endswith(suffix):
+            base, kind = name.removesuffix(suffix), suffix[1:]
+    # A module suite also reruns on a change to its module. Judged inside the repo: the
+    # checkout's own path may contain a `modules` directory.
+    relative = suite.relative_to(REPO)
+    module_paths = [f"modules/{relative.parts[1]}/"] if relative.parts[0] == "modules" else []
     return {
         "kind": "e2e",
         "name": name,
-        "label": name.removesuffix("-private") + (" (private)" if name.endswith("-private") else ""),
+        "label": base + (f" ({kind})" if kind else ""),
         "programs": " ".join(programs),
-        # Whether the job sets up Rust: a suite that runs cargo lists it in its e2e_init line.
-        "cargo": bool(re.search(r"^e2e_init\b.*\bcargo\b", suite.read_text(), re.MULTILINE)),
-        "paths": ["e2e/run.sh", "e2e/lib/", "e2e/build-tools.sh", f"e2e/suites/{name}.sh", *PROGRAM_SHARED]
+        # Whether the job sets up Rust or Nix: a suite that runs cargo or nix lists it in its
+        # e2e_init line.
+        "cargo": "cargo" in tools,
+        "nix": "nix" in tools,
+        "paths": ["e2e/run.sh", "e2e/lib/", "e2e/build-tools.sh", str(suite.relative_to(REPO)), *PROGRAM_SHARED]
+        + module_paths
         + [path for p in programs for path in (f"programs/{p}/", f"artifacts/{p}-idl.json")],
     }
 
@@ -118,6 +143,7 @@ COMPONENTS = [
     e2e("nft-private"),
     e2e("token_mint_authority"),
     e2e("token_mint_authority-private"),
+    e2e("nft-module"),
     {
         "kind": "single",
         "name": "integration",
@@ -170,7 +196,7 @@ def check_coverage():
     # The integration component covers its test guests.
     found.discard(("program", "integration_tests"))
     found |={("module", p.parent.parent.name) for p in REPO.glob("modules/*/ffi/Cargo.toml")}
-    found |= {("e2e", p.stem) for p in REPO.glob("e2e/suites/*.sh")}
+    found |= {("e2e", p.stem) for p in [*REPO.glob("e2e/suites/*.sh"), *REPO.glob("modules/*/tests/e2e/*.sh")]}
     missing = sorted(f"{kind}:{name}" for kind, name in found - registered)
     if missing:
         sys.exit(f"No CI component for {missing}; add it to COMPONENTS in scripts/ci-plan.py")

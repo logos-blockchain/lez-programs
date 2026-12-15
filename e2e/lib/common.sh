@@ -68,12 +68,14 @@ idl = "$repo_root/artifacts/$1-idl.json"
 EOF
 }
 
-# deploy <program> <binary>: print the address of a fresh deployment.
+# deploy <program> <binary>: print the address of a fresh deployment. Immutable, as e2e/run.sh
+# deploys: a module checks a binary only against an immutable header.
 deploy() {
   local program="$1" bin="$2"
   [ -f "$bin" ] || { echo "no $program binary at $bin: run 'make build-programs'" >&2; exit 1; }
   echo "  deploying $program ($bin)..." >&2
-  spel deploy "$bin" --fee-payer "$FEE_PAYER" --no-save 2>"$log" || { cat "$log" >&2; exit 1; }
+  spel deploy "$bin" --fee-payer "$FEE_PAYER" --immutable --no-save 2>"$log" \
+    || { cat "$log" >&2; exit 1; }
 }
 
 # The variable naming a deployed program's address: TOKEN_MINT_AUTHORITY_PROGRAM for
@@ -86,6 +88,21 @@ program_address() {
   local var
   var="$(program_var "$1")"
   if [ -n "${!var:-}" ]; then echo "${!var}"; else deploy "$1" "${GUEST_DIR:-$repo_root/target/guest}/$1.bin"; fi
+}
+
+# program_binary <program>: the binary deployed as <program>, when it is known: $<PROGRAM>_PROGRAM_BIN
+# (e2e/run.sh sets it to the binary it deployed), else, when program_address deploys it, the
+# binary it deploys. Prints nothing for a reused $<PROGRAM>_PROGRAM without its binary: a local
+# build may not be what was deployed.
+program_binary() {
+  local var bin_var
+  var="$(program_var "$1")"
+  bin_var="${var}_BIN"
+  if [ -n "${!bin_var:-}" ]; then
+    echo "${!bin_var}"
+  elif [ -z "${!var:-}" ]; then
+    echo "${GUEST_DIR:-$repo_root/target/guest}/$1.bin"
+  fi
 }
 
 # Kills a process and everything it started.

@@ -122,7 +122,10 @@ chain_start() {
   export LEE_WALLET_HOME_DIR="$WORK_DIR/wallet"
   export LEE_WALLET_PASSWORD=e2e
   mkdir -p "$LEE_WALLET_HOME_DIR"
-  cp "$WALLET_TEMPLATE" "$LEE_WALLET_HOME_DIR/"
+  # LEZ's debug config sleeps 30s between polls, so every transaction would take at least that.
+  # seq_tx_poll_max_blocks counts polls, not blocks: 210 keeps the 7 minutes it waits in total.
+  jq '.seq_poll_timeout = "2s" | .seq_tx_poll_max_blocks = 210' "$WALLET_TEMPLATE" \
+    >"$LEE_WALLET_HOME_DIR/wallet_config.json"
 
   local _
   for _ in $(seq 1 60); do
