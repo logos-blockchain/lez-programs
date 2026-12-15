@@ -1,5 +1,5 @@
 name: Install Nix
-description: Installs Nix with the logos-co binary cache
+description: Installs Nix with the Logos binary caches
 runs:
   using: "composite"
   steps:
@@ -7,5 +7,6 @@ runs:
       with:
         extra_nix_config: |
           accept-flake-config = true
-          extra-substituters = https://logos-co.cachix.org
-          extra-trusted-public-keys = logos-co.cachix.org-1:12K8609ho1pCt0erUQrOrs/KmOuhWq/EhVwhzQRb35E=
+          extra-substituters = https://cache.nix.logos.co/public https://logos-co.cachix.org
+          extra-trusted-public-keys = public:zaDAOkd+E3cQyFm9J7qejQYd9HoLJc1SJvnk68hNWeI= logos-co.cachix.org-1:12K8609ho1pCt0erUQrOrs/KmOuhWq/EhVwhzQRb35E=
+          fallback = true
