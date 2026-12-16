@@ -76,7 +76,7 @@ jobs:
         run: git ls-files -z '*.toml' | xargs -0 taplo fmt --check
 
   program:
-    name: Programs → ${{ matrix.name }}
+    name: Programs → ${{ matrix.name }} → unit tests, IDL, guest build
     needs: plan
     if: needs.plan.outputs.programs != '[]'
     runs-on: ubuntu-latest
@@ -122,7 +122,7 @@ jobs:
           test -s "target/guest/${{ matrix.name }}.bin"
 
   module-ffi:
-    name: Modules → ${{ matrix.name }} → FFI
+    name: Modules → ${{ matrix.name }} → Rust FFI
     needs: plan
     if: needs.plan.outputs.modules != '[]'
     runs-on: ubuntu-latest
@@ -149,7 +149,7 @@ jobs:
         run: cargo test -p ${{ matrix.crate }}
 
   module:
-    name: Modules → ${{ matrix.name }} → Logos module
+    name: Modules → ${{ matrix.name }} → C++ plugin and tests
     needs: plan
     if: needs.plan.outputs.modules != '[]'
     runs-on: ubuntu-latest
@@ -171,7 +171,7 @@ jobs:
         run: nix build --no-link -L .#${{ matrix.name }}-module
 
   app:
-    name: Apps → ${{ matrix.name }}
+    name: Apps → ${{ matrix.label }} → C++ and QML unit tests
     needs: plan
     if: needs.plan.outputs.apps != '[]'
     runs-on: ubuntu-latest
@@ -205,7 +205,7 @@ jobs:
         run: make check-lez-core-version
 
   integration-tests:
-    name: Programs → integration tests
+    name: Programs → integration tests (in-process chain)
     needs: plan
     if: needs.plan.outputs.integration == 'true'
     runs-on: ubuntu-latest
@@ -235,7 +235,7 @@ jobs:
   # cached by tag and by the hash of e2e/build-tools.sh, which builds them. All three hand
   # their binaries to the suite jobs as artifacts of the run.
   e2e-lez:
-    name: E2E → sequencer and wallet
+    name: E2E → build → sequencer and wallet
     needs: plan
     if: needs.plan.outputs.e2e != '[]'
     runs-on: ubuntu-latest
@@ -281,7 +281,7 @@ jobs:
           retention-days: 1
 
   e2e-spel:
-    name: E2E → spel
+    name: E2E → build → spel
     needs: plan
     if: needs.plan.outputs.e2e != '[]'
     runs-on: ubuntu-latest
@@ -322,7 +322,7 @@ jobs:
           retention-days: 1
 
   e2e-guests:
-    name: E2E → guests
+    name: E2E → build → guests
     needs: plan
     if: needs.plan.outputs.e2e != '[]'
     runs-on: ubuntu-latest
@@ -435,7 +435,7 @@ jobs:
         run: cargo test -p idl-gen -p risc0-packager
 
   benchmark:
-    name: Programs → benchmark
+    name: Checks → benchmark lint
     needs: plan
     if: needs.plan.outputs.benchmark == 'true'
     runs-on: ubuntu-latest

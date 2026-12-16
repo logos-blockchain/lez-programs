@@ -141,7 +141,7 @@ New files must be tracked (or `git add -N`) for the flake to see them.
 
 `tests/e2e/nft-module.sh` drives the module and `lez_core` through a headless
 `logoscore` daemon against a real sequencer, one of the e2e suites (`e2e/README.md`).
-It builds `logosctl` and both modules through nix; CI runs it as `E2E → nft (module)`:
+It builds `logosctl` and both modules through nix; CI runs it as `E2E → logoscore → nft_module`:
 
 ```bash
 LEZ_DIR=<logos-execution-zone checkout> make e2e SUITES=nft-module
