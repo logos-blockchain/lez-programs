@@ -17,10 +17,12 @@ logos_module(
     SOURCES
         src/token_module_impl.h
         src/token_module_impl.cpp
-        src/token_instruction_words.h
-        src/token_instruction_words.cpp
+        src/token_account_read.h
+        src/token_account_read.cpp
         src/token_program_binary.h
         src/token_program_binary.cpp
+        src/token_transaction.h
+        src/token_transaction.cpp
     EXTERNAL_LIBS
         token_ffi
 )

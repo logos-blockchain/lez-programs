@@ -175,7 +175,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.apps != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Building an app also builds its modules and lez_core, like the module job.
+    timeout-minutes: ${{ matrix.package && 90 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -186,6 +187,10 @@ jobs:
 
       - name: C++ and QML tests
         run: ./scripts/test-apps.sh ${{ matrix.name }}
+
+      - name: App
+        if: matrix.package
+        run: nix build --no-link -L .#${{ matrix.package }}
 
   lez-core-version:
     name: Checks → lez_core version
