@@ -1,8 +1,8 @@
 // Token UI end-to-end test, standalone (`nix run .#token-ui`) or in Basecamp.
 //
 // Needs a connected wallet and a reachable sequencer: creates fresh wallet
-// accounts, submits a fixed-supply definition through token_module, and checks
-// it appears in the Inspect view. The fresh target accounts are unfunded, so
+// accounts, submits definitions through token_module (fungible) and nft_module
+// (NFT), and checks they appear in the Inspect view and on chain. The fresh target accounts are unfunded, so
 // the wallet also needs a funded public account to pay the sequencer's fee; the
 // app selects it as the fee payer.
 
@@ -27,6 +27,17 @@ const walletHome =
   process.env.LEE_WALLET_HOME_DIR ||
   fileURLToPath(new URL("../../amm/tests/testnet/.wallet", import.meta.url));
 const walletBin = process.env.TOKEN_E2E_WALLET || "wallet";
+// The deployed programs (header accounts): the independent read takes each
+// program's actor state off an account. The app reads them from the same
+// variables on its host.
+const tokenProgramId = process.env.TOKEN_PROGRAM_ID || "";
+const nftProgramId = process.env.NFT_PROGRAM_ID || "";
+// Each test needs only its own programs; `label` is the wallet account the runner reads
+// the id from when the variable is unset.
+const PROGRAMS = {
+  token: { name: "Token Program", env: "TOKEN_PROGRAM_ID", label: "token-header", id: tokenProgramId },
+  nft: { name: "NFT Program", env: "NFT_PROGRAM_ID", label: "nft-header", id: nftProgramId },
+};
 
 function runWallet(args) {
   return execFileSync(walletBin, args, {
@@ -146,7 +157,7 @@ function hexToBase58(hex) {
   return out;
 }
 
-// Minimal Borsh reader for the token_core account layouts.
+// Minimal Borsh reader for the token_core and nft_core actor states.
 function borshReader(buffer) {
   let offset = 0;
   const take = (length) => {
@@ -162,7 +173,6 @@ function borshReader(buffer) {
       const bytes = take(16);
       return (bytes.readBigUInt64LE(8) << 64n) | bytes.readBigUInt64LE(0);
     },
-    u64: () => take(8).readBigUInt64LE(0),
     accountId: () => take(32).toString("hex"),
     string: () => take(take(4).readUInt32LE(0)).toString("utf8"),
     option: (read) => (take(1)[0] === 1 ? read() : null),
@@ -170,73 +180,56 @@ function borshReader(buffer) {
   };
 }
 
-function decodeFungibleDefinition(data) {
+// Decodes one variant of a state enum, refusing any other variant or trailing bytes.
+function decodeVariant(data, expectedTag, what, readBody) {
   const reader = borshReader(data);
   const tag = reader.u8();
-  if (tag !== 0)
-    throw new Error(`definition variant ${tag} is not Fungible`);
-  const definition = {
+  if (tag !== expectedTag)
+    throw new Error(`state variant ${tag} is not ${what}`);
+  const value = readBody(reader);
+  if (!reader.done())
+    throw new Error(`trailing bytes after ${what}`);
+  return value;
+}
+
+// TokenState::Definition { name, total_supply, authority }
+function decodeFungibleDefinition(data) {
+  return decodeVariant(data, 0, "TokenState::Definition", (reader) => ({
     name: reader.string(),
     totalSupply: reader.u128(),
-    metadataId: reader.option(reader.accountId),
     authority: reader.option(reader.accountId),
-  };
-  if (!reader.done())
-    throw new Error("trailing bytes after TokenDefinition");
-  return definition;
+  }));
 }
 
+// TokenState::Holding { definition_id, balance }
 function decodeFungibleHolding(data) {
-  const reader = borshReader(data);
-  const tag = reader.u8();
-  if (tag !== 0)
-    throw new Error(`holding variant ${tag} is not Fungible`);
-  const holding = { definitionId: reader.accountId(), balance: reader.u128() };
-  if (!reader.done())
-    throw new Error("trailing bytes after TokenHolding");
-  return holding;
-}
-
-function decodeNonFungibleDefinition(data) {
-  const reader = borshReader(data);
-  const tag = reader.u8();
-  if (tag !== 1)
-    throw new Error(`definition variant ${tag} is not NonFungible`);
-  const definition = {
-    name: reader.string(),
-    printableSupply: reader.u128(),
-    metadataId: reader.accountId(),
-  };
-  if (!reader.done())
-    throw new Error("trailing bytes after TokenDefinition");
-  return definition;
-}
-
-function decodeNftMasterHolding(data) {
-  const reader = borshReader(data);
-  const tag = reader.u8();
-  if (tag !== 1)
-    throw new Error(`holding variant ${tag} is not NftMaster`);
-  const holding = { definitionId: reader.accountId(), printBalance: reader.u128() };
-  if (!reader.done())
-    throw new Error("trailing bytes after TokenHolding");
-  return holding;
+  return decodeVariant(data, 1, "TokenState::Holding", (reader) => ({
+    definitionId: reader.accountId(),
+    balance: reader.u128(),
+  }));
 }
 
 const METADATA_STANDARDS = ["Simple", "Expanded"];
 
-function decodeMetadata(data) {
-  const reader = borshReader(data);
-  const metadata = {
+// NftState::Definition { name, printable_supply, metadata { standard, uri, creators } }
+function decodeNftDefinition(data) {
+  return decodeVariant(data, 0, "NftState::Definition", (reader) => ({
+    name: reader.string(),
+    printableSupply: reader.u128(),
+    metadata: {
+      standard: METADATA_STANDARDS[reader.u8()],
+      uri: reader.string(),
+      creators: reader.string(),
+    },
+  }));
+}
+
+// NftState::Master { definition_id, print_balance }
+function decodeNftMaster(data) {
+  return decodeVariant(data, 1, "NftState::Master", (reader) => ({
     definitionId: reader.accountId(),
-    standard: METADATA_STANDARDS[reader.u8()],
-    uri: reader.string(),
-    creators: reader.string(),
-    primarySaleDate: reader.u64(),
-  };
-  if (!reader.done())
-    throw new Error("trailing bytes after TokenMetadata");
-  return metadata;
+    printBalance: reader.u128(),
+  }));
 }
 
 // The app reports ids in base58 or hex depending on the field.
@@ -257,15 +250,27 @@ function expectEqual(actual, expected, what) {
     throw new Error(`${what}: expected ${formatValue(expected)}, got ${formatValue(actual)}`);
 }
 
-// Read an account through the `wallet` CLI, independent of the app's read path.
-function walletAccount(accountHex) {
-  const output = runWallet(["account", "get", "--raw", "--account-id", `Public/${hexToBase58(accountHex)}`]);
+function programBase58(id) {
+  return /^[0-9a-fA-F]{64}$/.test(id) ? hexToBase58(id.toLowerCase()) : id;
+}
+
+// Reads `program`'s actor state on an account through the `wallet` CLI, independent of
+// the app's read path.
+function walletActorState(accountHex, program, what) {
+  const scope = programBase58(program);
+  const output = runWallet([
+    "account", "get", "--raw", "--scope", scope,
+    "--account-id", `Public/${hexToBase58(accountHex)}`,
+  ]);
   const start = output.indexOf("{");
   if (start < 0)
-    throw new Error(`chain: account ${accountHex} is not initialized (${output.trim()})`);
-  // The wallet prints status lines around the JSON (e.g. "Stored statistics at …").
+    throw new Error(`chain: ${what} ${accountHex} is not readable (${output.trim()})`);
+  // The wallet prints status lines around the JSON (e.g. "Label: …").
   const account = JSON.parse(output.slice(start, output.lastIndexOf("}") + 1));
-  return { owner: account.program_owner, data: Buffer.from(account.data, "hex") };
+  const data = (account.actor_states || {})[scope];
+  if (!data)
+    throw new Error(`chain: ${what} ${accountHex} has no state of program ${scope}`);
+  return Buffer.from(data, "hex");
 }
 
 // Chain-backed record for `definitionHex` from the Inspect view. Drafts added on
@@ -295,31 +300,26 @@ function verifyFungibleRecord(record, expected) {
     expectEqual(record.authority, record.id, "app: mint authority is the definition");
   if (expected.authorityMode === "external" && !sameAccount(record.authority, expected.authorityHex))
     throw new Error(`app: mint authority ${record.authority} is not ${expected.authorityHex}`);
-  expectEqual(record.metadataId || "", "", "app: metadata id");
   const holding = findHolding(record, expected.holdingHex);
   expectEqual(holding.role, "fungible", "app: holding kind");
   expectEqual(holding.rawBalance, expected.supply, "app: holding balance");
 }
 
 function verifyFungibleOnChain(expected) {
-  const definitionAccount = walletAccount(expected.definitionHex);
-  const holdingAccount = walletAccount(expected.holdingHex);
-  expectEqual(holdingAccount.owner, definitionAccount.owner, "chain: holding and definition owner");
-
-  const definition = decodeFungibleDefinition(definitionAccount.data);
+  const definition = decodeFungibleDefinition(
+    walletActorState(expected.definitionHex, tokenProgramId, "definition"));
   expectEqual(definition.name, expected.name, "chain: definition name");
   expectEqual(definition.totalSupply, BigInt(expected.supply), "chain: total supply");
-  expectEqual(definition.metadataId, null, "chain: metadata id");
   expectEqual(
     definition.authority,
     expected.authorityMode === "fixed" ? null : expected.authorityHex,
     "chain: mint authority",
   );
 
-  const holding = decodeFungibleHolding(holdingAccount.data);
+  const holding = decodeFungibleHolding(
+    walletActorState(expected.holdingHex, tokenProgramId, "holding"));
   expectEqual(holding.definitionId, expected.definitionHex, "chain: holding definition id");
   expectEqual(holding.balance, BigInt(expected.supply), "chain: holding balance");
-  return definitionAccount.owner;
 }
 
 function findHolding(record, holdingHex) {
@@ -332,9 +332,8 @@ function findHolding(record, holdingHex) {
 function verifyNftRecord(record, expected) {
   expectEqual(record.name, expected.name, "app: definition name");
   expectEqual(record.type, "nonFungible", "app: definition type");
+  expectEqual(record.instruction, "createNft", "app: creation instruction");
   expectEqual(record.printableCopies, expected.supply, "app: printable supply");
-  if (!sameAccount(record.metadataId, expected.metadataHex))
-    throw new Error(`app: metadata id ${record.metadataId} is not ${expected.metadataHex}`);
   const metadata = record.metadata || {};
   expectEqual(metadata.standard, expected.standard, "app: metadata standard");
   expectEqual(metadata.uri, expected.uri, "app: metadata uri");
@@ -342,31 +341,22 @@ function verifyNftRecord(record, expected) {
   const holding = findHolding(record, expected.holdingHex);
   expectEqual(holding.role, "nftMaster", "app: holding kind");
   expectEqual(holding.printBalance, expected.supply, "app: master print balance");
+  if (!sameAccount(record.masterHolding, expected.holdingHex))
+    throw new Error(`app: master holding ${record.masterHolding} is not ${expected.holdingHex}`);
 }
 
 function verifyNftOnChain(expected) {
-  const definitionAccount = walletAccount(expected.definitionHex);
-  const holdingAccount = walletAccount(expected.holdingHex);
-  const metadataAccount = walletAccount(expected.metadataHex);
-  expectEqual(holdingAccount.owner, definitionAccount.owner, "chain: holding and definition owner");
-  expectEqual(metadataAccount.owner, definitionAccount.owner, "chain: metadata and definition owner");
-
-  const definition = decodeNonFungibleDefinition(definitionAccount.data);
+  const definition = decodeNftDefinition(
+    walletActorState(expected.definitionHex, nftProgramId, "definition"));
   expectEqual(definition.name, expected.name, "chain: definition name");
   expectEqual(definition.printableSupply, BigInt(expected.supply), "chain: printable supply");
-  expectEqual(definition.metadataId, expected.metadataHex, "chain: metadata id");
+  expectEqual(definition.metadata.standard, expected.standard, "chain: metadata standard");
+  expectEqual(definition.metadata.uri, expected.uri, "chain: metadata uri");
+  expectEqual(definition.metadata.creators, expected.creators, "chain: metadata creators");
 
-  const holding = decodeNftMasterHolding(holdingAccount.data);
-  expectEqual(holding.definitionId, expected.definitionHex, "chain: holding definition id");
-  expectEqual(holding.printBalance, BigInt(expected.supply), "chain: master print balance");
-
-  const metadata = decodeMetadata(metadataAccount.data);
-  expectEqual(metadata.definitionId, expected.definitionHex, "chain: metadata definition id");
-  expectEqual(metadata.standard, expected.standard, "chain: metadata standard");
-  expectEqual(metadata.uri, expected.uri, "chain: metadata uri");
-  expectEqual(metadata.creators, expected.creators, "chain: metadata creators");
-  expectEqual(metadata.primarySaleDate, 0n, "chain: primary sale date");
-  return definitionAccount.owner;
+  const master = decodeNftMaster(walletActorState(expected.holdingHex, nftProgramId, "master"));
+  expectEqual(master.definitionId, expected.definitionHex, "chain: master definition id");
+  expectEqual(master.printBalance, BigInt(expected.supply), "chain: master print balance");
 }
 
 async function selectTab(app, tabName, pageName) {
@@ -478,9 +468,14 @@ async function openTokenApp(app) {
   );
 }
 
-// Fail before touching the UI if the wallet CLI can't read the test wallet:
-// otherwise a definition is created on chain and only the final check fails.
-function preflightWallet() {
+// Fail before touching the UI if a program the test uses has no address, or the wallet
+// CLI can't read the test wallet: otherwise a definition is created on chain and only the
+// final check fails.
+function preflightWallet(programs) {
+  for (const program of programs) {
+    if (!program.id)
+      throw new Error(`${program.env} must name the deployed ${program.name} (or label its header account ${program.label} in the test wallet)`);
+  }
   try {
     runWallet(["account", "get", "--raw", "--account-id", `Public/${hexToBase58("00".repeat(32))}`]);
   } catch (error) {
@@ -510,7 +505,8 @@ async function startCreate(app, label, kind) {
     console.log(`    ${label}: ${what} in ${((now - phaseStart) / 1000).toFixed(1)}s`);
     phaseStart = now;
   };
-  preflightWallet();
+  const program = kind === 0 ? PROGRAMS.token : PROGRAMS.nft;
+  preflightWallet([program]);
   phase("wallet preflight");
   await openTokenApp(app);
   const createPageId = await openFreshCreateView(app);
@@ -521,7 +517,7 @@ async function startCreate(app, label, kind) {
   await selectKind(app, createPageId, kind);
   phase("fresh create view");
   await shot("create-initial");
-  return { createPageId, shot, phase };
+  return { createPageId, shot, phase, program };
 }
 
 // Continue to the account step, create fresh wallet accounts for `fields`
@@ -570,7 +566,7 @@ async function createTargetAccounts(flow, app, fields) {
 }
 
 async function reviewAndSubmit(flow, app) {
-  const { createPageId, shot, phase } = flow;
+  const { createPageId, shot, phase, program } = flow;
   await clickObject(app, "tokenReviewButton");
   await waitForProperty(app, createPageId, "step", (value) => value === 2, "definition review");
   await shot("definition-review");
@@ -584,12 +580,13 @@ async function reviewAndSubmit(flow, app) {
       const error = await prop(app, createPageId, "errorMessage");
       if (prepared !== true && !error)
         throw new Error("transaction is still pending");
-      if (error && error.includes("config_missing"))
-        throw new Error(`${error} (launch the app with TOKEN_PROGRAM_ID set to the deployed token header account)`);
+      // The app's message already names the program.
+      if (error && (error.includes("config_missing") || error.includes("config_invalid")))
+        throw new Error(`${error} (launch the app with ${program.env} set to the deployed ${program.name}'s header account)`);
       if (error)
-        throw new Error(`Token Program rejected request: ${error}`);
+        throw new Error(error);
     },
-    { timeout: 60000, interval: 500, description: "Token Program submission" },
+    { timeout: 60000, interval: 500, description: `${program.name} submission` },
   );
   phase("definition submitted");
   await shot("definition-submitted");
@@ -664,9 +661,9 @@ async function createFungibleAndVerify(app, authorityMode) {
   verifyFungibleRecord(record, expected);
   console.log(`    ${authorityMode}: app read back ${definitionHex}: ${record.name}, supply ${record.rawSupply}`);
 
-  const owner = verifyFungibleOnChain(expected);
+  verifyFungibleOnChain(expected);
   phase("read back by the wallet CLI");
-  console.log(`    ${authorityMode}: wallet CLI read back both accounts; owner ${owner}`);
+  console.log(`    ${authorityMode}: wallet CLI read back the definition and the holding`);
 }
 
 async function createNftAndVerify(app) {
@@ -684,10 +681,9 @@ async function createNftAndVerify(app) {
   const standard = METADATA_STANDARDS[await prop(app, createPageId, "metadataStandard")];
   await flow.shot("create-template");
 
-  const [definitionHex, holdingHex, metadataHex] = await createTargetAccounts(flow, app, [
+  const [definitionHex, holdingHex] = await createTargetAccounts(flow, app, [
     "tokenDefinitionTargetField",
     "tokenHoldingTargetField",
-    "tokenMetadataTargetField",
   ]);
   const expected = {
     name,
@@ -697,7 +693,6 @@ async function createNftAndVerify(app) {
     creators,
     definitionHex,
     holdingHex,
-    metadataHex,
   };
 
   await reviewAndSubmit(flow, app);
@@ -705,9 +700,9 @@ async function createNftAndVerify(app) {
   verifyNftRecord(record, expected);
   console.log(`    nft: app read back ${definitionHex}: ${record.name}, ${record.printableCopies} printable`);
 
-  const owner = verifyNftOnChain(expected);
+  verifyNftOnChain(expected);
   phase("read back by the wallet CLI");
-  console.log(`    nft: wallet CLI read back definition, master holding and metadata; owner ${owner}`);
+  console.log("    nft: wallet CLI read back the definition with its metadata and the master holding");
 }
 
 async function evaluateJson(app, objectId, expression, what) {
@@ -785,7 +780,7 @@ const TYPE_FILTERS = [
 ];
 
 async function filterByType(app) {
-  preflightWallet();
+  preflightWallet([PROGRAMS.token, PROGRAMS.nft]);
   await openTokenApp(app);
   let pageId = await openInspect(app);
   let definitions = await pageDefinitions(app, pageId);

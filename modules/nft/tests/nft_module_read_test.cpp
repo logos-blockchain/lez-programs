@@ -44,7 +44,7 @@ LOGOS_TEST(program_info_needs_the_program_id) {
 LOGOS_TEST(program_info_rejects_an_invalid_program_id) {
     Fixture f;
     ScopedEnv bad{"NFT_PROGRAM_ID", "not-an-id"};
-    assertError(f.module.programInfo(), "config_missing");
+    assertError(f.module.programInfo(), "config_invalid");
 }
 
 LOGOS_TEST(program_info_without_a_binary_reports_no_image_id) {
@@ -75,44 +75,45 @@ LOGOS_TEST(program_info_accepts_the_binary_behind_an_immutable_header) {
 LOGOS_TEST(program_info_rejects_a_matching_mutable_header) {
     BinaryFixture f;
     f.lez().accounts[PROGRAM] = headerReply(IMAGE_ID, false);
-    assertError(f.module.programInfo(), "config_missing");
+    assertError(f.module.programInfo(), "config_invalid");
 }
 
 LOGOS_TEST(program_info_rejects_a_binary_that_is_not_the_deployed_bytecode) {
     BinaryFixture f;
     f.lez().accounts[PROGRAM] = headerReply(std::string(64, 'b'), true);
-    assertError(f.module.programInfo(), "config_missing");
+    assertError(f.module.programInfo(), "config_invalid");
 }
 
+// Configured but unusable is config_invalid; a header that couldn't be read is a backend error.
 LOGOS_TEST(program_info_rejects_an_unreadable_header_or_binary) {
     {
-        BinaryFixture f;  // no header account
-        assertError(f.module.programInfo(), "config_missing");
+        BinaryFixture f;  // no header account at NFT_PROGRAM_ID
+        assertError(f.module.programInfo(), "config_invalid");
     }
     {
         BinaryFixture f;
         f.lez().accounts[PROGRAM] = headerReply(IMAGE_ID, true);
         f.lez().failing_reads.insert(PROGRAM);
-        assertError(f.module.programInfo(), "config_missing");
+        assertError(f.module.programInfo(), "backend_error");
     }
     {
         BinaryFixture f;
         f.lez().accounts[PROGRAM] = headerReply(IMAGE_ID, true);
         ffi::failure("nft_program_id", "bad_request");
-        assertError(f.module.programInfo(), "config_missing");
+        assertError(f.module.programInfo(), "config_invalid");
     }
     {
         Fixture f;
         ScopedEnv missing{"NFT_PROGRAM_BIN", "/nonexistent/nft.bin"};
         f.lez().accounts[PROGRAM] = headerReply(IMAGE_ID, true);
-        assertError(f.module.programInfo(), "config_missing");
+        assertError(f.module.programInfo(), "config_invalid");
     }
 }
 
 // A failed configuration isn't cached: it may become available later.
 LOGOS_TEST(program_info_retries_after_a_failure) {
     BinaryFixture f;
-    assertError(f.module.programInfo(), "config_missing");
+    assertError(f.module.programInfo(), "config_invalid");
     f.lez().accounts[PROGRAM] = headerReply(IMAGE_ID, true);
     assertOk(f.module.programInfo());
 }
@@ -170,6 +171,14 @@ LOGOS_TEST(inspect_without_configuration_is_config_missing) {
     ScopedEnv unset{"NFT_PROGRAM_ID", nullptr};
     assertError(f.module.inspectDefinition(DEFINITION), "config_missing");
     assertError(f.module.walletNftAccounts(), "config_missing");
+}
+
+LOGOS_TEST(every_method_reports_an_invalid_configuration) {
+    BinaryFixture f;
+    f.lez().accounts[PROGRAM] = headerReply(IMAGE_ID, false);
+    assertError(f.module.inspectDefinition(DEFINITION), "config_invalid");
+    assertError(f.module.walletNftAccounts(), "config_invalid");
+    assertError(f.module.transfer(HOLDING, RECIPIENT, PAYER), "config_invalid");
 }
 
 LOGOS_TEST(wallet_accounts_lists_decoded_public_accounts_sorted) {

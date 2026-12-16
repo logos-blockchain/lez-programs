@@ -201,12 +201,12 @@ nlohmann::json TokenModuleImpl::tokenProgramInfo() {
             TOKEN_TRACE("TOKEN_PROGRAM_BIN cannot supply the program address; set "
                         "TOKEN_PROGRAM_ID to the deployed header account");
         }
-        return json();
+        return {{"error", "config_missing"}};
     }
     const std::string program_id_hex = normalizeAccountId(configured_program);
     if (program_id_hex.empty()) {
         TOKEN_TRACE("TOKEN_PROGRAM_ID is not a valid account ID");
-        return json();
+        return {{"error", "config_invalid"}};
     }
 
     // An optional binary is checked against the bytecode actually deployed there.
@@ -215,15 +215,16 @@ nlohmann::json TokenModuleImpl::tokenProgramInfo() {
         const std::vector<std::uint8_t> binary = loadTokenBinary();
         if (binary.empty()) {
             TOKEN_TRACE("TOKEN_PROGRAM_BIN is configured but unreadable");
-            return json();
+            return {{"error", "config_invalid"}};
         }
         const FfiResult result = callToken(
             token_program_id,
             {{"elf", bytesToHex(binary.data(), binary.size())}});
-        if (!result.ok) return json();
+        if (!result.ok) return {{"error", "config_invalid"}};
         image_id_hex = lowercase(jsonString(result.value, "imageId"));
 
         const json header = readPublicAccount(program_id_hex);
+        if (jsonString(header, "status") == "backend_error") return {{"error", "backend_error"}};
         const auto account = header.find("account");
         const std::string loader_state = jsonString(header, "status") == "ok"
                 && account != header.end()
@@ -233,12 +234,12 @@ nlohmann::json TokenModuleImpl::tokenProgramInfo() {
         if (!token_module::detail::binaryMatchesProgramHeader(image_id_hex, loader_state)) {
             TOKEN_TRACE("TOKEN_PROGRAM_BIN is not the bytecode deployed at TOKEN_PROGRAM_ID, "
                         "or its header is mutable");
-            return json();
+            return {{"error", "config_invalid"}};
         }
     }
 
     const std::string program_id = modules().lez_core.account_id_to_base58(program_id_hex);
-    if (program_id.empty()) return json();
+    if (program_id.empty()) return {{"error", "backend_error"}};
 
     // Cache successful resolution only: an early missing/unreadable
     // configuration may become available later during process startup.
@@ -315,8 +316,8 @@ bool TokenModuleImpl::tokenAccountStatus(const std::string& account_id,
                                          nlohmann::json& status,
                                          std::string& error) {
     const json info = tokenProgramInfo();
-    if (!info.is_object()) {
-        error = "config_missing";
+    if (const std::string config_error = jsonString(info, "error"); !config_error.empty()) {
+        error = config_error;
         return false;
     }
     const json read = readPublicAccount(account_id);
@@ -384,7 +385,7 @@ bool TokenModuleImpl::requireHoldingOf(const std::string& holding_id,
 LogosMap TokenModuleImpl::programInfo() {
     return guarded([&]() -> LogosMap {
         const json info = tokenProgramInfo();
-        if (!info.is_object()) return publicError("config_missing");
+        if (info.contains("error")) return publicError(jsonString(info, "error"));
         LogosMap result = publicOk();
         result["programId"] = info["programId"];
         result["programIdHex"] = info["programIdHex"];
@@ -398,7 +399,7 @@ LogosMap TokenModuleImpl::inspectAccount(const std::string& account_id,
                                          TokenOperation operation,
                                          const char* payload_key) {
     const json info = tokenProgramInfo();
-    if (!info.is_object()) return publicError("config_missing");
+    if (info.contains("error")) return publicError(jsonString(info, "error"));
 
     const std::string normalized = normalizeAccountId(account_id);
     if (normalized.empty()) return publicError("invalid_account_id");
@@ -432,7 +433,7 @@ LogosMap TokenModuleImpl::inspectHolding(const std::string& holding_id) {
 LogosMap TokenModuleImpl::walletTokenAccounts() {
     return guarded([&]() -> LogosMap {
         const json info = tokenProgramInfo();
-        if (!info.is_object()) return publicError("config_missing");
+        if (info.contains("error")) return publicError(jsonString(info, "error"));
         const std::string program_id = jsonString(info, "programIdHex");
 
         const json ids = walletAccountIds();
@@ -534,7 +535,7 @@ LogosMap TokenModuleImpl::planAndSubmit(TokenOperation planner,
                                         nlohmann::json request,
                                         const std::string& fee_payer_id) {
     const json info = tokenProgramInfo();
-    if (!info.is_object()) return publicError("config_missing");
+    if (info.contains("error")) return publicError(jsonString(info, "error"));
     const std::string configured_program = jsonString(info, "programIdHex");
     request["tokenProgramId"] = configured_program;
 

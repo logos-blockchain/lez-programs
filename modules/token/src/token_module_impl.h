@@ -33,7 +33,7 @@ public:
     /// 32-byte hex or base58. Success adds `definition`; failures use
     /// invalid_account_id, account_read_failed, token_program_mismatch (no token
     /// state on the account), invalid_definition_data, invalid_account_data,
-    /// config_missing, or backend_error.
+    /// config_missing, config_invalid, or backend_error.
     LogosMap inspectDefinition(const std::string& definition_id);
 
     /// Reads and decodes any public token holding. Success adds `holding`;
@@ -108,6 +108,7 @@ private:
 
     std::vector<std::uint8_t> loadTokenBinary() const;
     std::string loadTokenProgramId() const;
+    // The configured program, or {"error": config_missing | config_invalid | backend_error}.
     nlohmann::json tokenProgramInfo();
     std::string normalizeAccountId(const std::string& id);
     nlohmann::json readPublicAccount(const std::string& account_id);

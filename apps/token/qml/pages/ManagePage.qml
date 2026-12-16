@@ -15,13 +15,17 @@ Item {
     property string query: ""
     property string typeFilter: "all"
     property string selectedId: ""
+    // With selectedId, the selected row: an address can hold a Token and an NFT definition.
+    property string selectedType: ""
     property bool loading: false
     property string loadError: ""
+    // Programs whose configuration is invalid: the list leaves their assets out.
+    property string loadWarning: ""
     property int refreshSerial: 0
 
     readonly property var definitions: store ? store.allDefinitions : []
     readonly property var filteredDefinitions: root.filterDefinitions()
-    readonly property var selectedDefinition: store && selectedId.length > 0 ? store.findDefinition(selectedId) : null
+    readonly property var selectedDefinition: store && selectedId.length > 0 ? store.findDefinition(selectedId, selectedType) : null
     readonly property bool walletReady: root.backend !== null
         && root.backend.isWalletOpen
         && root.backend.initialSync !== true
@@ -48,15 +52,17 @@ Item {
 
         var matches = filteredDefinitions;
         if (matches.length === 0) {
-            selectedId = "";
+            select(null);
             return;
         }
 
         var selectedIdentity = store.canonicalIdentifier(selectedId);
         for (var index = 0; index < matches.length; ++index) {
+            if (selectedType.length > 0 && matches[index].type !== selectedType)
+                continue;
             if (matches[index].id === selectedId
                     || (selectedIdentity && store.definitionIdentity(matches[index]) === selectedIdentity)) {
-                selectedId = matches[index].id;
+                select(matches[index]);
                 return;
             }
         }
@@ -64,12 +70,21 @@ Item {
         if (selectedId.length === 0 && typeFilter === "all" && query.length === 0) {
             var featured = store.findDefinition("3sG2zN3fAXBvs9mdgFHFiJFSFiwiYyaR5HUA3gZZTSXt");
             if (featured) {
-                selectedId = featured.id;
+                select(featured);
                 return;
             }
         }
 
-        selectedId = matches[0].id;
+        select(matches[0]);
+    }
+
+    function select(definition) {
+        selectedId = definition ? definition.id : "";
+        selectedType = definition ? String(definition.type || "") : "";
+    }
+
+    function isSelected(definition) {
+        return selectedId === definition.id && selectedType === String(definition.type || "");
     }
 
     function valueOrDash(value) {
@@ -125,6 +140,7 @@ Item {
         if (!root.backend || !root.backend.isWalletOpen || !root.runtime) {
             root.loading = false;
             root.loadError = "";
+            root.loadWarning = "";
             if (root.store.clearLiveDefinitions)
                 root.store.clearLiveDefinitions();
             root.ensureSelection();
@@ -146,6 +162,7 @@ Item {
                 return;
             }
             root.loading = false;
+            root.loadWarning = root.unavailableMessage(result.unavailable || []);
             root.store.setLiveDefinitions(result.definitions || []);
             root.ensureSelection();
         }, function(error) {
@@ -155,9 +172,20 @@ Item {
         });
     }
 
+    function unavailableMessage(unavailable) {
+        var programs = [];
+        for (var index = 0; index < unavailable.length; ++index)
+            programs.push(String(unavailable[index].program || ""));
+        if (programs.length === 0)
+            return "";
+        return qsTr("%1 Program configuration is invalid; its assets are not shown.")
+            .arg(programs.join(" and "));
+    }
+
     // A failed read leaves the live view unloaded: it must not read as a wallet with no tokens.
     function failLiveDefinitions(error) {
         root.loading = false;
+        root.loadWarning = "";
         root.loadError = qsTr("Token accounts could not be read: %1").arg(error);
         root.store.clearLiveDefinitions();
         root.ensureSelection();
@@ -284,10 +312,10 @@ Item {
                         Text {
                             objectName: "tokenManageStatus"
                             Layout.fillWidth: true
-                            color: root.loadError.length > 0 ? "#F08A76" : "#8E8780"
+                            color: root.loadError.length > 0 || root.loadWarning.length > 0 ? "#F08A76" : "#8E8780"
                             font.pixelSize: 12
-                            elide: Text.ElideRight
-                            text: root.loadError.length > 0 ? root.loadError : root.loading ? qsTr("Reading wallet token accounts…") : root.backend && root.backend.isWalletOpen && !root.walletReady ? qsTr("Waiting for wallet synchronization…") : root.walletReady ? qsTr("Live wallet view") : qsTr("Connect wallet to inspect live assets")
+                            wrapMode: Text.Wrap
+                            text: root.loadError.length > 0 ? root.loadError : root.loadWarning.length > 0 ? root.loadWarning : root.loading ? qsTr("Reading wallet token accounts…") : root.backend && root.backend.isWalletOpen && !root.walletReady ? qsTr("Waiting for wallet synchronization…") : root.walletReady ? qsTr("Live wallet view") : qsTr("Connect wallet to inspect live assets")
                         }
 
                         Button {
@@ -512,8 +540,8 @@ Item {
                                     width: definitionList.width
                                     height: 70
                                     radius: 9
-                                    color: root.selectedId === definitionRow.modelData.id ? (definitionRow.modelData.type === "fungible" ? "#211914" : "#182534") : rowPointer.containsMouse ? "#222222" : "#101010"
-                                    border.color: root.selectedId === definitionRow.modelData.id || definitionRow.activeFocus ? (definitionRow.modelData.type === "fungible" ? "#F26A21" : "#40607A") : "#343434"
+                                    color: root.isSelected(definitionRow.modelData) ? (definitionRow.modelData.type === "fungible" ? "#211914" : "#182534") : rowPointer.containsMouse ? "#222222" : "#101010"
+                                    border.color: root.isSelected(definitionRow.modelData) || definitionRow.activeFocus ? (definitionRow.modelData.type === "fungible" ? "#F26A21" : "#40607A") : "#343434"
                                     border.width: 1
                                     activeFocusOnTab: true
                                     Accessible.name: qsTr("Inspect %1 definition").arg(definitionRow.modelData.name)
@@ -521,7 +549,7 @@ Item {
                                     Accessible.onPressAction: definitionRow.inspectDefinition()
 
                                     function inspectDefinition() {
-                                        root.selectedId = definitionRow.modelData.id;
+                                        root.select(definitionRow.modelData);
                                     }
 
                                     Keys.onReturnPressed: definitionRow.inspectDefinition()
@@ -804,7 +832,7 @@ Item {
                                     Text {
                                         color: "#A9A098"
                                         font.pixelSize: 11
-                                        text: root.hasSelection && root.selectedDefinition.metadataStandard ? qsTr("%1 metadata").arg(root.selectedDefinition.metadataStandard) : qsTr("No metadata linked")
+                                        text: root.hasSelection && root.selectedDefinition.metadataStandard ? qsTr("%1 metadata").arg(root.selectedDefinition.metadataStandard) : qsTr("No metadata")
                                     }
                                 }
                             }
@@ -920,7 +948,7 @@ Item {
                                         Text {
                                             color: "#A9A098"
                                             font.pixelSize: 12
-                                            text: qsTr("NFT creation always links metadata and creates one master holding.")
+                                            text: qsTr("NFT creation stores the metadata on the definition and creates one master holding.")
                                         }
                                     }
 
@@ -945,7 +973,7 @@ Item {
                                         Text {
                                             color: "#A9A098"
                                             font.pixelSize: 12
-                                            text: root.selectedIsFungible && root.selectedDefinition.metadataId ? qsTr("Metadata-backed fungible creation.") : root.selectedIsFungible ? qsTr("Plain fungible creation.") : qsTr("Typed metadata creation is required.")
+                                            text: root.selectedIsFungible ? qsTr("Token Program creation.") : qsTr("NFT Program creation, with the metadata on the definition.")
                                         }
                                     }
                                 }
@@ -1189,7 +1217,7 @@ Item {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            visible: root.hasSelection && !!root.selectedDefinition.metadataId
+                            visible: root.selectedIsNft
                             Layout.preferredHeight: visible ? metadataRecord.implicitHeight + 26 : 0
                             radius: 10
                             color: "#101010"
@@ -1210,7 +1238,7 @@ Item {
                                         color: "#E7E1D8"
                                         font.pixelSize: 16
                                         font.weight: Font.DemiBold
-                                        text: qsTr("Linked metadata")
+                                        text: qsTr("Metadata")
                                     }
 
                                     Item {
@@ -1235,21 +1263,6 @@ Item {
                                             text: root.hasSelection ? root.valueOrDash(root.selectedDefinition.metadataStandard) : ""
                                         }
                                     }
-                                }
-
-                                Text {
-                                    color: "#8E8780"
-                                    font.pixelSize: 11
-                                    text: qsTr("METADATA ACCOUNT")
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    color: "#E7E1D8"
-                                    elide: Text.ElideMiddle
-                                    font.family: "monospace"
-                                    font.pixelSize: 13
-                                    text: root.hasSelection ? root.valueOrDash(root.selectedDefinition.metadataId) : ""
                                 }
 
                                 Text {
@@ -1300,14 +1313,14 @@ Item {
                                 Text {
                                     color: "#A9A098"
                                     font.pixelSize: 12
-                                    text: qsTr("Stored primary_sale_date starts at 0. The token program does not validate URI content or metadata schema.")
+                                    text: qsTr("Stored on the NFT definition. The NFT Program does not validate URI content or metadata schema.")
                                 }
                             }
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
-                            visible: root.hasSelection && !root.selectedDefinition.metadataId
+                            visible: root.selectedIsFungible
                             Layout.preferredHeight: visible ? metadataAbsent.implicitHeight + 22 : 0
                             radius: 9
                             color: "#181818"
@@ -1322,7 +1335,7 @@ Item {
                                 color: "#A9A098"
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
-                                text: qsTr("No metadata account is linked to this definition. Metadata is optional for fungibles and required for non-fungible definitions.")
+                                text: qsTr("Token Program definitions carry no metadata. NFT definitions store theirs on the definition.")
                             }
                         }
 
@@ -1343,7 +1356,7 @@ Item {
                                 color: "#F2D8C7"
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
-                                text: root.selectedIsFungible ? qsTr("The Token Program stores raw supply and optional authority/metadata links. Decimals, symbol, image, royalties, collection, and mutable metadata are not definition settings.") : qsTr("The Token Program stores the NFT name, printable supply, and required metadata link. It has no NFT mint authority or configurable royalty, collection, image, or mutable-metadata setting.")
+                                text: root.selectedIsFungible ? qsTr("The Token Program stores the name, raw supply and an optional mint authority. Decimals, symbol, image, royalties, collection, and metadata are not definition settings.") : qsTr("The NFT Program stores the name, printable supply and metadata (standard, URI, creators). It has no mint authority or configurable royalty, collection, image, or mutable-metadata setting.")
                             }
                         }
                     }

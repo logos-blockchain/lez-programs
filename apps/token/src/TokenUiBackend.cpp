@@ -1,64 +1,15 @@
 #include "TokenUiBackend.h"
 
-#include <QMap>
 #include <QPointer>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
 
 #include "LogosWalletProvider.h"
+#include "WalletDefinitions.h"
 #include "WalletController.h"
 #include "logos_api.h"
 #include "logos_sdk.h"
-
-namespace {
-
-QVariantMap errorResult(const QString& error)
-{
-    return {
-        { QStringLiteral("status"), QStringLiteral("error") },
-        { QStringLiteral("error"), error },
-    };
-}
-
-bool succeeded(const QVariantMap& result)
-{
-    return result.value(QStringLiteral("status")).toString() == QStringLiteral("ok");
-}
-
-QString displayMetadataStandard(const QString& standard)
-{
-    if (standard.isEmpty())
-        return {};
-    QString display = standard.toLower();
-    display[0] = display.at(0).toUpper();
-    return display;
-}
-
-QVariantMap normalizeHolding(const QVariantMap& account)
-{
-    const QString kind = account.value(QStringLiteral("kind")).toString();
-    QVariantMap holding {
-        { QStringLiteral("id"), account.value(QStringLiteral("accountId")) },
-        { QStringLiteral("wallet"), QStringLiteral("connected wallet") },
-        { QStringLiteral("role"), kind },
-    };
-
-    if (kind == QStringLiteral("fungible")) {
-        const QString balance = account.value(QStringLiteral("balanceRaw")).toString();
-        holding.insert(QStringLiteral("rawBalance"), balance);
-        holding.insert(QStringLiteral("displayBalance"), balance);
-    } else if (kind == QStringLiteral("nftMaster")) {
-        holding.insert(QStringLiteral("printBalance"),
-                      account.value(QStringLiteral("printBalanceRaw")).toString());
-    } else if (kind == QStringLiteral("nftPrintedCopy")) {
-        holding.insert(QStringLiteral("owned"), account.value(QStringLiteral("owned")));
-    }
-
-    return holding;
-}
-
-}
 
 TokenUiBackend::TokenUiBackend(LogosAPI* logosAPI, QObject* parent)
     : TokenUiBackendSimpleSource(parent),
@@ -182,7 +133,7 @@ bool TokenUiBackend::setFeePayer(QString accountId)
 
 QVariantMap TokenUiBackend::walletUnavailable() const
 {
-    return errorResult(QStringLiteral("wallet_unavailable"));
+    return token_ui::errorResult(QStringLiteral("wallet_unavailable"));
 }
 
 // Every submit needs a synchronized wallet and a funded fee payer (LEZ charges public
@@ -192,13 +143,13 @@ QVariantMap TokenUiBackend::submitBlocked() const
     if (!m_walletController->state().canSubmit())
         return walletUnavailable();
     if (m_walletController->state().feePayerId.isEmpty())
-        return errorResult(QStringLiteral("fee_payer_required"));
+        return token_ui::errorResult(QStringLiteral("fee_payer_required"));
     return {};
 }
 
 QVariantMap TokenUiBackend::refreshAfterSubmit(QVariantMap result)
 {
-    if (succeeded(result)
+    if (token_ui::succeeded(result)
         && !result.value(QStringLiteral("transactionId")).toString().isEmpty()) {
         m_walletController->refresh();
     }
@@ -220,11 +171,6 @@ QVariantMap TokenUiBackend::inspectHolding(QString holdingId)
     return m_logos->token_module.inspectHolding(holdingId);
 }
 
-QVariantMap TokenUiBackend::inspectMetadata(QString metadataId)
-{
-    return m_logos->token_module.inspectMetadata(metadataId);
-}
-
 QVariantMap TokenUiBackend::walletTokenAccounts()
 {
     if (!m_walletController->state().canSubmit())
@@ -232,176 +178,37 @@ QVariantMap TokenUiBackend::walletTokenAccounts()
     return m_logos->token_module.walletTokenAccounts();
 }
 
+QVariantMap TokenUiBackend::nftProgramInfo()
+{
+    return m_logos->nft_module.programInfo();
+}
+
+QVariantMap TokenUiBackend::inspectNftDefinition(QString definitionId)
+{
+    return m_logos->nft_module.inspectDefinition(definitionId);
+}
+
+QVariantMap TokenUiBackend::inspectNftHolding(QString holdingId)
+{
+    return m_logos->nft_module.inspectHolding(holdingId);
+}
+
+QVariantMap TokenUiBackend::walletNftAccounts()
+{
+    if (!m_walletController->state().canSubmit())
+        return walletUnavailable();
+    return m_logos->nft_module.walletNftAccounts();
+}
+
 QVariantMap TokenUiBackend::walletDefinitions()
 {
-    // A failed read reports an error rather than an empty list, so callers can't mistake it for
-    // a wallet that holds no definitions.
-    const auto failure = [](const QString& error) {
-        return QVariantMap {
-            { QStringLiteral("status"), QStringLiteral("error") },
-            { QStringLiteral("error"), error },
-        };
-    };
     if (!m_walletController->state().canSubmit())
-        return failure(QStringLiteral("wallet_not_ready"));
-
-    const QVariantMap accountsResult = m_logos->token_module.walletTokenAccounts();
-    if (!succeeded(accountsResult))
-        return failure(accountsResult.value(QStringLiteral("error")).toString());
-
-    QMap<QString, QString> definitionIds;
-    QMap<QString, QVariantList> holdingsByDefinition;
-    const QVariantList accounts = accountsResult.value(QStringLiteral("accounts")).toList();
-    for (const QVariant& value : accounts) {
-        const QVariantMap account = value.toMap();
-        const QString accountType = account.value(QStringLiteral("accountType")).toString();
-        const QString accountId = account.value(QStringLiteral("accountId")).toString();
-        const QString accountHex = account.value(QStringLiteral("accountIdHex")).toString();
-
-        if (accountType == QStringLiteral("definition")) {
-            const QString key = accountHex.isEmpty() ? accountId : accountHex;
-            if (!key.isEmpty())
-                definitionIds.insert(key, accountId);
-            continue;
-        }
-
-        if (accountType != QStringLiteral("holding"))
-            continue;
-        const QString definitionId = account.value(QStringLiteral("definitionId")).toString();
-        const QString definitionHex = account.value(QStringLiteral("definitionIdHex")).toString();
-        const QString key = definitionHex.isEmpty() ? definitionId : definitionHex;
-        if (key.isEmpty())
-            continue;
-        if (!definitionIds.contains(key))
-            definitionIds.insert(key, definitionId);
-        holdingsByDefinition[key].append(account);
-    }
-
-    QVariantList records;
-    for (auto definition = definitionIds.cbegin(); definition != definitionIds.cend(); ++definition) {
-        const QVariantMap inspected = m_logos->token_module.inspectDefinition(definition.value());
-        if (!succeeded(inspected)) {
-            const QString error = inspected.value(QStringLiteral("error")).toString();
-            if (error == QStringLiteral("backend_error"))
-                return failure(error);
-            continue;
-        }
-
-        const QVariantMap raw = inspected.value(QStringLiteral("definition")).toMap();
-        if (raw.isEmpty())
-            continue;
-
-        const QString kind = raw.value(QStringLiteral("kind")).toString();
-        const bool fungible = kind == QStringLiteral("fungible");
-        const QString id = raw.value(QStringLiteral("accountId")).toString();
-        const QString idHex = raw.value(QStringLiteral("accountIdHex")).toString();
-        const QString metadataId = raw.value(QStringLiteral("metadataId")).toString();
-        const QString authority = raw.value(QStringLiteral("mintAuthorityId")).toString();
-
-        QVariantMap record {
-            { QStringLiteral("id"), id },
-            { QStringLiteral("name"), raw.value(QStringLiteral("name")) },
-            { QStringLiteral("symbol"), QString() },
-            { QStringLiteral("type"), kind },
-            { QStringLiteral("definitionId"), id },
-            { QStringLiteral("definitionHex"), idHex },
-            { QStringLiteral("metadataId"), metadataId },
-            { QStringLiteral("source"), QStringLiteral("network") },
-        };
-
-        if (fungible) {
-            const QString authorityMode = authority.isEmpty()
-                ? QStringLiteral("fixed")
-                : authority == id ? QStringLiteral("self") : QStringLiteral("external");
-            const QString supply = raw.value(QStringLiteral("totalSupplyRaw")).toString();
-            record.insert(QStringLiteral("rawSupply"), supply);
-            record.insert(QStringLiteral("displaySupply"), supply);
-            record.insert(QStringLiteral("inferredDecimals"), QString());
-            record.insert(QStringLiteral("authorityMode"), authorityMode);
-            record.insert(QStringLiteral("authority"), authority);
-            record.insert(QStringLiteral("authorityLabel"), QString());
-            record.insert(QStringLiteral("printableCopies"), QVariant());
-            record.insert(QStringLiteral("masterHolding"), QVariant());
-            record.insert(QStringLiteral("instruction"), metadataId.isEmpty()
-                              ? QStringLiteral("createFungible")
-                              : QStringLiteral("createFungibleWithMetadata"));
-        } else {
-            const QString printableSupply =
-                raw.value(QStringLiteral("printableSupplyRaw")).toString();
-            record.insert(QStringLiteral("rawSupply"), QVariant());
-            record.insert(QStringLiteral("displaySupply"), QVariant());
-            record.insert(QStringLiteral("inferredDecimals"), QVariant());
-            record.insert(QStringLiteral("authorityMode"), QStringLiteral("masterHolding"));
-            record.insert(QStringLiteral("authority"), QVariant());
-            record.insert(QStringLiteral("authorityLabel"), QString());
-            record.insert(QStringLiteral("printableCopies"), printableSupply);
-            record.insert(QStringLiteral("instruction"), QStringLiteral("createNonFungible"));
-        }
-
-        QVariantMap normalizedDefinition {
-            { QStringLiteral("id"), id },
-            { QStringLiteral("hex"), idHex },
-            { QStringLiteral("name"), raw.value(QStringLiteral("name")) },
-            { QStringLiteral("type"), kind },
-            { QStringLiteral("metadataId"), metadataId },
-        };
-        if (fungible) {
-            normalizedDefinition.insert(QStringLiteral("totalSupplyRaw"),
-                                         raw.value(QStringLiteral("totalSupplyRaw")));
-            normalizedDefinition.insert(QStringLiteral("mintAuthority"), authority);
-        } else {
-            normalizedDefinition.insert(QStringLiteral("printableSupply"),
-                                         raw.value(QStringLiteral("printableSupplyRaw")));
-        }
-        record.insert(QStringLiteral("definition"), normalizedDefinition);
-
-        if (!metadataId.isEmpty()) {
-            const QVariantMap metadataResult = m_logos->token_module.inspectMetadata(metadataId);
-            if (succeeded(metadataResult)) {
-                const QVariantMap rawMetadata = metadataResult.value(QStringLiteral("metadata")).toMap();
-                const QString standard = displayMetadataStandard(
-                    rawMetadata.value(QStringLiteral("standard")).toString());
-                QVariantMap metadata {
-                    { QStringLiteral("id"), rawMetadata.value(QStringLiteral("accountId")) },
-                    { QStringLiteral("standard"), standard },
-                    { QStringLiteral("uri"), rawMetadata.value(QStringLiteral("uri")) },
-                    { QStringLiteral("creators"), rawMetadata.value(QStringLiteral("creators")) },
-                };
-                record.insert(QStringLiteral("metadata"), metadata);
-                record.insert(QStringLiteral("metadataStandard"), standard);
-                record.insert(QStringLiteral("metadataUri"),
-                              rawMetadata.value(QStringLiteral("uri")));
-                record.insert(QStringLiteral("creators"),
-                              rawMetadata.value(QStringLiteral("creators")));
-            }
-        }
-
-        QVariantList normalizedHoldings;
-        const QVariantList holdings = holdingsByDefinition.value(definition.key());
-        for (const QVariant& holdingValue : holdings)
-            normalizedHoldings.append(normalizeHolding(holdingValue.toMap()));
-        record.insert(QStringLiteral("holdings"), normalizedHoldings);
-
-        if (!normalizedHoldings.isEmpty()) {
-            const QVariantMap firstHolding = normalizedHoldings.first().toMap();
-            record.insert(QStringLiteral("holding"), firstHolding);
-            record.insert(QStringLiteral("holdingId"), firstHolding.value(QStringLiteral("id")));
-            if (!fungible && firstHolding.value(QStringLiteral("role")).toString()
-                    == QStringLiteral("nftMaster")) {
-                record.insert(QStringLiteral("masterHolding"),
-                              firstHolding.value(QStringLiteral("id")));
-            }
-        } else {
-            record.insert(QStringLiteral("holdingId"), QString());
-        }
-
-        records.append(record);
-    }
-
-    return {
-        { QStringLiteral("status"), QStringLiteral("ok") },
-        { QStringLiteral("definitions"), records },
-    };
+        return token_ui::errorResult(QStringLiteral("wallet_not_ready"));
+    return token_ui::walletDefinitions(
+        { [this] { return m_logos->token_module.walletTokenAccounts(); },
+          [this](const QString& id) { return m_logos->token_module.inspectDefinition(id); } },
+        { [this] { return m_logos->nft_module.walletNftAccounts(); },
+          [this](const QString& id) { return m_logos->nft_module.inspectDefinition(id); } });
 }
 
 QVariantMap TokenUiBackend::createFungible(QString definitionTargetId,
@@ -416,31 +223,15 @@ QVariantMap TokenUiBackend::createFungible(QString definitionTargetId,
         m_walletController->state().feePayerId));
 }
 
-QVariantMap TokenUiBackend::createFungibleWithMetadata(
-    QString definitionTargetId, QString holdingTargetId, QString metadataTargetId,
-    QString name, QString totalSupplyRaw, QString mintAuthority,
-    QString metadataStandard, QString uri, QString creators)
+QVariantMap TokenUiBackend::createNft(QString definitionTargetId, QString masterTargetId,
+                                      QString name, QString printableSupplyRaw,
+                                      QString metadataStandard, QString uri, QString creators)
 {
     if (const QVariantMap blocked = submitBlocked(); !blocked.isEmpty())
         return blocked;
-    return refreshAfterSubmit(m_logos->token_module.createFungibleWithMetadata(
-        definitionTargetId, holdingTargetId, metadataTargetId, name,
-        QVariant::fromValue(totalSupplyRaw), mintAuthority, metadataStandard, uri,
-        creators,
-        m_walletController->state().feePayerId));
-}
-
-QVariantMap TokenUiBackend::createNonFungible(
-    QString definitionTargetId, QString masterHoldingTargetId,
-    QString metadataTargetId, QString name, QString printableSupplyRaw,
-    QString metadataStandard, QString uri, QString creators)
-{
-    if (const QVariantMap blocked = submitBlocked(); !blocked.isEmpty())
-        return blocked;
-    return refreshAfterSubmit(m_logos->token_module.createNonFungible(
-        definitionTargetId, masterHoldingTargetId, metadataTargetId, name,
-        QVariant::fromValue(printableSupplyRaw), metadataStandard, uri, creators,
-        m_walletController->state().feePayerId));
+    return refreshAfterSubmit(m_logos->nft_module.createNft(
+        definitionTargetId, masterTargetId, name, QVariant::fromValue(printableSupplyRaw),
+        metadataStandard, uri, creators, m_walletController->state().feePayerId));
 }
 
 QVariantMap TokenUiBackend::initializeHolding(QString definitionId, QString holdingTargetId)
@@ -510,12 +301,36 @@ QVariantMap TokenUiBackend::setAuthorityWithAuthority(QString definitionId,
         m_walletController->state().feePayerId));
 }
 
-QVariantMap TokenUiBackend::printNft(QString masterHoldingId,
-                                     QString printedHoldingTargetId)
+QVariantMap TokenUiBackend::initializeNftHolding(QString definitionId,
+                                                 QString holdingTargetId)
 {
     if (const QVariantMap blocked = submitBlocked(); !blocked.isEmpty())
         return blocked;
-    return refreshAfterSubmit(
-        m_logos->token_module.printNft(masterHoldingId, printedHoldingTargetId,
+    return refreshAfterSubmit(m_logos->nft_module.initializeHolding(
+        definitionId, holdingTargetId, m_walletController->state().feePayerId));
+}
+
+QVariantMap TokenUiBackend::transferNft(QString senderHoldingId, QString recipientHoldingId)
+{
+    if (const QVariantMap blocked = submitBlocked(); !blocked.isEmpty())
+        return blocked;
+    return refreshAfterSubmit(m_logos->nft_module.transfer(
+        senderHoldingId, recipientHoldingId, m_walletController->state().feePayerId));
+}
+
+QVariantMap TokenUiBackend::printNft(QString masterHoldingId, QString recipientHoldingId)
+{
+    if (const QVariantMap blocked = submitBlocked(); !blocked.isEmpty())
+        return blocked;
+    return refreshAfterSubmit(m_logos->nft_module.printNft(
+        masterHoldingId, recipientHoldingId, m_walletController->state().feePayerId));
+}
+
+QVariantMap TokenUiBackend::burnNft(QString definitionId, QString holdingId, QString amountRaw)
+{
+    if (const QVariantMap blocked = submitBlocked(); !blocked.isEmpty())
+        return blocked;
+    return refreshAfterSubmit(m_logos->nft_module.burn(
+        definitionId, holdingId, QVariant::fromValue(amountRaw),
         m_walletController->state().feePayerId));
 }

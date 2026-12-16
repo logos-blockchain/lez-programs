@@ -1,45 +1,55 @@
 # Token UI
 
 A Basecamp-compatible QML UI module for creating and inspecting Token Program
-assets through the `token_module` core module.
+and NFT Program assets through the `token_module` and `nft_module` core modules.
 
 See the [Logos QML UI App Tutorial](https://github.com/logos-co/logos-tutorial/blob/master/tutorial-qml-ui-app.md) for more information.
 
-The UI creates fresh public wallet accounts, submits fungible and
-non-fungible definition transactions through `token_module`, and reads the
-connected wallet's Token-owned accounts for the Inspect view. Raw `u128`
-values stay decimal strings across the QML/C++ boundary.
+The UI creates fresh public wallet accounts, submits fungible definitions
+through `token_module` and NFTs through `nft_module`, and reads the connected
+wallet's token and NFT accounts for the Inspect view. Raw `u128` values stay
+decimal strings across the QML/C++ boundary.
 
 ## Token definitions
 
 The Create view supports every current definition shape:
 
-- Fungible definitions: raw `u128` supply; fixed (`None`), self, or external
-  mint authority; metadata omitted or linked.
-- Non-fungible definitions: printable supply plus required metadata, with an
-  initial master holding that controls printing.
-- Metadata: `Simple` or `Expanded` standard, URI, and creators string. The
-  program initializes `primary_sale_date` to `0`; it has no creation input for
-  decimals, symbol, description, image, royalties, collection, or mutable
-  metadata.
-- Target accounts: definition, first holding/master, and metadata (when used)
-  are surfaced because each must be fresh and authorized at submission time.
+- Fungible definitions (Token Program): raw `u128` supply; fixed (`None`),
+  self, or external mint authority. The Token Program stores no metadata.
+- NFTs (NFT Program): name, printable supply and metadata (`Simple` or
+  `Expanded` standard, URI and creators, up to 256 bytes each), stored on the
+  definition. The master holding receives the print rights; a printable supply
+  of N allows N − 1 prints. There is no input for decimals, symbol, image,
+  royalties, collection, or mutable metadata.
+- Target accounts: the definition and the initial holding (the master, for an
+  NFT). Both must be fresh public wallet accounts, and both sign.
 
 Before a wallet is connected, Inspect shows bundled example records so the
 module remains useful as a visual shell. After connection it replaces those
-records with live `walletTokenAccounts`, `inspectDefinition`, and
-`inspectMetadata` results. Display decimals shown for bundled examples are UI
-inference; the Token Program does not store a decimal field.
+records with live `walletDefinitions` results: the backend joins
+`token_module.walletTokenAccounts` / `inspectDefinition` and
+`nft_module.walletNftAccounts` / `inspectDefinition`. A module without a
+configured program (`TOKEN_PROGRAM_ID`, `NFT_PROGRAM_ID`) contributes nothing;
+one configured wrongly (`config_invalid`, such as a `*_PROGRAM_BIN` that isn't
+the deployed bytecode) contributes nothing either, and Inspect says so. An
+account can hold a Token and an NFT definition: each is its own row.
+Display decimals shown for bundled examples are UI inference; the Token
+Program does not store a decimal field.
 
-Metadata-backed and NFT definitions use the typed token-module submission path;
-the UI does not assemble transaction instructions itself.
+The backend also exposes the remaining operations for future Manage actions
+and Basecamp consumers: token `initializeHolding`, `transfer`, `burn`, `mint`
+and authority changes, and NFT `initializeNftHolding`, `transferNft`,
+`printNft` and `burnNft`. A transfer or print recipient must be an initialized
+holding (`recipient_not_initialized`): initialize it first. A refusal in the
+wallet's simulation comes back as `transaction_refused` with a `reason`, which
+the Create view shows.
 
 ## Wallet / chain integration
 
 This app is a `ui_qml` module with a hand-written C++ backend
 (`src/TokenUiBackend.*`, plugin in `src/TokenUiPlugin.*`) that depends on the
-core **`lez_core`** wallet module and **`token_module`** Token
-Program API. The backend exposes an async QtRO surface
+core **`lez_core`** wallet module, the **`token_module`** Token Program API
+and the **`nft_module`** NFT Program API. The backend exposes an async QtRO surface
 (`src/TokenUiBackend.rep`) plus an account list model to the QML view. Wallet
 session behavior and the `Logos.Wallet` control come from
 `apps/shared/wallet`.
@@ -72,8 +82,11 @@ mkdir -p ~/.config/nix && echo "experimental-features = nix-command flakes" >> ~
 From the repository root, start the packaged UI with:
 
 ```bash
-nix run .#token-ui
+TOKEN_PROGRAM_ID=<token header> NFT_PROGRAM_ID=<nft header> nix run .#token-ui
 ```
+
+Each module needs its deployed program's header account, and reports
+`config_missing` without it, or `config_invalid` when it is set but unusable.
 
 This builds and runs the application in development mode.
 
