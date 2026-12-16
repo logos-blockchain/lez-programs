@@ -1,6 +1,6 @@
 # Stablecoin core module
 
-`stablecoin_module` 0.3 exposes the LEZ 0.4 stablecoin program to Logos applications through `lez_core` 0.8.1. The C++ adapter reads public accounts and submits transactions through the connected wallet. Its Rust library, `stablecoin_ffi`, selects the actor state for each program, derives addresses, checks requests and encodes the Borsh `stablecoin_core::Message`.
+`stablecoin_module` 0.3 exposes the LEZ 0.4 stablecoin program to Logos applications through `lez_core` 0.8.1 at [`c4a403de`](https://github.com/logos-blockchain/logos-execution-zone-module/commit/c4a403de2e8a9eb5b02e51890090b636740956d3), the revision `flake.nix` pins. An earlier 0.8.1 build reports the same version but drops actor authorization, so a transaction that needs an account's authorization reverts. The C++ adapter reads public accounts and submits transactions through the connected wallet. Its Rust library, `stablecoin_ffi`, selects the actor state for each program, derives addresses, checks requests and encodes the Borsh `stablecoin_core::Message`.
 
 ## Connect to a deployment
 
