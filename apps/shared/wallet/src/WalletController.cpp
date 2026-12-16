@@ -139,9 +139,7 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
         }
     });
 
-    const QString statistics = QFileInfo(config).absolutePath()
-        + QStringLiteral("/statistics.json");
-    m_wallet.connectAsync({ config, storage, statistics, password, requirePasswordCheck },
+    m_wallet.connectAsync({ config, storage, password, requirePasswordCheck },
         [this, generation, config, storage, onStartup](WalletSession session) {
             if (generation != m_operationGeneration)
                 return;
@@ -190,11 +188,8 @@ QString WalletController::createWallet(const QString& configPath,
 {
     const QString config = toLocalPath(configPath);
     const QString storage = toLocalPath(storagePath);
-    const QString statistics = QFileInfo(config).absolutePath()
-        + QStringLiteral("/statistics.json");
     const QPointer<WalletController> alive(this);
-    const WalletCreation creation = m_wallet.createWallet(
-        { config, storage, statistics }, password);
+    const WalletCreation creation = m_wallet.createWallet({ config, storage }, password);
     if (!alive)
         return {};
     if (creation.mnemonic.isEmpty()) {

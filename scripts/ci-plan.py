@@ -139,9 +139,10 @@ COMPONENTS = [
     module("stablecoin", "programs/stablecoin/", "programs/token/", "programs/twap_oracle/core/"),
     module("token", "programs/token/core/"),
     module("nft", "programs/nft/core/"),
-    app("wallet", "apps/shared/wallet/"),
+    # Its contract tests run WalletControl against each app's QtRO backend contract.
+    app("wallet", "apps/shared/wallet/", "apps/amm/src/AmmUiBackend.rep", "apps/token/src/TokenUiBackend.rep"),
     app("amm", "apps/amm/", "apps/shared/wallet/"),
-    app("token", "apps/token/", "modules/token/", package="token-ui"),
+    app("token", "apps/token/", "apps/shared/wallet/", "modules/token/", package="token-ui"),
     e2e("token"),
     e2e("token-private"),
     e2e("nft"),

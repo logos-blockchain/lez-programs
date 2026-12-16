@@ -13,10 +13,11 @@ wallet FFI through `m_logos->lez_core.*` and exposes an async QtRO
 surface (`src/AmmUiBackend.rep`) plus an account list model to the QML view.
 
 **Onboarding is non-invasive.** The app opens straight to the Trade screen; the
-navbar shows **Connect** or **Connected** + the account selector. The app can
-adopt an open shared wallet. To open an existing wallet, choose **Connect**
-and enter the storage password. Use an empty password for unencrypted storage.
-If no wallet exists, it opens the wallet-creation dialog, which asks for a
+navbar shows **Connect** or **Connected** + the account selector. **Connect**
+adopts a shared wallet another app already opened, or opens an unencrypted
+storage, without asking for a password. Only encrypted storage asks for its
+password, in the **Unlock wallet** dialog; a wrong one says so, and **Connect**
+asks again. If no wallet exists, it opens the wallet-creation dialog, which asks for a
 password and confirmation, then displays the recovery phrase while the new
 wallet syncs. Until the first sync finishes, the navbar shows its progress and
 transaction submission stays blocked. There is no path
@@ -28,8 +29,9 @@ Account/keystore sharing follows the runtime:
 
 - **Standalone** (`nix run .#amm-ui`): own core-module instance, but the canonical
   `~/.lee/wallet` keystore is shared with the LEZ wallet UI and any other LEZ
-  app on the machine. On launch the app tries an empty password unless it was
-  explicitly disconnected. Encrypted storage requires the password at **Connect**.
+  app on the machine. On launch the app opens it without a password unless it was
+  explicitly disconnected; encrypted storage then waits for **Connect** and its
+  password.
 - **Inside Basecamp**: the core wallet module is a single shared instance, so on
   startup the backend **adopts** the already-open wallet through
   `LogosWalletProvider::connectAsync()`, surfacing **shared** accounts across apps.

@@ -138,13 +138,11 @@ Item {
         messageDialog.open()
     }
 
+    // Tries without a password first, even after a wrong one: another app may have opened the
+    // shared wallet since. The password prompt follows only if the wallet is still locked.
     function openWallet() {
         if (!root.wallet || root.busy)
             return
-        if (root.wallet.openExistingWithPassword && root.wallet.syncError === "wrong_password") {
-            unlockWalletDialog.open()
-            return
-        }
         root.submitOpenWallet()
     }
 
@@ -219,6 +217,8 @@ Item {
         function onSyncStatusChanged() {
             if (!root.wallet)
                 return
+            if (root.wallet.syncStatus !== "closed")
+                unlockWalletDialog.close()  // the wallet opened, or is opening, without it
             if (root.wallet.syncStatus === "ready") {
                 root.waitingForWallet = false
                 root.busy = false

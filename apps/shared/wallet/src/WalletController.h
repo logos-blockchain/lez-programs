@@ -38,6 +38,15 @@ struct WalletUiState {
     {
         return isWalletOpen && !initialSync;
     }
+
+    // Whether reads that don't need the wallet (quotes, pool lookups) may run: not while it
+    // opens or first syncs. A locked wallet is "closed", so it doesn't hold them up.
+    bool readyForReads() const
+    {
+        return syncStatus == QStringLiteral("ready")
+            || syncStatus == QStringLiteral("closed")
+            || (isWalletOpen && !initialSync);
+    }
 };
 
 class WalletController final : public QObject {

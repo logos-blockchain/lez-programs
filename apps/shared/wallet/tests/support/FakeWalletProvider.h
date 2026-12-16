@@ -9,7 +9,6 @@ public:
     WalletSnapshot snapshotResult;
     WalletAccountCreation createAccountResult;
     WalletAccountRead readResult;
-    WalletSubmission submissionResult;
     qint64 blockHeightResult = -1;
 
     int connectCalls = 0;
@@ -19,12 +18,10 @@ public:
     int clearCalls = 0;
     int createAccountCalls = 0;
     mutable int readCalls = 0;
-    int submitCalls = 0;
     int disconnectCalls = 0;
     bool lastForceRefresh = false;
     bool lastAccountWasPublic = false;
     WalletPaths lastPaths;
-    WalletTransaction lastTransaction;
     bool deferAsync = false;
     SessionCallback pendingConnectCallback;
     ProgressCallback pendingConnectProgress;
@@ -106,14 +103,6 @@ public:
         WalletAccountRead result = readResult;
         result.accountId = accountId;
         return result;
-    }
-
-    WalletSubmission submitPublicTransaction(
-        const WalletTransaction& transaction) override
-    {
-        ++submitCalls;
-        lastTransaction = transaction;
-        return submissionResult;
     }
 
     void disconnect() override { ++disconnectCalls; }

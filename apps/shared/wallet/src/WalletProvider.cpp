@@ -19,10 +19,6 @@ QString walletFailureCode(WalletFailure failure)
         return QStringLiteral("save_failed");
     case WalletFailure::ReadFailed:
         return QStringLiteral("read_failed");
-    case WalletFailure::InvalidRequest:
-        return QStringLiteral("invalid_request");
-    case WalletFailure::SubmissionFailed:
-        return QStringLiteral("submission_failed");
     case WalletFailure::CapabilityUnavailable:
         return QStringLiteral("capability_unavailable");
     }

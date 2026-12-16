@@ -47,6 +47,9 @@ class TokenUiBackend
 
     // Re-open the existing on-disk wallet after a disconnect.
     SLOT(bool openExisting())
+    // Open an encrypted wallet with its password; a wrong one leaves it closed with
+    // syncError "wrong_password".
+    SLOT(bool openExistingWithPassword(QString password))
     // Close this app's wallet view (lock); does not delete the wallet and, in
     // Basecamp, does not close the wallet other apps share.
     SLOT(void cancelSync())

@@ -1,8 +1,6 @@
 #pragma once
 
-#include <QByteArray>
 #include <QString>
-#include <QStringList>
 #include <QVector>
 
 #include <functional>
@@ -12,12 +10,11 @@ enum class WalletFailure {
     WalletMissing,
     WalletUnavailable,
     OpenFailed,
+    // The storage is encrypted and no password, or a wrong one, was given.
     WrongPassword,
     CreateFailed,
     SaveFailed,
     ReadFailed,
-    InvalidRequest,
-    SubmissionFailed,
     CapabilityUnavailable,
 };
 
@@ -26,10 +23,7 @@ QString walletFailureCode(WalletFailure failure);
 struct WalletPaths {
     QString config;
     QString storage;
-    // Sequencer-calibration statistics cache (v0.2.1 lez_core open/create_new take
-    // this path). It need not exist — the wallet starts from empty stats and
-    // recalibrates; it just lives alongside config/storage in the wallet home.
-    QString statistics;
+    // Empty for an unencrypted storage.
     QString password;
     bool requirePasswordCheck = false;
 };
@@ -37,11 +31,8 @@ struct WalletPaths {
 struct WalletAccountRead {
     QString accountId;
     QString status = QStringLiteral("read_failed");
-    // Actor-wallet reads populate accountId, status and balanceHex.
-    QString programOwner;
+    // The native balance, a little-endian u128.
     QString balanceHex;
-    QString nonceHex;
-    QString dataHex;
 
     bool ok() const { return status == QStringLiteral("ok"); }
 };
@@ -107,27 +98,6 @@ struct WalletAccountCreation {
     bool ok() const { return failure == WalletFailure::None; }
 };
 
-struct WalletTransaction {
-    QString programId;
-    QStringList accountIds;
-    QVector<bool> signingRequirements;
-    QVector<quint32> instruction;
-    // Funded public wallet account paying the fee: a signer, or a separate
-    // account that co-signs. Required; never a non-signing participant.
-    QString feePayerId;
-    // Actor-model transactions carry a root mention and a program for each account mention.
-    quint64 rootMention = 0;
-    QStringList actorProgramIds;
-    QByteArray message;
-};
-
-struct WalletSubmission {
-    WalletFailure failure = WalletFailure::None;
-    QString nativeHash;
-
-    bool accepted() const { return failure == WalletFailure::None && !nativeHash.isEmpty(); }
-};
-
 class WalletProvider {
 public:
     using SessionCallback = std::function<void(WalletSession)>;
@@ -152,7 +122,5 @@ public:
     virtual void clearSnapshot() = 0;
     virtual WalletAccountCreation createAccount(bool isPublic) = 0;
     virtual WalletAccountRead readPublicAccount(const QString& accountId) const = 0;
-    virtual WalletSubmission submitPublicTransaction(
-        const WalletTransaction& transaction) = 0;
     virtual void disconnect() = 0;
 };

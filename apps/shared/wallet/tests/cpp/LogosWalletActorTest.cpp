@@ -22,13 +22,12 @@ private slots:
     void readsNativeBalance();
     void readsDecimalNonces_data();
     void readsDecimalNonces();
-    void submitsActorTransaction();
 };
 
 void LogosWalletActorTest::opensAndCreatesWithPassword()
 {
     QTemporaryDir dir;
-    const WalletPaths paths { dir.filePath("config"), dir.filePath("storage"), {}, "secret" };
+    const WalletPaths paths { dir.filePath("config"), dir.filePath("storage"), "secret" };
     QFile storage(paths.storage);
     QVERIFY(storage.open(QIODevice::WriteOnly));
     storage.close();
@@ -37,8 +36,13 @@ void LogosWalletActorTest::opensAndCreatesWithPassword()
     QVERIFY(provider.connect(paths).ok());
     QCOMPARE(modules.lez_core.openedPassword, QStringLiteral("secret"));
     QVERIFY(modules.lez_core.openedForceRpc);
-    modules.lez_core.openResult = 25;
+    modules.lez_core.openResult = 25;  // WrongPassword
     QCOMPARE(provider.connect(paths).failure, WalletFailure::WrongPassword);
+    // An encrypted storage opened without a password is locked the same way.
+    modules.lez_core.openResult = 15;  // PasswordRequired
+    QCOMPARE(provider.connect(paths).failure, WalletFailure::WrongPassword);
+    modules.lez_core.openResult = 1;
+    QCOMPARE(provider.connect(paths).failure, WalletFailure::OpenFailed);
     modules.lez_core.openResult = 0;
     modules.lez_core.openedForceRpc = false;
     bool connected = false;
@@ -54,7 +58,7 @@ void LogosWalletActorTest::opensAndCreatesWithPassword()
 void LogosWalletActorTest::explicitUnlockDoesNotAdoptSharedSession()
 {
     QTemporaryDir dir;
-    const WalletPaths paths { dir.filePath("config"), dir.filePath("storage"), {}, {}, true };
+    const WalletPaths paths { dir.filePath("config"), dir.filePath("storage"), {}, true };
     QFile storage(paths.storage);
     QVERIFY(storage.open(QIODevice::WriteOnly));
     storage.close();
@@ -95,6 +99,15 @@ void LogosWalletActorTest::readsNativeBalance_data()
                                        << QStringLiteral("42") << false;
     QTest::newRow("invalid actor id") << QJsonArray{QJsonObject{{"program", "invalid"}, {"data", "00"}}}
                                       << QStringLiteral("42") << false;
+    // Missing or non-string state must not read as an empty one.
+    QTest::newRow("missing state") << QJsonArray{QJsonObject{{"program", program}}}
+                                   << QStringLiteral("42") << false;
+    QTest::newRow("non-string state") << QJsonArray{QJsonObject{{"program", program}, {"data", 7}}}
+                                      << QStringLiteral("42") << false;
+    QTest::newRow("non-string actor id")
+        << QJsonArray{QJsonObject{{"program", 7}, {"data", "00"}}} << QStringLiteral("42") << false;
+    QTest::newRow("explicit empty state") << QJsonArray{QJsonObject{{"program", program}, {"data", ""}}}
+                                          << QStringLiteral("0") << true;
 }
 
 void LogosWalletActorTest::readsNativeBalance()
@@ -144,34 +157,6 @@ void LogosWalletActorTest::readsDecimalNonces()
     LogosWalletProvider provider(&modules);
     QVERIFY(provider.connect({}).ok());
     QCOMPARE(provider.readPublicAccount(account).ok(), valid);
-}
-
-void LogosWalletActorTest::submitsActorTransaction()
-{
-    LogosModules modules;
-    modules.lez_core.sequencerAddress = "sequencer";
-    modules.lez_core.transactionResponse = QStringLiteral(
-        R"({"success":true,"tx_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})");
-    LogosWalletProvider provider(&modules);
-    QVERIFY(provider.connect({}).ok());
-    WalletTransaction tx;
-    tx.programId = program;
-    tx.accountIds = { account, account };
-    tx.signingRequirements = { true, false };
-    tx.feePayerId = account;
-    tx.rootMention = 1;
-    tx.actorProgramIds = { program, program };
-    tx.message = QByteArray::fromHex("00ff");
-    QVERIFY(provider.submitPublicTransaction(tx).accepted());
-    QCOMPARE(modules.lez_core.submittedRootMention, quint64(1));
-    QCOMPARE(modules.lez_core.submittedActorPrograms, tx.actorProgramIds);
-    QCOMPARE(modules.lez_core.submittedInstruction, tx.message);
-    tx.signingRequirements = { false, false };
-    QVERIFY(provider.submitPublicTransaction(tx).accepted());
-    QCOMPARE(modules.lez_core.submittedSigningRequirements, tx.signingRequirements);
-    QCOMPARE(modules.lez_core.submittedPayerAccountId, account);
-    tx.rootMention = 2;
-    QCOMPARE(provider.submitPublicTransaction(tx).failure, WalletFailure::InvalidRequest);
 }
 
 QTEST_GUILESS_MAIN(LogosWalletActorTest)

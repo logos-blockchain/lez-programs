@@ -458,7 +458,8 @@ Item {
             const dialogNames = [
                 "createWalletDialog",
                 "createAccountDialog",
-                "walletMessageDialog"
+                "walletMessageDialog",
+                "unlockWalletDialog"
             ]
             for (const name of dialogNames) {
                 const dialog = findChild(window.control, name)

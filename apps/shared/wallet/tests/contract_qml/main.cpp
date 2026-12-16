@@ -5,17 +5,25 @@
 
 #include <utility>
 
+// Built once per app backend: WalletControl against each app's QtRO contract.
+#ifdef WALLET_CONTRACT_TOKEN
+#include "rep_TokenUiBackend_replica.h"
+using ContractReplica = TokenUiBackendReplica;
+#else
 #include "rep_AmmUiBackend_replica.h"
+using ContractReplica = AmmUiBackendReplica;
+#endif
 
 // Keep the properties and change signals identical to the production replica.
 // Only the wallet operation and delivery of remote property updates are faked.
-class AmmWalletReplica : public AmmUiBackendReplica
+class WalletReplica : public ContractReplica
 {
     Q_OBJECT
     Q_PROPERTY(QString lastPassword MEMBER m_lastPassword)
+    Q_PROPERTY(int cancelCalls MEMBER m_cancelCalls)
 
 public:
-    explicit AmmWalletReplica(QObject* parent = nullptr)
+    explicit WalletReplica(QObject* parent = nullptr)
     {
         setParent(parent);
         deliverProperty("walletExists", true);
@@ -37,6 +45,20 @@ public:
         return openExisting();
     }
 
+    Q_INVOKABLE void cancelSync()
+    {
+        ++m_cancelCalls;
+    }
+
+    Q_INVOKABLE void reportSync(int current, int target)
+    {
+        deliverProperty("syncProgressKnown", true);
+        deliverProperty("syncCurrentBlock", current);
+        deliverProperty("syncTargetBlock", target);
+        deliverProperty("syncRemainingBlocks", target - current);
+        deliverProperty("syncStatus", QStringLiteral("syncing"));
+    }
+
     Q_INVOKABLE void completeOpen(const QString& status, const QString& error = {})
     {
         deliverProperty("syncError", error);
@@ -47,9 +69,10 @@ public:
 
 private:
     QString m_lastPassword;
+    int m_cancelCalls = 0;
     void deliverProperty(const char* name, const QVariant& value)
     {
-        const QMetaObject& contract = AmmUiBackendReplica::staticMetaObject;
+        const QMetaObject& contract = ContractReplica::staticMetaObject;
         const int propertyIndex = contract.indexOfProperty(name);
         if (propertyIndex < contract.propertyOffset())
             return;
@@ -64,17 +87,17 @@ private:
     }
 };
 
-class AmmWalletTestSetup : public QObject
+class WalletContractTestSetup : public QObject
 {
     Q_OBJECT
 
 public slots:
     void applicationAvailable()
     {
-        qmlRegisterType<AmmWalletReplica>("WalletContractTest", 1, 0, "AmmWalletReplica");
+        qmlRegisterType<WalletReplica>("WalletContractTest", 1, 0, "WalletReplica");
     }
 };
 
-QUICK_TEST_MAIN_WITH_SETUP(amm_wallet_qml, AmmWalletTestSetup)
+QUICK_TEST_MAIN_WITH_SETUP(wallet_contract_qml, WalletContractTestSetup)
 
 #include "main.moc"
