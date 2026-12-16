@@ -1,6 +1,7 @@
 #include <QByteArray>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -26,16 +27,25 @@ const QString ACCOUNT_B(64, QLatin1Char('b'));
 const QString PROGRAM_ID(64, QLatin1Char('c'));
 const QString ACCOUNT_D(64, QLatin1Char('d'));
 
-QString publicAccountJson(const QString& owner = PROGRAM_ID,
+// A public account as lez_core reads it: a decimal nonce and each program's state on it,
+// the native balance (a little-endian u128) as the native token program's.
+QString publicAccountJson(const QString& program = PROGRAM_ID,
                           const QString& balance = QStringLiteral("01000000000000000000000000000000"),
-                          const QString& nonce = QString(32, QLatin1Char('0')),
+                          const QString& nonce = QStringLiteral("0"),
                           const QString& data = QStringLiteral("00ff"))
 {
     return QString::fromUtf8(QJsonDocument(QJsonObject {
-        { QStringLiteral("program_owner"), owner },
-        { QStringLiteral("balance"), balance },
         { QStringLiteral("nonce"), nonce },
-        { QStringLiteral("data"), data },
+        { QStringLiteral("actor_states"), QJsonArray {
+            QJsonObject {
+                { QStringLiteral("program"), QString(64, QLatin1Char('0')) },
+                { QStringLiteral("data"), balance },
+            },
+            QJsonObject {
+                { QStringLiteral("program"), program },
+                { QStringLiteral("data"), data },
+            },
+        } },
     }).toJson(QJsonDocument::Compact));
 }
 
@@ -76,14 +86,11 @@ private slots:
     void createsAndPersistsAccounts();
     void preservesCreatedAccountWhenPublicReadFails();
     void preservesCreatedAccountWhenSnapshotRefreshFails();
-    void dispatchesExactGenericTransaction();
-    void rejectsInvalidSubmissionResponses();
-    void requiresSigningOrSeparateFeePayer();
     void exposesStableAccountModelRoles();
     void fakeProviderImplementsConsumerContract();
     void controllerOwnsUiWalletFlow();
     void controllerLeavesEncryptedWalletLockedOnStartup();
-    void controllerPreservesStatisticsPathForWalletLifecycle();
+    void controllerPreservesWalletPathsForWalletLifecycle();
     void controllerRejectsDuplicateOpenWhileStarting();
     void controllerCanRetryAfterOpenFailure();
     void controllerPollsSnapshotsAndRetriesAfterFailure();
@@ -316,21 +323,20 @@ void LogosWalletProviderTest::opensConfiguredWalletWhenNoSharedSessionExists()
     const WalletSession session = provider.connect({
         directory.filePath(QStringLiteral("wallet.json")),
         storage,
-        directory.filePath(QStringLiteral("statistics.json")),
     });
 
     QVERIFY(session.ok());
     QVERIFY(!session.adopted);
     QCOMPARE(modules.lez_core.openCalls, 1);
     QCOMPARE(modules.lez_core.openedStorage, storage);
-    QCOMPARE(modules.lez_core.openedStatistics,
-             directory.filePath(QStringLiteral("statistics.json")));
+    QVERIFY(modules.lez_core.openedPassword.isEmpty());
+    QVERIFY(modules.lez_core.openedForceRpc);
 
     bool completed = false;
-    provider.connectAsync({ QStringLiteral("config"), storage, QStringLiteral("statistics") },
+    provider.connectAsync({ QStringLiteral("config"), storage },
                           [&completed](WalletSession result) { completed = result.ok(); });
     QVERIFY(completed);
-    QCOMPARE(modules.lez_core.openedStatistics, QStringLiteral("statistics"));
+    QCOMPARE(modules.lez_core.openedConfig, QStringLiteral("config"));
 
     LogosModules missingModules;
     LogosWalletProvider missingProvider(&missingModules);
@@ -348,7 +354,6 @@ void LogosWalletProviderTest::createsAndPersistsWallet()
     const WalletPaths paths {
         directory.filePath(QStringLiteral("config/wallet.json")),
         directory.filePath(QStringLiteral("state/storage.json")),
-        directory.filePath(QStringLiteral("state/statistics.json")),
     };
     const WalletCreation creation = provider.createWallet(paths, QStringLiteral("secret"));
 
@@ -357,7 +362,7 @@ void LogosWalletProviderTest::createsAndPersistsWallet()
     QCOMPARE(modules.lez_core.createAsyncCalls, 1);
     QCOMPARE(modules.lez_core.createdConfig, paths.config);
     QCOMPARE(modules.lez_core.createdStorage, paths.storage);
-    QCOMPARE(modules.lez_core.createdStatistics, paths.statistics);
+    QVERIFY(modules.lez_core.createdForceRpc);
     QCOMPARE(modules.lez_core.createdPassword, QStringLiteral("secret"));
     QVERIFY(modules.lez_core.saveCalls >= 1);
 
@@ -395,7 +400,6 @@ void LogosWalletProviderTest::cancelsWalletCreationOnDestruction()
     const WalletCreation creation = provider->createWallet({
         directory.filePath(QStringLiteral("config.json")),
         directory.filePath(QStringLiteral("storage.json")),
-        directory.filePath(QStringLiteral("statistics.json")),
     }, QStringLiteral("secret"));
     QVERIFY(!provider);
     QCOMPARE(creation.failure, WalletFailure::WalletUnavailable);
@@ -592,9 +596,7 @@ void LogosWalletProviderTest::validatesCompletePublicAccountPayloads()
     const WalletAccountRead valid = provider.readPublicAccount(ACCOUNT_A);
     QVERIFY(valid.ok());
     QCOMPARE(valid.accountId, ACCOUNT_A);
-    QCOMPARE(valid.programOwner, PROGRAM_ID);
     QCOMPARE(valid.balanceHex, QStringLiteral("01000000000000000000000000000000"));
-    QCOMPARE(valid.dataHex, QStringLiteral("00ff"));
 
     modules.lez_core.publicAccounts[ACCOUNT_A] = publicAccountJson(PROGRAM_ID.toUpper());
     QVERIFY(!provider.readPublicAccount(ACCOUNT_A).ok());
@@ -603,7 +605,15 @@ void LogosWalletProviderTest::validatesCompletePublicAccountPayloads()
     QVERIFY(!provider.readPublicAccount(ACCOUNT_A).ok());
     modules.lez_core.publicAccounts[ACCOUNT_A] = publicAccountJson(
         PROGRAM_ID, QStringLiteral("01000000000000000000000000000000"),
-        QString(32, QLatin1Char('0')), QStringLiteral("abc"));
+        QStringLiteral("0"), QStringLiteral("abc"));
+    QVERIFY(!provider.readPublicAccount(ACCOUNT_A).ok());
+    // The pre-actor shape (an owner and a hex balance) is not an account.
+    modules.lez_core.publicAccounts[ACCOUNT_A] = QString::fromUtf8(QJsonDocument(QJsonObject {
+        { QStringLiteral("program_owner"), PROGRAM_ID },
+        { QStringLiteral("balance"), QStringLiteral("01000000000000000000000000000000") },
+        { QStringLiteral("nonce"), QString(32, QLatin1Char('0')) },
+        { QStringLiteral("data"), QString() },
+    }).toJson(QJsonDocument::Compact));
     QVERIFY(!provider.readPublicAccount(ACCOUNT_A).ok());
     modules.lez_core.publicAccounts[ACCOUNT_A] = QStringLiteral("[]");
     QVERIFY(!provider.readPublicAccount(ACCOUNT_A).ok());
@@ -686,92 +696,6 @@ void LogosWalletProviderTest::preservesCreatedAccountWhenSnapshotRefreshFails()
     QCOMPARE(creation.snapshot.failure, WalletFailure::ReadFailed);
 }
 
-void LogosWalletProviderTest::dispatchesExactGenericTransaction()
-{
-    LogosModules modules;
-    modules.lez_core.sequencerAddress = QStringLiteral("http://sequencer");
-    modules.lez_core.transactionResponse = QStringLiteral(
-        R"({"success":true,"tx_hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})");
-    LogosWalletProvider provider(&modules);
-    QVERIFY(provider.connect({}).ok());
-
-    WalletTransaction transaction;
-    transaction.programId = PROGRAM_ID;
-    transaction.accountIds = { ACCOUNT_A, ACCOUNT_B };
-    transaction.signingRequirements = { true, false };
-    transaction.instruction = { 7, 0, 4294967295U };
-    transaction.feePayerId = ACCOUNT_D;
-
-    const WalletSubmission submission = provider.submitPublicTransaction(transaction);
-    QVERIFY(submission.accepted());
-    QCOMPARE(submission.nativeHash, QString(64, QLatin1Char('a')));
-    QCOMPARE(modules.lez_core.submitCalls, 1);
-    QCOMPARE(modules.lez_core.submittedProgramId, PROGRAM_ID);
-    QCOMPARE(modules.lez_core.submittedAccountIds, transaction.accountIds);
-    QCOMPARE(modules.lez_core.submittedSigningRequirements,
-             QList<bool>({ true, false }));
-    QCOMPARE(modules.lez_core.submittedInstruction,
-             QByteArray::fromHex("0700000000000000ffffffff"));
-}
-
-void LogosWalletProviderTest::rejectsInvalidSubmissionResponses()
-{
-    LogosModules modules;
-    modules.lez_core.sequencerAddress = QStringLiteral("http://sequencer");
-    LogosWalletProvider provider(&modules);
-    QVERIFY(provider.connect({}).ok());
-
-    WalletTransaction transaction {
-        PROGRAM_ID,
-        { ACCOUNT_A },
-        { true },
-        { 1 },
-        ACCOUNT_A,
-    };
-
-    const QStringList invalidResponses {
-        QStringLiteral("not-json"),
-        QStringLiteral(R"({"success":false,"tx_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})"),
-        QStringLiteral(R"({"success":true,"error":"rejected","tx_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})"),
-        QStringLiteral(R"({"success":true,"tx_hash":"short"})"),
-    };
-    for (const QString& response : invalidResponses) {
-        modules.lez_core.transactionResponse = response;
-        QCOMPARE(provider.submitPublicTransaction(transaction).failure,
-                 WalletFailure::SubmissionFailed);
-    }
-
-    transaction.signingRequirements.clear();
-    QCOMPARE(provider.submitPublicTransaction(transaction).failure,
-             WalletFailure::InvalidRequest);
-}
-
-void LogosWalletProviderTest::requiresSigningOrSeparateFeePayer()
-{
-    LogosModules modules;
-    modules.lez_core.sequencerAddress = QStringLiteral("http://sequencer");
-    modules.lez_core.transactionResponse = QStringLiteral(
-        R"({"success":true,"tx_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})");
-    LogosWalletProvider provider(&modules);
-    QVERIFY(provider.connect({}).ok());
-
-    // Fresh, unfunded signers (a token create flow) paid for by a separate account.
-    WalletTransaction transaction { PROGRAM_ID, { ACCOUNT_A, ACCOUNT_B }, { true, false }, { 1 } };
-    QCOMPARE(provider.submitPublicTransaction(transaction).failure,
-             WalletFailure::InvalidRequest);
-    transaction.feePayerId = ACCOUNT_B;
-    QCOMPARE(provider.submitPublicTransaction(transaction).failure,
-             WalletFailure::InvalidRequest);
-    QCOMPARE(modules.lez_core.submitCalls, 0);
-
-    transaction.feePayerId = ACCOUNT_A;
-    QVERIFY(provider.submitPublicTransaction(transaction).accepted());
-    QCOMPARE(modules.lez_core.submittedPayerAccountId, ACCOUNT_A);
-    transaction.feePayerId = ACCOUNT_D;
-    QVERIFY(provider.submitPublicTransaction(transaction).accepted());
-    QCOMPARE(modules.lez_core.submittedPayerAccountId, ACCOUNT_D);
-}
-
 void LogosWalletProviderTest::exposesStableAccountModelRoles()
 {
     WalletAccountModel model;
@@ -796,15 +720,11 @@ void LogosWalletProviderTest::fakeProviderImplementsConsumerContract()
 {
     FakeWalletProvider provider;
     provider.snapshotResult.accounts = { { ACCOUNT_A, QStringLiteral("5"), true } };
-    provider.submissionResult.nativeHash = QString(64, QLatin1Char('d'));
 
     QCOMPARE(provider.snapshot(true).accounts.size(), 1);
     QVERIFY(provider.lastForceRefresh);
     QCOMPARE(provider.readPublicAccount(ACCOUNT_B).accountId, ACCOUNT_B);
     QCOMPARE(provider.readCalls, 1);
-    WalletTransaction transaction { PROGRAM_ID, { ACCOUNT_A }, { true }, { 9 }, ACCOUNT_A };
-    QVERIFY(provider.submitPublicTransaction(transaction).accepted());
-    QCOMPARE(provider.lastTransaction.instruction, transaction.instruction);
     provider.disconnect();
     QCOMPARE(provider.disconnectCalls, 1);
 }
@@ -845,8 +765,6 @@ void LogosWalletProviderTest::controllerOwnsUiWalletFlow()
     QCOMPARE(provider.connectCalls, 1);
     QVERIFY(controller.state().isWalletOpen);
     QVERIFY(controller.state().walletExists);
-    QCOMPARE(provider.lastPaths.statistics,
-             QFileInfo(provider.lastPaths.config).absolutePath() + QStringLiteral("/statistics.json"));
     QCOMPARE(controller.state().lastSyncedBlock, 7);
     QCOMPARE(controller.state().currentBlockHeight, 8);
     QCOMPARE(controller.accountModel()->count(), 1);
@@ -905,14 +823,13 @@ void LogosWalletProviderTest::controllerLeavesEncryptedWalletLockedOnStartup()
     settings.clear();
 }
 
-void LogosWalletProviderTest::controllerPreservesStatisticsPathForWalletLifecycle()
+void LogosWalletProviderTest::controllerPreservesWalletPathsForWalletLifecycle()
 {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const QString config = directory.filePath(QStringLiteral("wallet.json"));
     const QString storage = directory.filePath(QStringLiteral("storage.json"));
-    const QString statistics = directory.filePath(QStringLiteral("statistics.json"));
-    const QString application = QStringLiteral("WalletStatisticsPathTest");
+    const QString application = QStringLiteral("WalletPathsTest");
     QSettings settings(QStringLiteral("Logos"), application);
     settings.clear();
     FakeWalletProvider provider;
@@ -924,13 +841,11 @@ void LogosWalletProviderTest::controllerPreservesStatisticsPathForWalletLifecycl
              QStringLiteral("test mnemonic"));
     QCOMPARE(provider.lastPaths.config, config);
     QCOMPARE(provider.lastPaths.storage, storage);
-    QCOMPARE(provider.lastPaths.statistics, statistics);
 
     controller.disconnect();
     QVERIFY(controller.open());
     QCOMPARE(provider.lastPaths.config, config);
     QCOMPARE(provider.lastPaths.storage, storage);
-    QCOMPARE(provider.lastPaths.statistics, statistics);
     settings.clear();
 }
 

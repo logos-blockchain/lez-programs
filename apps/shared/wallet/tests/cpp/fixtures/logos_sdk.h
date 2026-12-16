@@ -46,7 +46,6 @@ public:
     QString mnemonic = QStringLiteral("one two three");
     QString publicAccountId;
     QString privateAccountId;
-    QString transactionResponse;
     QVariantList accounts;
     QHash<QString, QString> publicAccounts;
     QHash<QString, QString> balances;
@@ -59,24 +58,14 @@ public:
     int listCalls = 0;
     int publicReadCalls = 0;
     int balanceCalls = 0;
-    int submitCalls = 0;
     QString openedConfig;
     QString openedStorage;
-    QString openedStatistics;
     QString openedPassword;
     bool openedForceRpc = false;
     QString createdConfig;
     QString createdStorage;
-    QString createdStatistics;
     QString createdPassword;
     bool createdForceRpc = false;
-    QStringList submittedAccountIds;
-    QList<bool> submittedSigningRequirements;
-    QByteArray submittedInstruction;
-    QString submittedProgramId;
-    QString submittedPayerAccountId;
-    quint64 submittedRootMention = 0;
-    QStringList submittedActorPrograms;
 
     QString version()
     {
@@ -94,28 +83,14 @@ public:
         deliver(QStringLiteral("version"), std::move(callback), version());
     }
 
-    int open(const QString& config, const QString& storage, const QString& statistics)
+    int open(const QString& config, const QString& storage, const QString& password, bool forceRpc)
     {
         ++openCalls;
         openedConfig = config;
         openedStorage = storage;
-        openedStatistics = statistics;
-        return openResult;
-    }
-
-    void openAsync(const QString& config,
-                   const QString& storage,
-                   const QString& statistics,
-                   std::function<void(int)> callback)
-    {
-        deliver(QStringLiteral("open"), std::move(callback), open(config, storage, statistics));
-    }
-
-    int open(const QString& config, const QString& storage, const QString& password, bool forceRpc)
-    {
         openedPassword = password;
         openedForceRpc = forceRpc;
-        return open(config, storage, QString());
+        return openResult;
     }
 
     void openAsync(const QString& config, const QString& storage, const QString& password,
@@ -124,38 +99,25 @@ public:
         deliver(QStringLiteral("open"), std::move(callback), open(config, storage, password, forceRpc));
     }
 
-    QString create_new(const QString& config,
-                       const QString& storage,
-                       const QString& statistics,
-                       const QString& password)
+    QString create_new(const QString& config, const QString& storage, const QString& password,
+                       bool forceRpc)
     {
         createdConfig = config;
         createdStorage = storage;
-        createdStatistics = statistics;
         createdPassword = password;
+        createdForceRpc = forceRpc;
         return mnemonic;
     }
 
-    void create_newAsync(const QString& config,
-                         const QString& storage,
-                         const QString& statistics,
-                         const QString& password,
-                         std::function<void(QString)> callback,
-                         Timeout = Timeout())
+    void create_newAsync(const QString& config, const QString& storage, const QString& password,
+                         bool forceRpc, std::function<void(QString)> callback, Timeout = Timeout())
     {
         ++createAsyncCalls;
-        QTimer::singleShot(0, [this, config, storage, statistics, password,
+        QTimer::singleShot(0, [this, config, storage, password, forceRpc,
                                callback = std::move(callback)]() mutable {
             deliver(QStringLiteral("create_new"), std::move(callback),
-                    create_new(config, storage, statistics, password));
+                    create_new(config, storage, password, forceRpc));
         });
-    }
-
-    void create_newAsync(const QString& config, const QString& storage, const QString& password,
-                         bool forceRpc, std::function<void(QString)> callback, Timeout timeout = Timeout())
-    {
-        createdForceRpc = forceRpc;
-        create_newAsync(config, storage, QString(), password, std::move(callback), timeout);
     }
 
     int save()
@@ -248,32 +210,6 @@ public:
                           std::function<void(QString)> callback)
     {
         deliver(QStringLiteral("get_balance"), std::move(callback), get_balance(accountId, isPublic));
-    }
-
-    QString send_generic_public_transaction(
-        const QStringList& accountIds,
-        const QList<bool>& signingRequirements,
-        const QByteArray& instruction,
-        const QString& programId,
-        const QString& payerAccountId)
-    {
-        ++submitCalls;
-        submittedAccountIds = accountIds;
-        submittedSigningRequirements = signingRequirements;
-        submittedInstruction = instruction;
-        submittedProgramId = programId;
-        submittedPayerAccountId = payerAccountId;
-        return transactionResponse;
-    }
-
-    QString send_generic_public_transaction(const QStringList& accountIds, quint64 root,
-                                            const QList<bool>& signingRequirements,
-                                            const QByteArray& message, const QString& payer,
-                                            const QStringList& actorPrograms, const QString&, bool)
-    {
-        submittedRootMention = root;
-        submittedActorPrograms = actorPrograms;
-        return send_generic_public_transaction(accountIds, signingRequirements, message, {}, payer);
     }
 
 private:

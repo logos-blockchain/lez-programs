@@ -2,7 +2,6 @@
 
 #include <utility>
 
-#include <QByteArray>
 #include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
@@ -23,11 +22,11 @@ namespace {
 constexpr int WALLET_FFI_SUCCESS = 0;
 const QString NATIVE_TOKEN_PROGRAM_ID(64, QLatin1Char('0'));
 const QString ZERO_BALANCE_HEX(32, QLatin1Char('0'));
-#ifdef LOGOS_WALLET_ACTOR_API
 // The app uses the sequencer configured in wallet_config.json.
 constexpr bool USE_RPC_SEQUENCER = true;
+// An encrypted storage opened without its password, or with a wrong one.
+constexpr int WALLET_FFI_PASSWORD_REQUIRED = 15;
 constexpr int WALLET_FFI_WRONG_PASSWORD = 25;
-#endif
 constexpr int CAPABILITY_WARMUP_RETRY_MS = 50;
 constexpr int CAPABILITY_WARMUP_MAX_ATTEMPTS = 100;
 // Wallet creation calibrates the configured sequencers before returning. The
@@ -40,10 +39,8 @@ WalletFailure walletOpenFailure(int result)
 {
     if (result == WALLET_FFI_SUCCESS)
         return WalletFailure::None;
-#ifdef LOGOS_WALLET_ACTOR_API
-    if (result == WALLET_FFI_WRONG_PASSWORD)
+    if (result == WALLET_FFI_PASSWORD_REQUIRED || result == WALLET_FFI_WRONG_PASSWORD)
         return WalletFailure::WrongPassword;
-#endif
     return WalletFailure::OpenFailed;
 }
 
@@ -151,55 +148,41 @@ WalletAccountRead parsePublicAccount(const QString& accountId,
         return read;
 
     const QJsonObject account = document.object();
-    const QString nonce = account.value(QStringLiteral("nonce")).toString();
+    const QJsonValue nonceValue = account.value(QStringLiteral("nonce"));
     const QJsonValue actors = account.value(QStringLiteral("actor_states"));
-    if (actors.isArray()) {
-        // The actor wallet serializes nonces as decimal u128 strings.
-        if (nonce.isEmpty() || balanceLess(QStringLiteral("340282366920938463463374607431768211455"), nonce))
+    // The wallet serializes nonces as decimal u128 strings.
+    const QString nonce = nonceValue.toString();
+    if (!nonceValue.isString() || !actors.isArray() || nonce.isEmpty()
+        || balanceLess(QStringLiteral("340282366920938463463374607431768211455"), nonce))
+        return read;
+    for (const QChar digit : nonce) {
+        if (digit < QLatin1Char('0') || digit > QLatin1Char('9'))
             return read;
-        for (const QChar digit : nonce) {
-            if (digit < QLatin1Char('0') || digit > QLatin1Char('9'))
-                return read;
-        }
-        // LEZ stores a nonzero native balance as a little-endian u128.
-        // An absent or empty native-token state represents zero.
-        QString nativeBalanceHex = ZERO_BALANCE_HEX;
-        for (const auto& value : actors.toArray()) {
-            if (!value.isObject())
-                return read;
-            const auto actor = value.toObject();
-            const QString program = actor.value(QStringLiteral("program")).toString();
-            const auto state = actor.value(QStringLiteral("data"));
-            const QString data = state.toString();
-            if (!isHex(program, 64) || !state.isString()
-                || data.size() % 2 != 0 || !isHex(data, data.size()))
-                return read;
-            if (program == NATIVE_TOKEN_PROGRAM_ID && !data.isEmpty()) {
-                if (data.size() != 32 || data == ZERO_BALANCE_HEX)
-                    return read;
-                nativeBalanceHex = data;
-            }
-        }
-        read.balanceHex = nativeBalanceHex;
-        read.status = QStringLiteral("ok");
-        return read;
     }
-    const QString owner = account.value(QStringLiteral("program_owner")).toString();
-    const QString balance = account.value(QStringLiteral("balance")).toString();
-    const QString data = account.value(QStringLiteral("data")).toString();
-    if (!isHex(owner, 64)
-        || !isHex(balance, 32)
-        || !isHex(nonce, 32)
-        || data.size() % 2 != 0
-        || !isHex(data, data.size())) {
-        return read;
+    // LEZ stores a nonzero native balance as a little-endian u128. An absent or
+    // empty native-token state represents zero.
+    QString nativeBalanceHex = ZERO_BALANCE_HEX;
+    for (const auto& value : actors.toArray()) {
+        if (!value.isObject())
+            return read;
+        const auto actor = value.toObject();
+        const QJsonValue programValue = actor.value(QStringLiteral("program"));
+        const QJsonValue state = actor.value(QStringLiteral("data"));
+        // Missing or non-string fields must not read as empty strings.
+        if (!programValue.isString() || !state.isString())
+            return read;
+        const QString program = programValue.toString();
+        const QString data = state.toString();
+        if (!isHex(program, 64) || data.size() % 2 != 0 || !isHex(data, data.size()))
+            return read;
+        if (program == NATIVE_TOKEN_PROGRAM_ID && !data.isEmpty()) {
+            if (data.size() != 32 || data == ZERO_BALANCE_HEX)
+                return read;
+            nativeBalanceHex = data;
+        }
     }
-
+    read.balanceHex = nativeBalanceHex;
     read.status = QStringLiteral("ok");
-    read.programOwner = owner;
-    read.balanceHex = balance;
-    read.nonceHex = nonce;
-    read.dataHex = data;
     return read;
 }
 }
@@ -253,12 +236,8 @@ WalletSession LogosWalletProvider::connect(const WalletPaths& paths)
     } else {
         if (!QFileInfo::exists(paths.storage))
             return failedSession(WalletFailure::WalletMissing);
-#ifdef LOGOS_WALLET_ACTOR_API
         const auto result = m_impl->logos->lez_core.open(
             paths.config, paths.storage, paths.password, USE_RPC_SEQUENCER);
-#else
-        const auto result = m_impl->logos->lez_core.open(paths.config, paths.storage, paths.statistics);
-#endif
         const WalletFailure failure = walletOpenFailure(result);
         if (failure != WalletFailure::None)
             return failedSession(failure);
@@ -362,11 +341,7 @@ void LogosWalletProvider::openAfterCapabilityAsync(
             return;
         }
         m_impl->logos->lez_core.openAsync(
-#ifdef LOGOS_WALLET_ACTOR_API
             paths.config, paths.storage, paths.password, USE_RPC_SEQUENCER,
-#else
-            paths.config, paths.storage, paths.statistics,
-#endif
             [this, alive, generation, finishOpen](int result) {
                 if (!alive || generation != m_generation)
                     return;
@@ -425,11 +400,7 @@ WalletCreation LogosWalletProvider::createWallet(const WalletPaths& paths,
     QObject::connect(m_impl->callbackContext.get(), &QObject::destroyed,
                      &waitForCreation, &QEventLoop::quit);
     m_impl->logos->lez_core.create_newAsync(
-#ifdef LOGOS_WALLET_ACTOR_API
         paths.config, paths.storage, password, USE_RPC_SEQUENCER,
-#else
-        paths.config, paths.storage, paths.statistics, password,
-#endif
         [state, waiting = QPointer<QEventLoop>(&waitForCreation)](QString mnemonic) {
             state->mnemonic = std::move(mnemonic);
             state->finished = true;
@@ -555,108 +526,6 @@ WalletAccountRead LogosWalletProvider::readPublicAccount(const QString& accountI
     return parsePublicAccount(
         accountId,
         m_impl->logos->lez_core.get_account_public(accountId));
-}
-
-WalletSubmission LogosWalletProvider::submitPublicTransaction(
-    const WalletTransaction& transaction)
-{
-    WalletSubmission submission;
-    if (!m_connected || !m_impl->logos) {
-        submission.failure = WalletFailure::WalletUnavailable;
-        return submission;
-    }
-    if (!isHex(transaction.programId, 64)
-        || transaction.accountIds.size() != transaction.signingRequirements.size()) {
-        submission.failure = WalletFailure::InvalidRequest;
-        return submission;
-    }
-    for (const QString& accountId : transaction.accountIds) {
-        if (!isHex(accountId, 64)) {
-            submission.failure = WalletFailure::InvalidRequest;
-            return submission;
-        }
-    }
-    if (!isHex(transaction.feePayerId, 64)) {
-        submission.failure = WalletFailure::InvalidRequest;
-        return submission;
-    }
-#ifdef LOGOS_WALLET_ACTOR_API
-    if (transaction.actorProgramIds.size() != transaction.accountIds.size()
-        || transaction.rootMention >= static_cast<quint64>(transaction.accountIds.size())
-        || transaction.message.isEmpty()) {
-        submission.failure = WalletFailure::InvalidRequest;
-        return submission;
-    }
-    for (const QString& actorProgram : transaction.actorProgramIds) {
-        if (!isHex(actorProgram, 64)) {
-            submission.failure = WalletFailure::InvalidRequest;
-            return submission;
-        }
-    }
-    const QString response = m_impl->logos->lez_core.send_generic_public_transaction(
-        transaction.accountIds, transaction.rootMention, transaction.signingRequirements,
-        transaction.message, transaction.feePayerId, transaction.actorProgramIds, QString{}, false);
-#else
-    bool payerMentioned = false;
-    bool payerSigns = false;
-    for (qsizetype i = 0; i < transaction.accountIds.size(); ++i) {
-        if (transaction.accountIds.at(i) == transaction.feePayerId) {
-            payerMentioned = true;
-            payerSigns = payerSigns || transaction.signingRequirements.at(i);
-        }
-    }
-    if (payerMentioned && !payerSigns) {
-        submission.failure = WalletFailure::InvalidRequest;
-        return submission;
-    }
-
-    // `send_generic_public_transaction`'s `instruction` param is a byte string
-    // (bstr). Passing a QVariantList<u32> makes the module's QtRO glue mangle it,
-    // so the guest reads a garbage Instruction variant. Send the little-endian
-    // bytes of the u32 words instead — same encoding the AMM swap path uses.
-    QByteArray instructionBytes;
-    instructionBytes.reserve(
-        static_cast<int>(transaction.instruction.size() * sizeof(quint32)));
-    for (const quint32 word : transaction.instruction) {
-        instructionBytes.append(static_cast<char>(word & 0xff));
-        instructionBytes.append(static_cast<char>((word >> 8) & 0xff));
-        instructionBytes.append(static_cast<char>((word >> 16) & 0xff));
-        instructionBytes.append(static_cast<char>((word >> 24) & 0xff));
-    }
-
-    const QString response =
-        m_impl->logos->lez_core.send_generic_public_transaction(
-            transaction.accountIds,
-            transaction.signingRequirements,
-            instructionBytes,
-            transaction.programId,
-            transaction.feePayerId);
-#endif
-
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(response.toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        submission.failure = WalletFailure::SubmissionFailed;
-        return submission;
-    }
-
-    const QJsonObject result = document.object();
-    const QJsonValue success = result.value(QStringLiteral("success"));
-    const QJsonValue error = result.value(QStringLiteral("error"));
-    const QString hash = result.value(QStringLiteral("tx_hash")).toString();
-    const bool emptyError = error.isUndefined()
-        || error.isNull()
-        || (error.isString() && error.toString().isEmpty());
-    if (!success.isBool()
-        || !success.toBool()
-        || !emptyError
-        || !isHex(hash, 64, false)) {
-        submission.failure = WalletFailure::SubmissionFailed;
-        return submission;
-    }
-
-    submission.nativeHash = hash.toLower();
-    return submission;
 }
 
 void LogosWalletProvider::disconnect()

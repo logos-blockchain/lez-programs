@@ -65,6 +65,7 @@ if [[ "${apps}" == *" wallet "* ]]; then
   run "wallet actor C++" "${build_dir}/wallet/logos_wallet_actor_test"
   run "wallet QML" "${build_dir}/wallet/logos_wallet_qml_test"
   run "wallet AMM QML" "${build_dir}/wallet/logos_wallet_amm_qml_test"
+  run "wallet token QML" "${build_dir}/wallet/logos_wallet_token_qml_test"
 fi
 if [[ "${apps}" == *" amm "* ]]; then
   run "AMM C++" ctest --test-dir "${build_dir}/amm" --output-on-failure

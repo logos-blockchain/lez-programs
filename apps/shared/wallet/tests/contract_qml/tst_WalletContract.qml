@@ -10,7 +10,7 @@ Item {
 
     Component {
         id: backendComponent
-        AmmWalletReplica { }
+        WalletReplica { }
     }
 
     Component {
@@ -22,7 +22,7 @@ Item {
     }
 
     TestCase {
-        name: "AmmWalletControl"
+        name: "WalletContract"
         when: windowShown
 
         function connectWallet() {
@@ -104,8 +104,57 @@ Item {
             compare(message.message, "Incorrect wallet password. Try again.")
             compare(findChild(fixture.control, "walletSyncErrorButton").visible, false)
             message.close()
+            // Connect retries without a password and asks only once the wallet is still locked.
             mouseClick(findChild(fixture.control, "walletConnectButton"))
+            tryCompare(fixture.control, "synchronizing", true)
+            compare(findChild(fixture.control, "unlockWalletDialog").opened, false)
+            fixture.backend.completeOpen("closed", "wrong_password")
             tryCompare(findChild(fixture.control, "unlockWalletDialog"), "opened", true)
+        }
+
+        // After a wrong password, another app may open the shared wallet: Connect adopts it.
+        function test_connectAdoptsAWalletOpenedSinceAWrongPassword() {
+            const fixture = createControl("incorrect")
+            fixture.backend.completeOpen("closed", "wrong_password")
+            const message = findChild(fixture.control, "walletMessageDialog")
+            tryCompare(message, "opened", true)
+            message.close()
+
+            mouseClick(findChild(fixture.control, "walletConnectButton"))
+            compare(fixture.backend.lastPassword, "incorrect")  // no new password asked for
+            fixture.backend.completeOpen("ready")
+            tryCompare(fixture.control, "connected", true)
+            compare(findChild(fixture.control, "unlockWalletDialog").opened, false)
+        }
+
+        // The dialog closes on unlock, so a slow sync shows its progress and can be cancelled.
+        function test_syncAfterUnlockShowsProgressAndCancels() {
+            const fixture = createControl()
+            compare(findChild(fixture.control, "unlockWalletDialog").opened, false)
+            fixture.backend.reportSync(10, 40)
+            tryCompare(fixture.control, "syncProgressKnown", true)
+            const cancel = findChild(fixture.control, "walletCancelSyncButton")
+            tryCompare(cancel, "visible", true)
+            mouseClick(cancel)
+            compare(fixture.backend.cancelCalls, 1)
+            fixture.backend.completeOpen("error", "sync_cancelled")
+            const message = findChild(fixture.control, "walletMessageDialog")
+            tryCompare(message, "opened", true)
+            verify(message.message.indexOf("sync_cancelled") >= 0)
+            compare(fixture.control.busy, false)
+            compare(fixture.control.connected, false)
+            compare(findChild(fixture.control, "unlockWalletDialog").opened, false)
+        }
+
+        // A prompt left open closes once the wallet opens without it.
+        function test_openPromptClosesWhenTheWalletOpensElsewhere() {
+            const fixture = connectWallet()
+            fixture.backend.completeOpen("closed", "wrong_password")
+            const dialog = findChild(fixture.control, "unlockWalletDialog")
+            tryCompare(dialog, "opened", true)
+            fixture.backend.completeOpen("ready")
+            tryCompare(dialog, "opened", false)
+            tryCompare(fixture.control, "connected", true)
         }
     }
 }

@@ -173,9 +173,7 @@ void AmmUiBackend::syncWalletState()
 {
     const WalletUiState& state = m_walletController->state();
 
-    setWalletStateReady(state.syncStatus == QStringLiteral("ready")
-                        || state.syncStatus == QStringLiteral("closed")
-                        || (state.isWalletOpen && !state.initialSync));
+    setWalletStateReady(state.readyForReads());
     if (SwapConfirmation::walletContextChanged(m_lastWalletState, state)) {
         setSwapContextRevision(swapContextRevision() + 1);
     }

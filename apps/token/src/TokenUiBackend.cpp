@@ -134,6 +134,13 @@ bool TokenUiBackend::openExisting()
     return opened;
 }
 
+bool TokenUiBackend::openExistingWithPassword(QString password)
+{
+    const bool opened = m_walletController->open(password, true);
+    syncWalletState();
+    return opened;
+}
+
 void TokenUiBackend::cancelSync()
 {
     m_walletController->cancelSync();

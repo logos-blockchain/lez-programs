@@ -23,6 +23,7 @@ private slots:
     void staleReplyCannotRestoreQuoteAcrossReopen_data();
     void staleReplyCannotRestoreQuoteAcrossReopen();
     void readinessAndActivationRequestOneQuote();
+    void lockedWalletStillQuotes();
 
 private:
     void openWallet();
@@ -119,11 +120,9 @@ QtObject {
     m_provider->deferAsync = true;
     m_controller = std::make_unique<WalletController>(
         *m_provider, QStringLiteral("AmmWalletPollingTest"));
-    // Keep the same readiness contract as AmmUiBackend::syncWalletState.
+    // The readiness AmmUiBackend::syncWalletState publishes.
     connect(m_controller.get(), &WalletController::stateChanged, m_root.get(), [this]() {
-        const QString status = m_controller->state().syncStatus;
-        m_backend->setProperty("walletStateReady", status != QStringLiteral("opening")
-                              && status != QStringLiteral("syncing"));
+        m_backend->setProperty("walletStateReady", m_controller->state().readyForReads());
     });
     m_pollTimer = m_controller->findChild<QTimer*>(QStringLiteral("walletSnapshotPollTimer"));
     QVERIFY(m_pollTimer);
@@ -256,6 +255,22 @@ void WalletPollingTest::readinessAndActivationRequestOneQuote()
     QTest::qWait(20);
     QCOMPARE(quoteCalls(), 1);
     QCOMPARE(m_flow->property("quoteStale").toBool(), false);
+}
+
+// An encrypted wallet left locked holds up only submissions: quotes are reads.
+void WalletPollingTest::lockedWalletStillQuotes()
+{
+    m_root->setProperty("active", true);
+    m_provider->connectResult.failure = WalletFailure::WrongPassword;
+    QVERIFY(m_controller->open());
+    QCOMPARE(m_backend->property("walletStateReady").toBool(), false);
+    QCOMPARE(quoteCalls(), 0);
+
+    m_provider->finishConnect();
+    QCOMPARE(m_controller->state().syncStatus, QStringLiteral("closed"));
+    QVERIFY(!m_controller->state().canSubmit());
+    QCOMPARE(m_backend->property("walletStateReady").toBool(), true);
+    QTRY_COMPARE_WITH_TIMEOUT(quoteCalls(), 1, 1000);
 }
 
 QTEST_GUILESS_MAIN(WalletPollingTest)
