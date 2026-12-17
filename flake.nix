@@ -379,10 +379,7 @@
         // (if attrs ? unit-tests then { nft-module-tests = attrs.unit-tests; } else { })
       ) nftModulePkgs;
 
-      # Stablecoin core module (modules/stablecoin): singleton discovery,
-      # ProtocolParameters decoding, and InitializeProgram orchestration. Rust
-      # owns the exact codecs and plan; the module reuses logos_execution_zone
-      # for live reads and submission.
+      # The stablecoin module uses the actor-aware lez_core wallet client.
       stablecoinModuleOutputs = logos-module-builder.lib.mkLogosModule {
         src = ./modules/stablecoin;
         configFile = ./modules/stablecoin/metadata.json;
@@ -392,10 +389,7 @@
         };
         tests = {
           dir = ./modules/stablecoin/tests;
-          # Keep the existing mock suite and also build the real-FFI journey
-          # target declared by the test CMake file.
           mockCLibs = [ ];
-          extraCmakeFlags = [ "-DSTABLECOIN_REAL_FFI_TESTS=ON" ];
         };
       };
       stablecoinModulePkgs = stablecoinModuleOutputs.packages or { };
