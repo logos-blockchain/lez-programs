@@ -75,6 +75,22 @@ Item {
             compare(store.findDefinition(secondDefinition).id, secondDefinition)
         }
 
+        function test_aTokenAndAnNftAtOneAddressStaySeparate() {
+            const store = createStore()
+            const definitionHex = "00".repeat(32)
+            store.setLiveDefinitions([
+                { id: definitionHex, type: "fungible", name: "Coin", source: "network" },
+                { id: definitionHex, type: "nonFungible", name: "Art", source: "network" }
+            ])
+            store.addDraft({ id: definitionHex, type: "nonFungible", source: "pending",
+                             transactionId: "transaction-1" })
+
+            compare(store.allDefinitions.length, 2)
+            compare(store.findDefinition(definitionHex, "nonFungible").name, "Art")
+            compare(store.findDefinition(definitionHex, "nonFungible").transactionId, "transaction-1")
+            compare(store.findDefinition(definitionHex, "fungible").name, "Coin")
+        }
+
         function test_duplicateLiveRowsAreCoalesced() {
             const store = createStore()
             const definitionHex = "00".repeat(32)

@@ -20,14 +20,13 @@ std::string normalizeAccountId(const std::string& value,
 bool isValidAccountIdHex(const std::string& value);
 
 // Validates the wallet module's public-account response and converts it to the
-// stablecoin_ffi AccountRead shape. Empty/default state becomes `not_found`;
-// malformed state becomes `backend_error`.
+// stablecoin_ffi AccountRead shape. A valid account can have zero actor states.
+// A failed or malformed reply carries backend_error.
 nlohmann::json publicAccountRead(const std::string& account_id,
                                  const std::string& raw_response);
 
-// Converts a plan's borsh `instruction` array (one number per byte) to the byte
-// string expected by the wallet module. Empty means malformed input.
-std::vector<std::uint8_t> jsonInstructionLeBytes(const nlohmann::json& input);
+// Validates the plan's Borsh message bytes for wallet submission.
+std::vector<std::uint8_t> messageBytes(const nlohmann::json& input);
 
 // Preserves only documented FFI error codes at the public module boundary.
 std::string stableFfiError(const std::string& error);

@@ -11,16 +11,14 @@ QString walletFailureCode(WalletFailure failure)
         return QStringLiteral("wallet_unavailable");
     case WalletFailure::OpenFailed:
         return QStringLiteral("open_failed");
+    case WalletFailure::WrongPassword:
+        return QStringLiteral("wrong_password");
     case WalletFailure::CreateFailed:
         return QStringLiteral("create_failed");
     case WalletFailure::SaveFailed:
         return QStringLiteral("save_failed");
     case WalletFailure::ReadFailed:
         return QStringLiteral("read_failed");
-    case WalletFailure::InvalidRequest:
-        return QStringLiteral("invalid_request");
-    case WalletFailure::SubmissionFailed:
-        return QStringLiteral("submission_failed");
     case WalletFailure::CapabilityUnavailable:
         return QStringLiteral("capability_unavailable");
     }
@@ -36,7 +34,7 @@ bool balanceLess(QString left, QString right)
     return left.size() != right.size() ? left.size() < right.size() : left < right;
 }
 
-bool canPayFees(const WalletAccount& account)
+bool canPayFees(const WalletAccount& account, const QString& minimumBalance)
 {
     if (!account.isPublic || account.balance.isEmpty())
         return false;
@@ -44,5 +42,5 @@ bool canPayFees(const WalletAccount& account)
         if (!c.isDigit())
             return false;
     }
-    return !balanceLess(account.balance, QLatin1String(MIN_FEE_RESERVE));
+    return !balanceLess(account.balance, minimumBalance);
 }

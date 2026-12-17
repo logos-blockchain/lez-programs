@@ -158,6 +158,16 @@ if(BUILD_TESTING)
     )
     add_test(NAME logos_wallet_access COMMAND logos_wallet_access_test)
 
+    qt_add_executable(logos_wallet_actor_test
+        tests/cpp/LogosWalletActorTest.cpp
+        src/WalletProvider.cpp
+        src/LogosWalletProvider.cpp
+    )
+    target_compile_features(logos_wallet_actor_test PRIVATE cxx_std_17)
+    target_include_directories(logos_wallet_actor_test PRIVATE tests/cpp/fixtures src)
+    target_link_libraries(logos_wallet_actor_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+    add_test(NAME logos_wallet_actor COMMAND logos_wallet_actor_test)
+
     if(LOGOS_WALLET_BUILD_QML)
         find_package(Qt6 6.8 REQUIRED COMPONENTS QuickTest)
         qt_add_executable(logos_wallet_qml_test tests/qml/main.cpp)
@@ -173,28 +183,37 @@ if(BUILD_TESTING)
 
         find_package(Qt6 6.8 QUIET COMPONENTS RemoteObjects)
         if(TARGET Qt6::RemoteObjects)
-            qt_add_executable(logos_wallet_amm_qml_test tests/amm_qml/main.cpp)
-            qt_add_repc_replicas(logos_wallet_amm_qml_test
-                "${CMAKE_CURRENT_SOURCE_DIR}/../../amm/src/AmmUiBackend.rep"
-            )
-            target_compile_definitions(logos_wallet_amm_qml_test PRIVATE
-                QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/amm_qml"
-            )
-            target_include_directories(logos_wallet_amm_qml_test PRIVATE
-                "${CMAKE_CURRENT_BINARY_DIR}"
-            )
-            target_link_libraries(logos_wallet_amm_qml_test PRIVATE
-                Qt6::Qml
-                Qt6::QuickTest
-                Qt6::RemoteObjects
-            )
-            add_dependencies(logos_wallet_amm_qml_test logos_wallet_qmlplugin)
-            add_test(NAME logos_wallet_amm_qml COMMAND logos_wallet_amm_qml_test)
-            set_tests_properties(logos_wallet_amm_qml PROPERTIES ENVIRONMENT
-                "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QML2_IMPORT_PATH=${CMAKE_CURRENT_BINARY_DIR}/qml;QML_IMPORT_PATH=${CMAKE_CURRENT_BINARY_DIR}/qml"
-            )
+            # WalletControl against each app's QtRO backend contract (its .rep alone, so an
+            # app needn't build for its contract to be checked).
+            foreach(contract IN ITEMS amm token)
+                if(contract STREQUAL "amm")
+                    set(contract_rep "${CMAKE_CURRENT_SOURCE_DIR}/../../amm/src/AmmUiBackend.rep")
+                else()
+                    set(contract_rep "${CMAKE_CURRENT_SOURCE_DIR}/../../token/src/TokenUiBackend.rep")
+                endif()
+                set(contract_test "logos_wallet_${contract}_qml_test")
+                qt_add_executable(${contract_test} tests/contract_qml/main.cpp)
+                qt_add_repc_replicas(${contract_test} "${contract_rep}")
+                target_compile_definitions(${contract_test} PRIVATE
+                    QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/contract_qml"
+                )
+                if(contract STREQUAL "token")
+                    target_compile_definitions(${contract_test} PRIVATE WALLET_CONTRACT_TOKEN)
+                endif()
+                target_include_directories(${contract_test} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+                target_link_libraries(${contract_test} PRIVATE
+                    Qt6::Qml
+                    Qt6::QuickTest
+                    Qt6::RemoteObjects
+                )
+                add_dependencies(${contract_test} logos_wallet_qmlplugin)
+                add_test(NAME logos_wallet_${contract}_qml COMMAND ${contract_test})
+                set_tests_properties(logos_wallet_${contract}_qml PROPERTIES ENVIRONMENT
+                    "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QML2_IMPORT_PATH=${CMAKE_CURRENT_BINARY_DIR}/qml;QML_IMPORT_PATH=${CMAKE_CURRENT_BINARY_DIR}/qml"
+                )
+            endforeach()
         else()
-            message(STATUS "Skipping AMM wallet contract test: Qt RemoteObjects unavailable")
+            message(STATUS "Skipping the wallet contract tests: Qt RemoteObjects unavailable")
         endif()
     endif()
 endif()

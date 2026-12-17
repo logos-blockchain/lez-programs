@@ -1,0 +1,18 @@
+[package]
+name = "nft_core"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[features]
+idl = ["dep:spel-attrs"]
+
+[dependencies]
+# Not `workspace = true`: that would inherit the `host` feature into the guest build.
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+borsh = { version = "1.5", features = ["derive"] }
+risc0-zkvm = { version = "=3.1.0", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+spel-attrs = { workspace = true, optional = true }

@@ -38,6 +38,15 @@ struct WalletUiState {
     {
         return isWalletOpen && !initialSync;
     }
+
+    // Whether reads that don't need the wallet (quotes, pool lookups) may run: not while it
+    // opens or first syncs. A locked wallet is "closed", so it doesn't hold them up.
+    bool readyForReads() const
+    {
+        return syncStatus == QStringLiteral("ready")
+            || syncStatus == QStringLiteral("closed")
+            || (isWalletOpen && !initialSync);
+    }
 };
 
 class WalletController final : public QObject {
@@ -47,6 +56,7 @@ public:
     // The provider must outlive the controller.
     explicit WalletController(WalletProvider& wallet,
                               QString settingsApplication,
+                              QString minimumFeeBalance = QLatin1String(MIN_FEE_RESERVE),
                               QObject* parent = nullptr);
     ~WalletController() override;
 
@@ -64,7 +74,7 @@ public:
     QString createWallet(const QString& configPath,
                          const QString& storagePath,
                          const QString& password);
-    bool open();
+    bool open(const QString& password = {}, bool requirePasswordCheck = false);
     void cancelSync();
     void disconnect();
 
@@ -77,7 +87,8 @@ private:
     QString defaultStoragePath() const;
 
     void openOnStartup();
-    bool beginOpen(const QString& config, const QString& storage);
+    bool beginOpen(const QString& config, const QString& storage,
+                   const QString& password, bool onStartup, bool requirePasswordCheck = false);
     void applySnapshot(const WalletSnapshot& snapshot, bool newSession = false);
     void selectFeePayer(const QVector<WalletAccount>& accounts);
     void applySyncProgress(const WalletSyncProgress& progress);
@@ -88,6 +99,7 @@ private:
 
     WalletProvider& m_wallet;
     QString m_settingsApplication;
+    const QString m_minimumFeeBalance;
     WalletUiState m_state;
     WalletAccountModel* m_accountModel;
     QNetworkAccessManager* m_network;

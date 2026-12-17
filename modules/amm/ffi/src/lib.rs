@@ -2,6 +2,7 @@
 
 mod account;
 mod ffi;
+mod public_account;
 
 pub mod api;
 
@@ -15,5 +16,5 @@ pub use api::{
     CreatePriceObservationsPlanRequest, FeeTiersRequest, PairIdsRequest, PoolIdRequest,
     ProgramIdRequest, ResolvePoolRequest, ResolveTokensRequest, SwapExactInPlanRequest,
     SwapExactInQuoteRequest, SwapExactOutPlanRequest, SwapExactOutQuoteRequest, SwapPairRequest,
-    TransferOwnershipPlanRequest, WalletAccount, WithdrawProtocolFeesPlanRequest,
+    TransferOwnershipPlanRequest, WalletAccount, WalletActorState, WithdrawProtocolFeesPlanRequest,
 };

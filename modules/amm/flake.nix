@@ -7,15 +7,12 @@
     # Core wallet module dependency. The input name must match the
     # metadata.json `dependencies` entry so the builder resolves it as a module
     # dependency. Same rev the repo-root flake and the apps/amm flake pin:
-    # lez_core 0.4.2 (v0.2.5-rc2 wallet-ffi). See the root flake.nix for the
+    # lez_core 0.8.1 plus PR #90 (LEZ v0.4.1 wallet-ffi). See the root flake.nix for the
     # full rationale.
-    lez_core.url = "github:logos-blockchain/logos-execution-zone-module?rev=825d2a41262b9882aa0f9ca837cb03635f7980c2";
-    # LEZ v0.2.5-rc2 plus the risc0 zkr download-URL fix; see the root flake.nix.
-    lez_core.inputs.logos-execution-zone.url = "github:logos-blockchain/logos-execution-zone?rev=6477ce33c311f82b962daae1583fb647b9894b39";
+    lez_core.url = "github:logos-blockchain/logos-execution-zone-module?rev=c4a403de2e8a9eb5b02e51890090b636740956d3";
 
     # The repo-root flake supplies the amm_ffi crate. amm_ffi is a Cargo
-    # workspace member (it path-depends on amm_core / token_core /
-    # twap_oracle_core under programs/*), so it can only be built with the whole
+    # workspace member (it path-depends on amm_core / token_core under programs/*), so it can only be built with the whole
     # workspace as source — which the root flake does via `self`. Reference the
     # root flake here and pull amm_ffi from it, so this module builds standalone
     # (module_path=modules/amm) under the release CI's `nix build .#lgx-portable`.

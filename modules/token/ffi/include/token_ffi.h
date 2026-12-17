@@ -36,31 +36,19 @@ char *token_decode_holding(const char *request_json);
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
  */
-char *token_decode_metadata(const char *request_json);
-
-/**
- * # Safety
- * `request_json` must be null or point to a live NUL-terminated byte string.
- */
 char *token_decode_account(const char *request_json);
 
 /**
  * # Safety
  * `request_json` must be null or point to a live NUL-terminated byte string.
  */
+char *token_account_status(const char *request_json);
+
+/**
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
 char *token_create_fungible_plan(const char *request_json);
-
-/**
- * # Safety
- * `request_json` must be null or point to a live NUL-terminated byte string.
- */
-char *token_create_fungible_with_metadata_plan(const char *request_json);
-
-/**
- * # Safety
- * `request_json` must be null or point to a live NUL-terminated byte string.
- */
-char *token_create_non_fungible_plan(const char *request_json);
 
 /**
  * # Safety
@@ -103,12 +91,6 @@ char *token_set_authority_plan(const char *request_json);
  * `request_json` must be null or point to a live NUL-terminated byte string.
  */
 char *token_set_authority_with_authority_plan(const char *request_json);
-
-/**
- * # Safety
- * `request_json` must be null or point to a live NUL-terminated byte string.
- */
-char *token_print_nft_plan(const char *request_json);
 
 /**
  * Releases a string returned by a `token_*` operation.

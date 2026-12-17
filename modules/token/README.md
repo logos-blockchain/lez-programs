@@ -3,10 +3,10 @@
 `token_module` is a headless Logos `core` module for the LEZ Token Program. It
 has no UI. Basecamp UI modules and `logoscore` use the same generated API.
 
-The module supports all current Token Program instructions, including fixed or
-mintable fungibles, metadata-backed fungibles, non-fungible definitions, NFT
-printing, transfers, minting, burning, and authority changes. It also decodes
-Token Definition, Token Holding, and Token Metadata accounts.
+The module covers every Token Program message: fixed or mintable fungible
+definitions, holding initialization, transfers, minting, burning, and authority
+changes. It also decodes token definitions and holdings. NFTs are a separate
+program (`programs/nft`) with its own module, [`modules/nft`](../nft/README.md).
 
 ## Architecture
 
@@ -20,10 +20,11 @@ Rust codecs    shared wallet reads, account listing, transaction submission
 and planners
 ```
 
-`token_ffi` constructs `token_core::Instruction` values directly and serializes
-them with RISC Zero. This is intentional: the current Token IDL cannot fully
-describe `new_definition_with_metadata`, and its final three instruction
-indexes do not match the Rust enum's serialized order.
+`token_ffi` builds `token_core::Message` values and Borsh-encodes them. Each plan
+is an actor-model transaction for `lez_core`'s `send_generic_public_transaction`:
+the accounts it names, which one receives the message (the root), which sign,
+and the program of each actor, always the Token Program. It also decodes the
+token program's actor state on an account.
 
 The module reuses the host-loaded `lez_core` instance. It never
 opens a second wallet and never creates account keys. Callers create fresh
@@ -44,21 +45,25 @@ Failure is:
 { "status": "error", "error": "<stable_code>" }
 ```
 
-Mutating success adds `transactionId`.
+Mutating success adds `transactionId`. The wallet simulates every send and
+refuses one that would revert; that comes back as `transaction_refused` with a
+`reason`, the wallet's error. `lez_core` passes on only what the wallet FFI
+reports, which is often just an error code.
 
 ### Read and discovery
 
 | Method | Arguments | Result payload |
 | --- | --- | --- |
 | `programInfo` | none | Token Program ID in base58 and hex, plus the binary's `imageIdHex` when one is configured |
-| `inspectDefinition` | definition ID | decoded fungible or non-fungible definition |
-| `inspectHolding` | holding ID | decoded fungible, NFT master, or NFT printed-copy holding |
-| `inspectMetadata` | metadata ID | decoded standard, URI, creators, and primary-sale value |
-| `walletTokenAccounts` | none | all uniquely decodable Token-owned accounts in the connected wallet |
+| `inspectDefinition` | definition ID | decoded definition: name, supply, mint authority |
+| `inspectHolding` | holding ID | decoded holding: definition, balance |
+| `walletTokenAccounts` | none | every wallet account with token state that decodes |
 
 Read results expose operator-facing base58 IDs and matching lowercase `*Hex`
-fields. Raw supplies, balances, print balances, and primary-sale values are
-decimal strings.
+fields. Raw supplies and balances are decimal strings. An account the sequencer
+doesn't know is `account_read_failed`, before any token check. An account that
+exists without token state is `token_program_mismatch`; undecodable state is
+`invalid_account_data`.
 
 There is no global token registry. Explicit inspect methods can read any public
 account. `walletTokenAccounts` discovers only accounts present in the connected
@@ -69,16 +74,14 @@ wallet.
 | Method | Arguments |
 | --- | --- |
 | `createFungible` | definition target, holding target, name, total supply raw, mint authority, fee payer |
-| `createFungibleWithMetadata` | definition target, holding target, metadata target, name, total supply raw, mint authority, standard, URI, creators, fee payer |
-| `createNonFungible` | definition target, master holding target, metadata target, name, printable supply raw, standard, URI, creators, fee payer |
+
+The name is 1 to 64 bytes of UTF-8 (`invalid_name`).
 
 Mint-authority values:
 
 - `none` creates a permanently fixed supply;
 - `self` uses the definition account itself;
 - an account ID assigns an external authority.
-
-Metadata standard is `simple` or `expanded`.
 
 Every operation that submits a transaction takes the fee payer as its last
 argument: a funded public account in the connected wallet. LEZ charges public
@@ -90,14 +93,19 @@ wallet account; a non-signing participant is rejected with `invalid_fee_payer`.
 
 | Method | Arguments | Notes |
 | --- | --- | --- |
-| `initializeHolding` | definition, fresh holding target, fee payer | NFT definitions create an unowned printed-copy holding |
-| `transfer` | sender holding, recipient holding, amount raw, fee payer | supports fungible, NFT master, and printed-copy rules |
-| `burn` | definition, holding, amount raw, fee payer | supports fungible and NFT variants |
-| `mint` | definition, holding, amount raw, fee payer | self-authority fungible path |
-| `mintWithAuthority` | definition, holding, current authority, amount raw, fee payer | external-authority fungible path |
+| `initializeHolding` | definition, holding target, fee payer | creates a zero holding; the target signs |
+| `transfer` | sender holding, recipient holding, amount raw, fee payer | the recipient must hold the same token |
+| `burn` | definition, holding, amount raw, fee payer | lowers the supply |
+| `mint` | definition, holding, amount raw, fee payer | self authority: the definition signs |
+| `mintWithAuthority` | definition, holding, current authority, amount raw, fee payer | external authority: it signs |
 | `setAuthority` | definition, new authority, fee payer | self-authority path |
 | `setAuthorityWithAuthority` | definition, current authority, new authority, fee payer | external-authority path |
-| `printNft` | master holding, fresh printed holding target, fee payer | target must not be initialized first |
+
+A transaction never names the same account twice (`duplicate_account_id`): no
+self-transfer, and an authority that is the definition uses the self-authority
+methods. An external authority that holds the token may mint into its own
+holding: the transaction names that account once, signing. A malformed,
+wrong-length or all-zero authority ID is `invalid_authority`.
 
 `new authority` accepts the same `none`, `self`, or account-ID values as
 definition creation. Revocation with `none` is permanent.
@@ -117,23 +125,25 @@ The CLI converts large bare numbers to floating point. The module rejects all
 floats instead of submitting a rounded amount. A UI should always pass raw
 amounts as decimal strings.
 
-## Fresh account workflow
+## Account workflow
 
-Creation, explicit initialization, and NFT printing require fresh public wallet
-accounts. Create each one before calling the token method:
+Creation and initialization targets must be public wallet accounts without
+token state: `account_not_owned` otherwise, or `account_not_empty`. Other
+programs' state on the same account doesn't matter. Create one before calling
+the token method:
 
 ```bash
 logoscore call lez_core create_account_public --json
 ```
 
-For transfer and mint, an initialized destination needs no destination
-signature. A fresh destination is accepted only when the connected wallet owns
-its key, so it can authorize the Token Program claim.
+A transfer or mint recipient must already be a holding of the same token, so
+initialize it first (`initializeHolding`). The module checks before sending:
+`recipient_not_initialized`, or `recipient_definition_mismatch` when it holds
+another token. Without that check, the chain refuses a never-used recipient
+before the Token Program even runs.
 
-The execution-zone provider may represent an absent public account as an
-all-zero owner/balance/nonce with empty data. The module treats that exact
-response as `not_found`, then still requires the target ID to belong to the
-connected wallet before submitting.
+`lez_core` returns nothing for an account the sequencer doesn't know, and also
+when a read fails. The module treats both as an account without state.
 
 ## Build and test
 
@@ -148,6 +158,14 @@ nix build path:.#token-module -L
 
 `path:.` is useful while new files are untracked. After files are tracked,
 `nix build .#token-module` is equivalent.
+
+`tests/e2e/token-module.sh` drives the module and `lez_core` through a headless
+`logoscore` daemon against a real sequencer, one of the e2e suites (`e2e/README.md`).
+It builds `logosctl` and both modules through nix; CI runs it as `E2E → token (module)`:
+
+```bash
+LEZ_DIR=<logos-execution-zone checkout> make e2e SUITES=token-module
+```
 
 ## Runtime configuration
 
@@ -165,13 +183,18 @@ TOKEN_PROGRAM_ID=F8sGbDbjcxvJHpUQJcArEaY7EbLMVmqZgRm3fXPw3jb3 \
 TOKEN_PROGRAM_BIN=/absolute/path/to/token.bin logoscore -D -m ./modules
 ```
 
-Since LEZ v0.2.5 a program lives at the account its `program_loader` header
-was deployed to, chosen at deploy time, so only `TOKEN_PROGRAM_ID` can name it.
-The binary's RISC Zero image ID identifies bytecode, not an address: when
-`TOKEN_PROGRAM_BIN` is set, the module reads the header at `TOKEN_PROGRAM_ID`
-and requires its `image_id` to match, then reports it as `imageIdHex`. A binary
-alone, or one that does not match the deployment, leaves the module
-unconfigured (`config_missing`).
+A program lives at the account its `program_loader` header was deployed to,
+chosen at deploy time, so only `TOKEN_PROGRAM_ID` can name it. The binary's RISC
+Zero image ID identifies bytecode, not an address: when `TOKEN_PROGRAM_BIN` is
+set, the module reads the program loader's actor state on `TOKEN_PROGRAM_ID` (a
+tagged `ProgramHeader`) and requires its `image_id` to match, behind an immutable
+header (`wallet program-loader deploy --immutable`), then reports it as
+`imageIdHex`. A mutable header could be updated to other bytecode at the same
+address, so it doesn't count. Without `TOKEN_PROGRAM_ID` (a binary alone
+included) the module is unconfigured (`config_missing`). An invalid
+`TOKEN_PROGRAM_ID`, or a binary that is unreadable, does not match the deployment
+or sits behind a mutable header, is `config_invalid`; a failed header read is
+`backend_error`.
 
 Set `TOKEN_DEBUG=1` on the daemon to emit safe adapter diagnostics to module
 stderr. Debug logging never includes wallet storage or recovery material.
@@ -187,9 +210,9 @@ ls result/lib/          # token_module_plugin.dylib  libtoken_ffi.dylib
 
 # The wallet module it depends on — the SAME pin the repo-root flake and
 # amm_module use. See apps/amm/README.md for the fuller build notes.
-nix build 'github:logos-blockchain/logos-execution-zone-module?rev=825d2a41262b9882aa0f9ca837cb03635f7980c2' \
+nix build 'github:logos-blockchain/logos-execution-zone-module?rev=c4a403de2e8a9eb5b02e51890090b636740956d3' \
   --out-link result-lez
-ls result-lez/lib/      # lez_core_plugin.dylib  libwallet_ffi.dylib
+ls result-lez/lib/      # lez_core_plugin.dylib  libcore_ffi.dylib
 ```
 
 ### 2. Stage a modules directory
@@ -208,7 +231,7 @@ modules/
     manifest.json
   lez_core/
     lez_core_plugin.dylib
-    libwallet_ffi.dylib
+    libcore_ffi.dylib
     variant
     manifest.json
 ```
@@ -249,24 +272,28 @@ The final call must return `invalid_account_id` without crashing, and
 
 ### 4. Chain reads
 
-Open a wallet configured for the target sequencer, then pass a real account ID:
+Open a wallet configured for the target sequencer (`true`: talk to it over RPC rather
+than a sequencer `lez_core` started itself), then pass a real account ID:
 
 ```bash
 logoscore call lez_core open \
-  /path/to/wallet_config.json /path/to/storage.json /path/to/statistics.json --json
+  /path/to/wallet_config.json /path/to/storage.json <password> true --json
 
 logoscore call token_module inspectDefinition \
   7b464ff9dd0d3bc07f7e2e0b0667ccd066d85ad12be4c79fc55687a863910aa6 --json
 ```
 
-That example ID was a fixed-supply fungible on a historical testnet deployment;
-verify `programInfo` matches the intended deployment before interpreting it.
+That example ID is from a historical v0.2.x deployment. On a v0.4 chain that
+doesn't know it, it reads as `account_read_failed`; where it exists without token
+state, as `token_program_mismatch`. Use an account from the deployment
+`programInfo` names.
 Do not run mutating examples on a shared network without explicit operator
 authorization.
 
 ## Current limitations
 
 - Public wallet accounts only; no private/shielded token flow.
-- No token registry, HTTP metadata fetch, symbol, or decimals model.
+- No NFTs: they are their own program and module (`modules/nft`).
+- No token registry, symbol, or decimals model.
 - On-chain state can change between a read/preflight and transaction inclusion;
   the Token Program remains final authority.

@@ -2,20 +2,13 @@ use alloy_primitives::U512;
 use serde_json::json;
 use stablecoin_core::{
     collateralization::collateralization_values,
-    compute_position_vault_pda,
     math::{try_project_rate_wide, FIXED_POINT_ONE},
 };
 
 use super::{
-    decode::{
-        validated_protocol_parameters, validated_redemption_price_state,
-        validated_stability_fee_accumulator,
-    },
-    parse_stablecoin_program_id,
-    plan::{parse_account_id, parse_decimal_u64},
-    position::validated_position,
-    projection::clock_timestamp,
-    PositionHealthRequest, StablecoinApiError, StablecoinResult,
+    decode::engine, parse_stablecoin_program_id, plan::parse_account_id,
+    position::validated_position, projection::clock_timestamp, PositionHealthRequest,
+    StablecoinApiError, StablecoinResult,
 };
 use crate::account::account_id_hex;
 
@@ -23,17 +16,14 @@ use crate::account::account_id_hex;
 pub fn position_health(request: PositionHealthRequest) -> StablecoinResult {
     let program_id = parse_stablecoin_program_id(&request.stablecoin_program_id)?;
     let owner = parse_account_id(&request.owner_id)?;
-    let nonce = parse_decimal_u64(&request.position_nonce)?;
-    let (position_id, position) = validated_position(program_id, owner, nonce, &request.position)?;
-    let vault_id = compute_position_vault_pda(program_id, position_id);
-    if position.vault_account_id != vault_id {
-        return Err(StablecoinApiError::new("position_vault_mismatch"));
-    }
-    let (_, parameters) = validated_protocol_parameters(program_id, &request.protocol_parameters)?;
-    let (_, accumulator) =
-        validated_stability_fee_accumulator(program_id, &request.stability_fee_accumulator)?;
-    let (_, redemption) =
-        validated_redemption_price_state(program_id, &request.redemption_price_state)?;
+    let position = validated_position(program_id, owner, &request.position)?;
+    let stablecoin_core::Engine {
+        parameters,
+        fee: accumulator,
+        redemption,
+        ..
+    } = engine(program_id, &request.engine)?;
+    let vault_id = stablecoin_core::compute_position_vault_pda(program_id, owner);
     let now = clock_timestamp(&request.clock)?;
     let current_accumulator = try_project_rate_wide(
         accumulator.accumulated_rate_at_last_accrual,
@@ -62,12 +52,10 @@ pub fn position_health(request: PositionHealthRequest) -> StablecoinResult {
     );
     Ok(json!({
         "ownerId": owner.to_string(), "ownerIdHex": account_id_hex(owner),
-        "positionNonce": nonce.to_string(),
-        "positionId": position_id.to_string(), "positionIdHex": account_id_hex(position_id),
+        "positionId": owner.to_string(), "positionIdHex": account_id_hex(owner),
         "vaultId": vault_id.to_string(), "vaultIdHex": account_id_hex(vault_id),
         "collateralAmount": position.collateral_amount.to_string(),
         "normalizedDebtAmount": position.normalized_debt_amount.to_string(),
-        "openedAt": position.opened_at.to_string(),
         "currentAccumulatedRate": current_accumulator.to_string(),
         "currentRedemptionPrice": current_redemption_price.to_string(),
         "minimumCollateralizationRatio": parameters.minimum_collateralization_ratio.to_string(),

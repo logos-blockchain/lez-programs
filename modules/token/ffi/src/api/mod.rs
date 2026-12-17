@@ -9,22 +9,20 @@ mod tests;
 
 use std::{error::Error, fmt};
 
-pub use decode::{decode_account, decode_definition, decode_holding, decode_metadata};
+pub use decode::{account_status, decode_account, decode_definition, decode_holding};
 pub use plan::{
-    burn_plan, create_fungible_plan, create_fungible_with_metadata_plan, create_non_fungible_plan,
-    initialize_holding_plan, mint_plan, mint_with_authority_plan, print_nft_plan, program_id,
-    set_authority_plan, set_authority_with_authority_plan, transfer_plan,
+    burn_plan, create_fungible_plan, initialize_holding_plan, mint_plan, mint_with_authority_plan,
+    program_id, set_authority_plan, set_authority_with_authority_plan, transfer_plan,
 };
 pub use request::{
-    BurnPlanRequest, CreateFungiblePlanRequest, CreateFungibleWithMetadataPlanRequest,
-    CreateNonFungiblePlanRequest, DecodeAccountRequest, DecodeDefinitionRequest,
-    DecodeHoldingRequest, DecodeMetadataRequest, InitializeHoldingPlanRequest, MintPlanRequest,
-    MintWithAuthorityPlanRequest, PrintNftPlanRequest, ProgramIdRequest, SetAuthorityPlanRequest,
+    BurnPlanRequest, CreateFungiblePlanRequest, DecodeAccountRequest, DecodeDefinitionRequest,
+    DecodeHoldingRequest, InitializeHoldingPlanRequest, MintPlanRequest,
+    MintWithAuthorityPlanRequest, ProgramIdRequest, SetAuthorityPlanRequest,
     SetAuthorityWithAuthorityPlanRequest, TransferPlanRequest,
 };
 use serde_json::Value;
 
-use crate::account::parse_program_id;
+use crate::account::account_id_from_hex;
 
 pub type TokenResponse = Value;
 pub type TokenResult = Result<TokenResponse, TokenApiError>;
@@ -54,6 +52,7 @@ impl fmt::Display for TokenApiError {
 
 impl Error for TokenApiError {}
 
+/// The token program's account id: the header account it was deployed to.
 fn parse_token_program_id(value: &str) -> Result<lee_core::account::AccountId, TokenApiError> {
-    parse_program_id(value).map_err(|_| TokenApiError::new("bad_request"))
+    account_id_from_hex(value).ok_or_else(|| TokenApiError::new("bad_request"))
 }

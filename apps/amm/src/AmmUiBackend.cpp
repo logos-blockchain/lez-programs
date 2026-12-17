@@ -41,8 +41,9 @@ AmmUiBackend::AmmUiBackend(LogosAPI* logosAPI, QObject* parent)
       m_logosAPI(logosAPI ? logosAPI : new LogosAPI("amm_ui", this)),
       m_logos(std::make_unique<LogosModules>(m_logosAPI)),
       m_wallet(std::make_unique<LogosWalletProvider>(m_logosAPI)),
+      // The actor wallet estimates the actual reserve when it submits.
       m_walletController(std::make_unique<WalletController>(
-          *m_wallet, QStringLiteral("AmmUI"))),
+          *m_wallet, QStringLiteral("AmmUI"), QStringLiteral("1"))),
       m_registry(std::make_unique<RegistryLoader>())
 {
     setWalletStateReady(false);
@@ -124,6 +125,13 @@ bool AmmUiBackend::openExisting()
     return opened;
 }
 
+bool AmmUiBackend::openExistingWithPassword(QString password)
+{
+    const bool opened = m_walletController->open(password, true);
+    syncWalletState();
+    return opened;
+}
+
 void AmmUiBackend::cancelSync()
 {
     m_walletController->cancelSync();
@@ -165,9 +173,7 @@ void AmmUiBackend::syncWalletState()
 {
     const WalletUiState& state = m_walletController->state();
 
-    setWalletStateReady(state.syncStatus == QStringLiteral("ready")
-                        || state.syncStatus == QStringLiteral("closed")
-                        || (state.isWalletOpen && !state.initialSync));
+    setWalletStateReady(state.readyForReads());
     if (SwapConfirmation::walletContextChanged(m_lastWalletState, state)) {
         setSwapContextRevision(swapContextRevision() + 1);
     }
@@ -593,7 +599,8 @@ QVariantMap AmmUiBackend::addLiquidity(QVariantMap request)
 
     // The caller supplies the fresh LP holding in the request; the backend forwards to the
     // module (it creates no wallet accounts) and refreshes balances on a successful submit.
-    const QVariantMap result = m_logos->amm_module.addLiquidity(withFeePayer(request));
+    const QVariantMap result = m_logos->amm_module.addLiquidity(
+        withFeePayer(request), nullptr, Timeout(120000));
     if (result.value(QStringLiteral("status")).toString() == QStringLiteral("ok")
         && !result.value(QStringLiteral("transactionId")).toString().isEmpty())
         refreshBalances();

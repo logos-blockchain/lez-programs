@@ -17,8 +17,10 @@ In GitHub Actions the plan is also written to $GITHUB_OUTPUT and the step summar
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -63,35 +65,126 @@ def module(name, *paths):
     }
 
 
-def app(name, *paths):
-    return {"kind": "app", "name": name, "paths": [*paths, "scripts/test-apps.sh"]}
+def app(name, *paths, label=None, package=None):
+    """An app's C++ and QML unit tests; `label` names its CI job when `name` doesn't say what
+    it is. With a package, the job also builds the app (its C++ against the modules'
+    generated SDK) as that root flake package."""
+    entry = {
+        "kind": "app",
+        "name": name,
+        "label": label or name,
+        "paths": [*paths, "scripts/test-apps.sh"],
+    }
+    if package:
+        entry["package"] = package
+    return entry
+
+
+def e2e_suite(name):
+    """The file of the suite <name>: e2e/suites/<name>.sh, or a module suite,
+    modules/<module>/tests/e2e/<name>.sh."""
+    found = [REPO / "e2e" / "suites" / f"{name}.sh", *REPO.glob(f"modules/*/tests/e2e/{name}.sh")]
+    found = [f for f in found if f.exists()]
+    if len(found) != 1:
+        sys.exit(f"e2e suite {name}: expected one file, found {[str(f.relative_to(REPO)) for f in found]}")
+    return found[0]
+
+
+def e2e(name):
+    """A suite in e2e/suites, named after the program it tests, with -private for its private
+    calls; or a module suite in modules/<module>/tests/e2e, named <program>-module. Its
+    `# Programs:` header line names the programs it deploys, whose guests the job builds."""
+    suite = e2e_suite(name)
+    text = suite.read_text()
+    programs = [
+        p
+        for line in text.splitlines()
+        if line.startswith("# Programs: ")
+        for p in line.removeprefix("# Programs: ").split()
+    ]
+    if not programs:
+        sys.exit(f"{suite.relative_to(REPO)}: no '# Programs:' line")
+    # The tools the suite checks for in its e2e_init line, of those the job sets up on request.
+    tools = re.search(r"^e2e_init\b(.*)$", text, re.MULTILINE)
+    tools = tools.group(1).split() if tools else []
+    # A module suite also reruns on a change to its module. Judged inside the repo: the
+    # checkout's own path may contain a `modules` directory.
+    relative = suite.relative_to(REPO)
+    module = relative.parts[1] if relative.parts[0] == "modules" else None
+    module_paths = [f"modules/{module}/"] if module else []
+    # The job label says how the suite drives the chain: a module suite through logoscore, the
+    # others through the spel CLI.
+    if module:
+        label = f"logoscore → {module}_module"
+    elif name.endswith("-private"):
+        label = f"spel-cli → {name.removesuffix('-private')} (private)"
+    else:
+        label = f"spel-cli → {name}"
+    return {
+        "kind": "e2e",
+        "name": name,
+        "label": label,
+        "programs": " ".join(programs),
+        # Whether the job sets up Rust or Nix: a suite that runs cargo or nix lists it in its
+        # e2e_init line.
+        "cargo": "cargo" in tools,
+        "nix": "nix" in tools,
+        "paths": ["e2e/run.sh", "e2e/lib/", "e2e/build-tools.sh", str(suite.relative_to(REPO)), *PROGRAM_SHARED]
+        + module_paths
+        + [path for p in programs for path in (f"programs/{p}/", f"artifacts/{p}-idl.json")],
+    }
 
 
 COMPONENTS = [
     program("token"),
+    program("nft"),
     program("twap_oracle"),
     program("amm", "token", "twap_oracle"),
-    program("ata", "token"),
+    program("ata", "token", "nft"),
     program("stablecoin", "token", "twap_oracle"),
     program("token_mint_authority", "token"),
     module("amm", "programs/amm/core/", "programs/token/core/", "programs/twap_oracle/core/"),
     module("oracle", "programs/twap_oracle/core/"),
-    # stablecoin_ffi also links token_program and stablecoin_program and tests
-    # against the stablecoin guest.
-    module("stablecoin", "programs/stablecoin/", "programs/token/", "programs/twap_oracle/core/"),
+    module("stablecoin", "programs/stablecoin/core/", "programs/token/core/", "programs/twap_oracle/core/"),
     module("token", "programs/token/core/"),
-    app("wallet", "apps/shared/wallet/"),
+    module("nft", "programs/nft/core/"),
+    # Its contract tests run WalletControl against each app's QtRO backend contract.
+    app(
+        "wallet",
+        "apps/shared/wallet/",
+        "apps/amm/src/AmmUiBackend.rep",
+        "apps/token/src/TokenUiBackend.rep",
+        label="shared wallet",
+    ),
     app("amm", "apps/amm/", "apps/shared/wallet/"),
-    app("token", "apps/token/"),
+    app(
+        "token",
+        "apps/token/",
+        "apps/shared/wallet/",
+        "modules/token/",
+        "modules/nft/",
+        package="token-ui",
+    ),
+    e2e("token"),
+    e2e("token-private"),
+    e2e("nft"),
+    e2e("nft-private"),
+    e2e("token_mint_authority"),
+    e2e("token_mint_authority-private"),
+    e2e("nft-module"),
+    e2e("token-module"),
     {
         "kind": "single",
         "name": "integration",
-        "paths": ["programs/"],
+        # token_ffi.rs, nft_ffi.rs and the stablecoin tests run the modules' FFI plans through
+        # the guests.
+        "paths": ["programs/", "modules/token/ffi/", "modules/nft/ffi/", "modules/stablecoin/ffi/"],
     },
     {
         "kind": "single",
         "name": "benchmark",
-        "paths": ["programs/benchmark/", "programs/twap_oracle/core/"],
+        # It runs the TWAP guest, through twap-oracle-methods.
+        "paths": ["programs/benchmark/", "programs/twap_oracle/"],
     },
     {"kind": "single", "name": "tools", "paths": ["tools/"]},
     {
@@ -127,13 +220,22 @@ def read_known_broken():
 
 
 def check_coverage():
-    """Fails if a program or module directory has no component, so it can't go untested."""
+    """Fails if a program, module or e2e suite has no component, so it can't go untested."""
     registered = {(c["kind"], c["name"]) for c in COMPONENTS}
     found = {("program", p.parent.parent.parent.name) for p in REPO.glob("programs/*/methods/guest/Cargo.toml")}
-    found |= {("module", p.parent.parent.name) for p in REPO.glob("modules/*/ffi/Cargo.toml")}
+    # The integration component covers its test guests.
+    found.discard(("program", "integration_tests"))
+    found |={("module", p.parent.parent.name) for p in REPO.glob("modules/*/ffi/Cargo.toml")}
+    found |= {("e2e", p.stem) for p in [*REPO.glob("e2e/suites/*.sh"), *REPO.glob("modules/*/tests/e2e/*.sh")]}
     missing = sorted(f"{kind}:{name}" for kind, name in found - registered)
     if missing:
         sys.exit(f"No CI component for {missing}; add it to COMPONENTS in scripts/ci-plan.py")
+
+
+def e2e_pins():
+    """The LEZ and spel tags the e2e jobs build: those Cargo.toml pins lee_core and spel-attrs at."""
+    deps = tomllib.loads((REPO / "Cargo.toml").read_text())["workspace"]["dependencies"]
+    return {"e2e-lez": deps["lee_core"]["tag"], "e2e-spel": deps["spel-attrs"]["tag"]}
 
 
 def changed_files(base):
@@ -180,6 +282,10 @@ def main():
         "programs": json.dumps(matrix("program")),
         "modules": json.dumps(matrix("module")),
         "apps": json.dumps(matrix("app")),
+        "e2e": json.dumps(matrix("e2e")),
+        # The guests the selected suites deploy, built once for all of them.
+        "e2e-programs": " ".join(dict.fromkeys(p for c in matrix("e2e") for p in c["programs"].split())),
+        **e2e_pins(),
     }
     singles = {c["name"] for c in selected if c["kind"] == "single"}
     for c in COMPONENTS:

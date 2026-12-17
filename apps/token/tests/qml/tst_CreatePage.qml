@@ -17,9 +17,16 @@ Item {
             property string syncStatus: "ready"
             property bool initialSync: false
             property int createCalls: 0
+            property var nftArgs: null
 
             function createFungible(_definitionId, _holdingId, _name, _supply, _authority) {
                 ++createCalls
+                return ({})
+            }
+
+            function createNft(definitionId, masterId, name, supply, standard, uri, creators) {
+                ++createCalls
+                nftArgs = [definitionId, masterId, name, supply, standard, uri, creators]
                 return ({})
             }
         }
@@ -43,6 +50,14 @@ Item {
                 failureCallback = null
                 if (callback)
                     callback({ status: "ok", transactionId: "a".repeat(64) })
+            }
+
+            function finishWith(result) {
+                const callback = successCallback
+                successCallback = null
+                failureCallback = null
+                if (callback)
+                    callback(result)
             }
 
             function finishFailure() {
@@ -81,7 +96,7 @@ Item {
         name: "CreatePage"
         when: windowShown
 
-        function createFixture() {
+        function createFixture(pattern) {
             const backend = createTemporaryObject(backendComponent, root)
             const runtime = createTemporaryObject(runtimeComponent, root)
             const store = createTemporaryObject(storeComponent, root)
@@ -92,7 +107,7 @@ Item {
             })
             verify(page, "Component exists")
 
-            page.setPattern("fixed")
+            page.setPattern(pattern || "fixed")
             findChild(page, "tokenDefinitionTargetField").text = "a".repeat(64)
             findChild(page, "tokenHoldingTargetField").text = "b".repeat(64)
             page.step = 2
@@ -190,6 +205,108 @@ Item {
             fixture.runtime.finishSuccess()
             tryCompare(fixture.page, "prepared", true)
             compare(fixture.store.drafts.length, 2)
+        }
+
+        function test_nftCreatesThroughTheNftProgramWithoutAMetadataAccount() {
+            const fixture = createFixture("nft")
+            compare(fixture.page.instructionName, "createNft")
+            compare(fixture.page.targetCount, 2)
+            verify(!findChild(fixture.page, "tokenMetadataTargetField"))
+            verify(!findChild(fixture.page, "tokenMetadataCheckBox"))
+
+            mouseClick(fixture.prepareButton)
+            compare(fixture.backend.createCalls, 1)
+            compare(fixture.backend.nftArgs.slice(0, 5),
+                    ["a".repeat(64), "b".repeat(64), "NFT collection", "64", "expanded"])
+
+            fixture.runtime.finishSuccess()
+            tryCompare(fixture.page, "prepared", true)
+            const draft = fixture.store.drafts[0]
+            compare(draft.type, "nonFungible")
+            compare(draft.instruction, "createNft")
+            compare(draft.masterHolding, "b".repeat(64))
+            compare(draft.metadataId, "")
+            compare(draft.metadata.standard, "Expanded")
+            compare(draft.holding.role, "nftMaster")
+        }
+
+        // Continue and submit wait for what the programs accept: a name of 1 to 64 UTF-8
+        // bytes, a positive NFT supply, and NFT metadata of at most 256 bytes each.
+        function test_fieldsWithinTheProgramsLimits() {
+            const fixture = createFixture("nft")
+            const page = fixture.page
+            const name = findChild(page, "tokenNameField")
+            const supply = findChild(page, "tokenSupplyField")
+            const uri = findChild(page, "tokenMetadataUriField")
+            const creators = findChild(page, "tokenCreatorsField")
+            verify(page.canContinue)
+
+            supply.text = "0"
+            verify(!page.validSupply)
+            verify(findChild(page, "tokenSupplyHint").text.indexOf("at least 1") !== -1)
+            tryCompare(fixture.prepareButton, "enabled", false)
+            supply.text = "1"
+            verify(page.canContinue)
+
+            name.text = ""
+            verify(!page.canContinue)
+            verify(!page.validName)
+            verify(findChild(page, "tokenNameHint").text.indexOf("1 to 64 bytes") !== -1)
+            name.text = "x".repeat(64)
+            verify(page.canContinue)
+            name.text = "é".repeat(33)  // 66 bytes in 33 characters
+            verify(!page.validName)
+            name.text = "😀".repeat(16)  // 64 bytes
+            verify(page.validName)
+
+            uri.text = "u".repeat(257)
+            verify(!page.canContinue)
+            verify(!page.validUri)
+            uri.text = "u".repeat(256)
+            creators.text = "c".repeat(257)
+            verify(!page.canContinue)
+            verify(!page.validCreators)
+            creators.text = "c".repeat(256)
+            verify(page.canContinue)
+            mouseClick(fixture.prepareButton)
+            compare(fixture.backend.createCalls, 1)
+            fixture.runtime.finishFailure()
+        }
+
+        // A fungible token may start with no supply; its metadata limits don't apply.
+        function test_fungibleAcceptsZeroSupplyAndIgnoresMetadata() {
+            const fixture = createFixture()
+            findChild(fixture.page, "tokenSupplyField").text = "0"
+            findChild(fixture.page, "tokenMetadataUriField").text = "u".repeat(300)
+            verify(fixture.page.canContinue)
+            findChild(fixture.page, "tokenNameField").text = "x".repeat(65)
+            verify(!fixture.page.canContinue)
+        }
+
+        function test_refusalShowsTheWalletsReason() {
+            const fixture = createFixture("nft")
+            mouseClick(fixture.prepareButton)
+            fixture.runtime.finishWith({
+                status: "error",
+                error: "transaction_refused",
+                reason: "wallet FFI error 26"
+            })
+            tryCompare(fixture.page, "submitting", false)
+            verify(fixture.page.errorMessage.indexOf("wallet FFI error 26") !== -1,
+                   fixture.page.errorMessage)
+            compare(fixture.store.drafts.length, 0)
+
+            mouseClick(fixture.prepareButton)
+            fixture.runtime.finishWith({ status: "error", error: "account_not_empty" })
+            tryCompare(fixture.page, "submitting", false)
+            verify(fixture.page.errorMessage.indexOf("fresh wallet accounts") !== -1,
+                   fixture.page.errorMessage)
+        }
+
+        function test_examplesOfferNoMetadataBackedFungible() {
+            const fixture = createFixture()
+            verify(findChild(fixture.page, "tokenNftTemplate"))
+            verify(!findChild(fixture.page, "tokenMetadataTemplate"))
         }
 
         function test_waitsForWalletSynchronizationBeforeSubmit() {

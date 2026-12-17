@@ -47,6 +47,9 @@ class TokenUiBackend
 
     // Re-open the existing on-disk wallet after a disconnect.
     SLOT(bool openExisting())
+    // Open an encrypted wallet with its password; a wrong one leaves it closed with
+    // syncError "wrong_password".
+    SLOT(bool openExistingWithPassword(QString password))
     // Close this app's wallet view (lock); does not delete the wallet and, in
     // Basecamp, does not close the wallet other apps share.
     SLOT(void cancelSync())
@@ -55,24 +58,30 @@ class TokenUiBackend
     // public account in the open wallet.
     SLOT(bool setFeePayer(QString accountId))
 
-    // Token Program reads. walletDefinitions() joins the module's account
-    // discovery and inspect calls into the record shape consumed by QML:
-    // { status: "ok", definitions } or { status: "error", error }.
+    // Token and NFT Program reads. walletDefinitions() joins both modules'
+    // account discovery and inspect calls into the record shape consumed by
+    // QML: { status: "ok", definitions, unavailable } or { status: "error", error }.
+    // Token records have type "fungible", NFT records "nonFungible"; unavailable
+    // lists { program, error } for a program configured wrongly (config_invalid).
     SLOT(QVariantMap tokenProgramInfo())
     SLOT(QVariantMap inspectDefinition(QString definitionId))
     SLOT(QVariantMap inspectHolding(QString holdingId))
-    SLOT(QVariantMap inspectMetadata(QString metadataId))
     SLOT(QVariantMap walletTokenAccounts())
+    SLOT(QVariantMap nftProgramInfo())
+    SLOT(QVariantMap inspectNftDefinition(QString definitionId))
+    SLOT(QVariantMap inspectNftHolding(QString holdingId))
+    SLOT(QVariantMap walletNftAccounts())
     SLOT(QVariantMap walletDefinitions())
 
-    // Token Program creation surface. Raw amounts remain decimal strings so
-    // QML never narrows u128 values through a JavaScript number.
+    // Creation. Raw amounts remain decimal strings so QML never narrows u128
+    // values through a JavaScript number. An NFT's metadata lives on its
+    // definition; there is no metadata account.
     SLOT(QVariantMap createFungible(QString definitionTargetId, QString holdingTargetId, QString name, QString totalSupplyRaw, QString mintAuthority))
-    SLOT(QVariantMap createFungibleWithMetadata(QString definitionTargetId, QString holdingTargetId, QString metadataTargetId, QString name, QString totalSupplyRaw, QString mintAuthority, QString metadataStandard, QString uri, QString creators))
-    SLOT(QVariantMap createNonFungible(QString definitionTargetId, QString masterHoldingTargetId, QString metadataTargetId, QString name, QString printableSupplyRaw, QString metadataStandard, QString uri, QString creators))
+    SLOT(QVariantMap createNft(QString definitionTargetId, QString masterTargetId, QString name, QString printableSupplyRaw, QString metadataStandard, QString uri, QString creators))
 
-    // Token Program holding and authority operations are exposed through the
-    // same adapter for future Manage actions and Basecamp consumers.
+    // Token Program holding and authority operations, for future Manage
+    // actions and Basecamp consumers. A transfer recipient must be an
+    // initialized holding (recipient_not_initialized): initialize it first.
     SLOT(QVariantMap initializeHolding(QString definitionId, QString holdingTargetId))
     SLOT(QVariantMap transfer(QString senderHoldingId, QString recipientHoldingId, QString amountRaw))
     SLOT(QVariantMap burn(QString definitionId, QString holdingId, QString amountRaw))
@@ -80,5 +89,13 @@ class TokenUiBackend
     SLOT(QVariantMap mintWithAuthority(QString definitionId, QString holdingId, QString authorityId, QString amountRaw))
     SLOT(QVariantMap setAuthority(QString definitionId, QString newAuthority))
     SLOT(QVariantMap setAuthorityWithAuthority(QString definitionId, QString authorityId, QString newAuthority))
-    SLOT(QVariantMap printNft(QString masterHoldingId, QString printedHoldingTargetId))
+
+    // NFT Program operations. A print or transfer recipient must be a holding
+    // of the same NFT that holds nothing: initializeNftHolding first. A transfer
+    // moves the sender's whole value (a copy, or the master with its print
+    // rights).
+    SLOT(QVariantMap initializeNftHolding(QString definitionId, QString holdingTargetId))
+    SLOT(QVariantMap transferNft(QString senderHoldingId, QString recipientHoldingId))
+    SLOT(QVariantMap printNft(QString masterHoldingId, QString recipientHoldingId))
+    SLOT(QVariantMap burnNft(QString definitionId, QString holdingId, QString amountRaw))
 }

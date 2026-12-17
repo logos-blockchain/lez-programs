@@ -27,8 +27,6 @@ public:
     void clearSnapshot() override;
     WalletAccountCreation createAccount(bool isPublic) override;
     WalletAccountRead readPublicAccount(const QString& accountId) const override;
-    WalletSubmission submitPublicTransaction(
-        const WalletTransaction& transaction) override;
     void disconnect() override;
 
 private:

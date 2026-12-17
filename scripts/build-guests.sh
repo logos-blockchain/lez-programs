@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage: build-guests.sh [program...] (default: every program)
+# Usage: build-guests.sh [program...] (default: every program ported to the actor model)
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-risc0_tag="${RISC0_DOCKER_CONTAINER_TAG:-r0.1.88.0}"
+risc0_tag="${RISC0_DOCKER_CONTAINER_TAG:-r0.1.91.1}"
 cache_id="${RISC0_BUILD_CACHE_ID:-lez-programs-risc0-guests}"
 network_mode="${RISC0_DOCKER_BUILD_NETWORK:-}"
 staging_dir="$(mktemp -d)"
-all_programs="amm ata stablecoin token token_mint_authority twap_oracle"
+all_programs="nft token twap_oracle token_mint_authority ata amm stablecoin"
 programs="${*:-${all_programs}}"
 
 cleanup() {

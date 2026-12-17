@@ -1,465 +1,156 @@
-use ata_core::{compute_ata_seed, get_associated_token_account_id};
+use ata_core::Message;
 use lee_core::{
-    account::{Account, AccountId, AccountWithMetadata, Data},
-    program::{AccountStateDiff, ChainedCall},
+    account::{AccountId, Actor},
+    program::{ReceiveInput, Response, SyncMessage},
 };
-use token_core::{TokenDefinition, TokenHolding};
 
-const ATA_PROGRAM_ID: AccountId = AccountId::new([1u8; 32]);
-const TOKEN_PROGRAM_ID: AccountId = AccountId::new([2u8; 32]);
-const OTHER_TOKEN_PROGRAM_ID: AccountId = AccountId::new([3u8; 32]);
+use crate::handle_message;
 
-fn owner_id() -> AccountId {
-    AccountId::new([0x01u8; 32])
-}
+const ATA: AccountId = AccountId::new([1; 32]);
+const ASSET: AccountId = AccountId::new([2; 32]);
+const OWNER: AccountId = AccountId::new([3; 32]);
+const DEF: AccountId = AccountId::new([4; 32]);
+const TO: AccountId = AccountId::new([5; 32]);
+const STRANGER: AccountId = AccountId::new([6; 32]);
 
-fn definition_id() -> AccountId {
-    AccountId::new([0x02u8; 32])
-}
-
-fn ata_id() -> AccountId {
-    get_associated_token_account_id(
-        &ATA_PROGRAM_ID,
-        &compute_ata_seed(TOKEN_PROGRAM_ID, owner_id(), definition_id()),
-    )
-}
-
-fn owner_account() -> AccountWithMetadata {
-    AccountWithMetadata {
-        account: Account::default(),
-        is_authorized: true,
-        account_id: owner_id(),
-    }
-}
-
-fn definition_account() -> AccountWithMetadata {
-    AccountWithMetadata {
-        account: Account {
-            program_owner: TOKEN_PROGRAM_ID,
-            balance: 0,
-            data: Data::from(&TokenDefinition::Fungible {
-                name: "TEST".to_string(),
-                total_supply: 1000,
-                metadata_id: None,
-                authority: None,
-            }),
-            nonce: lee_core::account::Nonce(0),
+/// Runs `message` at `account`'s ATA actor; `authorized` grants the delivery that actor.
+fn run(account: AccountId, authorized: bool, message: &Message) -> Response {
+    let receiver = Actor::new(account, ATA);
+    handle_message(&ReceiveInput {
+        receiver,
+        from: None,
+        grants: if authorized {
+            [receiver].into()
+        } else {
+            Default::default()
         },
-        is_authorized: false,
-        account_id: definition_id(),
-    }
+        pre_state: Vec::new().into(),
+        message: borsh::to_vec(message).unwrap(),
+    })
 }
 
-fn uninitialized_ata_account() -> AccountWithMetadata {
-    AccountWithMetadata {
-        account: Account::default(),
-        is_authorized: false,
-        account_id: ata_id(),
-    }
+/// `message` to `owner`'s derived holding under `ASSET`, authorized by its seed.
+fn to_holding(owner: AccountId, message: &impl borsh::BorshSerialize) -> Response {
+    let seed = ata_core::compute_ata_seed(ASSET, owner, DEF);
+    let holding = ata_core::get_associated_token_account_id(&ATA, &seed);
+    Response::keep_state()
+        .send(SyncMessage::new(Actor::new(holding, ASSET), message).with_pda_seeds([seed]))
 }
 
-fn initialized_ata_account() -> AccountWithMetadata {
-    AccountWithMetadata {
-        account: Account {
-            program_owner: TOKEN_PROGRAM_ID,
-            balance: 0,
-            data: Data::from(&TokenHolding::Fungible {
-                definition_id: definition_id(),
-                balance: 100,
-            }),
-            nonce: lee_core::account::Nonce(0),
+fn spending() -> [Message; 4] {
+    [
+        Message::Transfer {
+            token_program_id: ASSET,
+            definition: DEF,
+            to: TO,
+            amount: 7,
         },
-        is_authorized: false,
-        account_id: ata_id(),
-    }
+        Message::Burn {
+            token_program_id: ASSET,
+            definition: DEF,
+            amount: 7,
+        },
+        Message::TransferNft {
+            nft_program_id: ASSET,
+            definition: DEF,
+            to: TO,
+        },
+        Message::BurnNft {
+            nft_program_id: ASSET,
+            definition: DEF,
+            amount: 1,
+        },
+    ]
 }
 
 #[test]
-fn create_emits_chained_call_for_uninitialized_ata() {
-    let (post_states, chained_calls) = crate::create::create_associated_token_account(
-        owner_account(),
-        definition_account(),
-        uninitialized_ata_account(),
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-    );
-
-    assert_eq!(post_states.len(), 3);
-    // The owner is echoed untouched. v0.2.4 claimed it as a marker when it was default
-    // (`Claim::Authorized` over empty data); v0.2.5 acquires ownership only on a data
-    // write and forbids an unowned account from carrying data, so that marker is gone.
-    assert_eq!(post_states[0], AccountStateDiff::unchanged(owner_account()));
-
-    let expected_call = ChainedCall::new(
-        TOKEN_PROGRAM_ID,
-        vec![definition_id(), ata_id()],
-        &token_core::Instruction::InitializeAccount,
-    )
-    .with_pda_seeds(vec![compute_ata_seed(
-        TOKEN_PROGRAM_ID,
-        owner_id(),
-        definition_id(),
-    )]);
-
-    assert_eq!(chained_calls, vec![expected_call]);
-}
-
-#[test]
-fn create_is_idempotent_for_initialized_ata() {
-    let (post_states, chained_calls) = crate::create::create_associated_token_account(
-        owner_account(),
-        definition_account(),
-        initialized_ata_account(),
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-    );
-
-    assert_eq!(post_states.len(), 3);
-    assert!(
-        chained_calls.is_empty(),
-        "Should emit no chained call for already-initialized ATA"
-    );
-}
-
-#[test]
-#[should_panic(expected = "ATA account ID does not match expected derivation")]
-fn create_panics_on_wrong_ata_address() {
-    let wrong_ata = AccountWithMetadata {
-        account: Account::default(),
-        is_authorized: false,
-        account_id: AccountId::new([0xFFu8; 32]),
+fn anyone_creates_anyones_holding_by_its_seed() {
+    let token = Message::Create {
+        token_program_id: ASSET,
+        owner: OWNER,
+        definition: DEF,
     };
-
-    crate::create::create_associated_token_account(
-        owner_account(),
-        definition_account(),
-        wrong_ata,
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
+    assert_eq!(
+        run(STRANGER, false, &token),
+        to_holding(
+            OWNER,
+            &token_core::Message::InitializeHolding { definition: DEF }
+        )
+    );
+    let nft = Message::CreateNft {
+        nft_program_id: ASSET,
+        owner: OWNER,
+        definition: DEF,
+    };
+    assert_eq!(
+        run(STRANGER, false, &nft),
+        to_holding(
+            OWNER,
+            &nft_core::Message::InitializeHolding { definition: DEF }
+        )
     );
 }
 
 #[test]
-fn get_associated_token_account_id_is_deterministic() {
-    let seed = compute_ata_seed(TOKEN_PROGRAM_ID, owner_id(), definition_id());
-    let id1 = get_associated_token_account_id(&ATA_PROGRAM_ID, &seed);
-    let id2 = get_associated_token_account_id(&ATA_PROGRAM_ID, &seed);
-    assert_eq!(id1, id2);
-}
-
-#[test]
-fn get_associated_token_account_id_differs_by_token_program() {
-    let id1 = get_associated_token_account_id(
-        &ATA_PROGRAM_ID,
-        &compute_ata_seed(TOKEN_PROGRAM_ID, owner_id(), definition_id()),
+fn the_owner_spends_from_its_own_holding_by_its_seed() {
+    let [transfer, burn, transfer_nft, burn_nft] = spending();
+    assert_eq!(
+        run(OWNER, true, &transfer),
+        to_holding(OWNER, &token_core::Message::Transfer { to: TO, amount: 7 })
     );
-    let id2 = get_associated_token_account_id(
-        &ATA_PROGRAM_ID,
-        &compute_ata_seed(OTHER_TOKEN_PROGRAM_ID, owner_id(), definition_id()),
+    assert_eq!(
+        run(OWNER, true, &burn),
+        to_holding(OWNER, &token_core::Message::Burn { amount: 7 })
     );
-    assert_ne!(id1, id2);
-}
-
-#[test]
-fn get_associated_token_account_id_differs_by_owner() {
-    let other_owner = AccountId::new([0x99u8; 32]);
-    let id1 = get_associated_token_account_id(
-        &ATA_PROGRAM_ID,
-        &compute_ata_seed(TOKEN_PROGRAM_ID, owner_id(), definition_id()),
+    assert_eq!(
+        run(OWNER, true, &transfer_nft),
+        to_holding(OWNER, &nft_core::Message::Transfer { to: TO })
     );
-    let id2 = get_associated_token_account_id(
-        &ATA_PROGRAM_ID,
-        &compute_ata_seed(TOKEN_PROGRAM_ID, other_owner, definition_id()),
-    );
-    assert_ne!(id1, id2);
-}
-
-#[test]
-fn get_associated_token_account_id_differs_by_definition() {
-    let other_def = AccountId::new([0x99u8; 32]);
-    let id1 = get_associated_token_account_id(
-        &ATA_PROGRAM_ID,
-        &compute_ata_seed(TOKEN_PROGRAM_ID, owner_id(), definition_id()),
-    );
-    let id2 = get_associated_token_account_id(
-        &ATA_PROGRAM_ID,
-        &compute_ata_seed(TOKEN_PROGRAM_ID, owner_id(), other_def),
-    );
-    assert_ne!(id1, id2);
-}
-
-#[test]
-#[should_panic(expected = "Token definition must be owned by expected token program")]
-fn create_panics_when_definition_is_owned_by_unexpected_token_program() {
-    let mut definition = definition_account();
-    definition.account.program_owner = OTHER_TOKEN_PROGRAM_ID;
-
-    crate::create::create_associated_token_account(
-        owner_account(),
-        definition,
-        uninitialized_ata_account(),
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
+    assert_eq!(
+        run(OWNER, true, &burn_nft),
+        to_holding(OWNER, &nft_core::Message::Burn { amount: 1 })
     );
 }
 
 #[test]
-#[should_panic(expected = "Existing ATA must be owned by expected token program")]
-fn create_panics_when_existing_ata_is_owned_by_unexpected_token_program() {
-    let mut ata = initialized_ata_account();
-    ata.account.program_owner = OTHER_TOKEN_PROGRAM_ID;
-
-    crate::create::create_associated_token_account(
-        owner_account(),
-        definition_account(),
-        ata,
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-    );
-}
-
-#[test]
-#[should_panic(expected = "Existing ATA token definition does not match")]
-fn create_panics_when_existing_ata_definition_mismatches_requested_definition() {
-    let mut ata = initialized_ata_account();
-    ata.account.data = Data::from(&TokenHolding::Fungible {
-        definition_id: AccountId::new([0xAAu8; 32]),
-        balance: 100,
-    });
-
-    crate::create::create_associated_token_account(
-        owner_account(),
-        definition_account(),
-        ata,
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-    );
-}
-
-fn recipient_id() -> AccountId {
-    AccountId::new([0x03u8; 32])
-}
-
-fn initialized_recipient_account() -> AccountWithMetadata {
-    AccountWithMetadata {
-        account: Account {
-            program_owner: TOKEN_PROGRAM_ID,
-            balance: 0,
-            data: Data::from(&TokenHolding::Fungible {
-                definition_id: definition_id(),
-                balance: 0,
-            }),
-            nonce: lee_core::account::Nonce(0),
-        },
-        is_authorized: false,
-        account_id: recipient_id(),
+fn spending_needs_the_owners_authorization() {
+    for message in spending() {
+        let refused = std::panic::catch_unwind(|| run(OWNER, false, &message));
+        let reason = refused.expect_err("unauthorized spending is refused");
+        assert_eq!(
+            reason.downcast_ref::<&str>(),
+            Some(&"ATA owner must authorize spending"),
+            "{message:?}"
+        );
     }
 }
 
 #[test]
-fn transfer_emits_chained_call_for_initialized_recipient() {
-    let (post_states, chained_calls) = crate::transfer::transfer_from_associated_token_account(
-        owner_account(),
-        initialized_ata_account(),
-        initialized_recipient_account(),
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        25,
-    );
-
-    assert_eq!(post_states.len(), 3);
-    assert_eq!(chained_calls.len(), 1);
-
-    let expected_call = ChainedCall::new(
-        TOKEN_PROGRAM_ID,
-        vec![ata_id(), initialized_recipient_account().account_id],
-        &token_core::Instruction::Transfer {
-            amount_to_transfer: 25,
-        },
-    )
-    .with_pda_seeds(vec![compute_ata_seed(
-        TOKEN_PROGRAM_ID,
-        owner_id(),
-        definition_id(),
-    )]);
-
-    assert_eq!(chained_calls, vec![expected_call]);
-}
-
-#[test]
-#[should_panic(expected = "Owner authorization is missing")]
-fn transfer_panics_when_owner_not_authorized() {
-    let mut unauthorized_owner = owner_account();
-    unauthorized_owner.is_authorized = false;
-
-    crate::transfer::transfer_from_associated_token_account(
-        unauthorized_owner,
-        initialized_ata_account(),
-        initialized_recipient_account(),
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        1,
-    );
-}
-
-#[test]
-#[should_panic(expected = "Recipient token holding must be initialized")]
-fn transfer_panics_when_recipient_is_default() {
-    let default_recipient = AccountWithMetadata {
-        account: Account::default(),
-        is_authorized: false,
-        account_id: recipient_id(),
+fn a_grant_over_another_actor_does_not_authorize_spending() {
+    let [transfer, ..] = spending();
+    let receiver = Actor::new(OWNER, ATA);
+    let input = ReceiveInput {
+        receiver,
+        from: Some(Actor::new(STRANGER, ASSET)),
+        grants: [Actor::new(OWNER, ASSET), Actor::new(STRANGER, ATA)].into(),
+        pre_state: Vec::new().into(),
+        message: borsh::to_vec(&transfer).unwrap(),
     };
-
-    crate::transfer::transfer_from_associated_token_account(
-        owner_account(),
-        initialized_ata_account(),
-        default_recipient,
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        1,
-    );
+    assert!(std::panic::catch_unwind(|| handle_message(&input)).is_err());
 }
 
 #[test]
-#[should_panic(expected = "Sender ATA must be owned by expected token program")]
-fn transfer_panics_when_sender_ata_is_owned_by_unexpected_token_program() {
-    let mut sender = initialized_ata_account();
-    sender.account.program_owner = OTHER_TOKEN_PROGRAM_ID;
-
-    crate::transfer::transfer_from_associated_token_account(
-        owner_account(),
-        sender,
-        initialized_recipient_account(),
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        1,
-    );
-}
-
-#[test]
-#[should_panic(expected = "Recipient must be owned by the same token program as the sender ATA")]
-fn transfer_panics_when_recipient_is_foreign_owned() {
-    let mut foreign_recipient = initialized_recipient_account();
-    foreign_recipient.account.program_owner = AccountId::new([9u8; 32]);
-
-    crate::transfer::transfer_from_associated_token_account(
-        owner_account(),
-        initialized_ata_account(),
-        foreign_recipient,
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        1,
-    );
-}
-
-#[test]
-#[should_panic(expected = "Recipient must hold a valid token")]
-fn transfer_panics_when_recipient_data_is_malformed() {
-    let mut malformed_recipient = initialized_recipient_account();
-    malformed_recipient.account.data = Data::try_from(vec![0xFFu8, 0xFE, 0xFD]).unwrap();
-
-    crate::transfer::transfer_from_associated_token_account(
-        owner_account(),
-        initialized_ata_account(),
-        malformed_recipient,
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        1,
-    );
-}
-
-#[test]
-#[should_panic(expected = "Recipient and sender token definitions do not match")]
-fn transfer_panics_when_recipient_definition_mismatches_sender() {
-    let mut mismatched_recipient = initialized_recipient_account();
-    mismatched_recipient.account.data = Data::from(&TokenHolding::Fungible {
-        definition_id: AccountId::new([0xAAu8; 32]),
-        balance: 0,
-    });
-
-    crate::transfer::transfer_from_associated_token_account(
-        owner_account(),
-        initialized_ata_account(),
-        mismatched_recipient,
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        1,
-    );
-}
-
-#[test]
-fn burn_emits_chained_call_for_initialized_ata() {
-    let (post_states, chained_calls) = crate::burn::burn_from_associated_token_account(
-        owner_account(),
-        initialized_ata_account(),
-        definition_account(),
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        25,
-    );
-
-    assert_eq!(post_states.len(), 3);
-    assert_eq!(chained_calls.len(), 1);
-
-    let expected_call = ChainedCall::new(
-        TOKEN_PROGRAM_ID,
-        vec![definition_id(), ata_id()],
-        &token_core::Instruction::Burn { amount_to_burn: 25 },
-    )
-    .with_pda_seeds(vec![compute_ata_seed(
-        TOKEN_PROGRAM_ID,
-        owner_id(),
-        definition_id(),
-    )]);
-
-    assert_eq!(chained_calls, vec![expected_call]);
-}
-
-#[test]
-#[should_panic(expected = "Holder ATA must be owned by expected token program")]
-fn burn_panics_when_holder_ata_is_owned_by_unexpected_token_program() {
-    let mut holder = initialized_ata_account();
-    holder.account.program_owner = OTHER_TOKEN_PROGRAM_ID;
-
-    crate::burn::burn_from_associated_token_account(
-        owner_account(),
-        holder,
-        definition_account(),
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        1,
-    );
-}
-
-#[test]
-#[should_panic(expected = "Token definition must be owned by expected token program")]
-fn burn_panics_when_definition_is_owned_by_unexpected_token_program() {
-    let mut definition = definition_account();
-    definition.account.program_owner = OTHER_TOKEN_PROGRAM_ID;
-
-    crate::burn::burn_from_associated_token_account(
-        owner_account(),
-        initialized_ata_account(),
-        definition,
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        1,
-    );
-}
-
-#[test]
-#[should_panic(expected = "Holder ATA token definition does not match")]
-fn burn_panics_when_holder_definition_mismatches_supplied_definition() {
-    let mut definition = definition_account();
-    definition.account_id = AccountId::new([0xBBu8; 32]);
-
-    crate::burn::burn_from_associated_token_account(
-        owner_account(),
-        initialized_ata_account(),
-        definition,
-        ATA_PROGRAM_ID,
-        TOKEN_PROGRAM_ID,
-        1,
+fn holdings_are_distinct_per_program_owner_definition_and_deployment() {
+    let base = ata_core::compute_ata_seed(ASSET, OWNER, DEF);
+    for other in [
+        ata_core::compute_ata_seed(TO, OWNER, DEF),
+        ata_core::compute_ata_seed(ASSET, TO, DEF),
+        ata_core::compute_ata_seed(ASSET, OWNER, TO),
+    ] {
+        assert_ne!(base, other);
+    }
+    assert_ne!(
+        ata_core::get_associated_token_account_id(&ATA, &base),
+        ata_core::get_associated_token_account_id(&STRANGER, &base)
     );
 }

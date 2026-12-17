@@ -3,8 +3,7 @@
 
   # Fetch the prebuilt lez_core wallet-ffi (and its deps, e.g. `ring`) from the
   # Logos Cachix instead of compiling locally — CI builds the module on macos-15 +
-  # ubuntu with its native LEZ pin (v0.4.1-interim / v0.2.4 wallet-ffi), so this
-  # hits for both. Building the
+  # ubuntu with its native LEZ pin, so this hits for both. Building the
   # wallet-ffi from source fails on Apple Silicon (ring's ARM asm vs the nix
   # cc-wrapper), so the cache is effectively required on macOS. First `nix build`
   # prompts to trust this config (or set accept-flake-config = true).
@@ -35,36 +34,19 @@
     # match the metadata.json `dependencies` entry so the builder can resolve it
     # as a module dependency.
     #
-    # Upstream logos-blockchain/logos-execution-zone-module, pinned to the build
-    # whose transitive logos-execution-zone (wallet-ffi) is v0.2.5-rc2, matching
-    # the local `wallet`/`spel` CLIs and the deployed sequencer.
+    # Upstream logos-blockchain/logos-execution-zone-module 0.8.1 plus PR #90, whose
+    # transitive logos-execution-zone (wallet-ffi) is v0.4.1: the LEZ the programs
+    # build against, the local `wallet`/`spel` CLIs and the deployed sequencer.
+    #
+    # PR #90's head, not a release: 0.8.x never sets `FfiAccountMention.authorizes`,
+    # so the wallet strips every account's authority and each send that needs a
+    # signer reverts. Move to the release that merges it.
     #
     # The wallet-ffi and the sequencer must agree on the JSON-RPC API, the
     # wallet-storage schema and the key-derivation domains, so this pin moves with
-    # the deployed sequencer's version. v0.2.5 changed all three: `PrivateKeyHolder`
-    # gained `authorization_secret_key`, so a v0.2.4 wallet-ffi cannot even parse a
-    # storage.json the current CLI wrote ("Failed to load storage"), and the key
-    # domains moved to /LEE-Keys/v1/..., so it would derive different account ids
-    # even if it could. The previous `0.4.1-interim` pin (acf0cd50) was a v0.2.4
-    # wallet-ffi held back deliberately to avoid a Borsh migration; that migration
-    # has since happened, so the reason to hold back is gone.
-    #
-    # This is the module's `main`. Do NOT bump to the newer
-    # `marvin/adapt-ffi-program-kind` branch: its C++ is written against a
-    # POST-v0.2.5-rc2 wallet-ffi (it sets `FfiProgramWithDependencies::self_account_id`
-    # / `self_kind` / `self_program_header` / `self_membership_proof`, which
-    # logos-execution-zone#846 adds and rc2 does not have) while its own flake still
-    # pins rc2, so it does not compile. It becomes the right pin once we move off
-    # rc2; until then `main` is the newest coherent combination.
-    #
-    # (Also builds from the Logos nix cache, so `ring` isn't compiled locally — it
-    # fails under the nix cc-wrapper on Apple Silicon.)
-    lez_core.url = "github:logos-blockchain/logos-execution-zone-module?rev=825d2a41262b9882aa0f9ca837cb03635f7980c2";
-
-    # lez_core's own LEZ pin (v0.2.5-rc2) pre-fetches risc0's recursion zkr from
-    # the risc0-artifacts S3 bucket, which RISC Zero has since made private, so a
-    # from-source wallet-ffi build fails with a 403.
-    lez_core.inputs.logos-execution-zone.url = "github:logos-blockchain/logos-execution-zone?rev=6477ce33c311f82b962daae1583fb647b9894b39";
+    # the deployed sequencer's version. Every module and app flake pins the same
+    # rev; `make check-lez-core-version` enforces it.
+    lez_core.url = "github:logos-blockchain/logos-execution-zone-module?rev=c4a403de2e8a9eb5b02e51890090b636740956d3";
 
   };
 
@@ -139,6 +121,12 @@
           header = "token_ffi.h";
         };
 
+        nftFfi = mkHostFfi {
+          package = "nft_ffi";
+          sourceDir = "modules/nft/ffi";
+          header = "nft_ffi.h";
+        };
+
         oracleFfi = mkHostFfi {
           package = "oracle_ffi";
           sourceDir = "modules/oracle/ffi";
@@ -157,6 +145,7 @@
         packages.oracle_ffi = oracleFfi;
         packages.stablecoin_ffi = stablecoinFfi;
         packages.token_ffi = tokenFfi;
+        packages.nft_ffi = nftFfi;
       }
     );
 
@@ -219,7 +208,10 @@
       tokenAppOutputs = logos-module-builder.lib.mkLogosQmlModule {
         src = ./apps/token;
         configFile = ./apps/token/metadata.json;
-        flakeInputs = inputs // { token_module = tokenModuleOutputs; };
+        flakeInputs = inputs // {
+          token_module = tokenModuleOutputs;
+          nft_module = nftModuleOutputs;
+        };
         externalLibInputs = { };
         preConfigure = ''
           cmakeFlagsArray+=("-DLOGOS_WALLET_SOURCE_DIR=${./apps/shared/wallet}")
@@ -358,10 +350,36 @@
         // (if attrs ? unit-tests then { token-module-tests = attrs.unit-tests; } else { })
       ) tokenModulePkgs;
 
-      # Stablecoin core module (modules/stablecoin): singleton discovery,
-      # ProtocolParameters decoding, and InitializeProgram orchestration. Rust
-      # owns the exact codecs and plan; the module reuses logos_execution_zone
-      # for live reads and submission.
+      # NFT core module (modules/nft): NFT Program inspection and transaction
+      # planning/submission, built like the token module. Links nft_ffi and reuses
+      # the host-loaded wallet module.
+      nftModuleOutputs = logos-module-builder.lib.mkLogosModule {
+        src = ./modules/nft;
+        configFile = ./modules/nft/metadata.json;
+        flakeInputs = inputs;
+        externalLibInputs = {
+          nft_ffi = { input = self; packages.default = "nft_ffi"; };
+        };
+        tests = {
+          dir = ./modules/nft/tests;
+          # The adapter suite scripts nft_ffi itself (tests/mocks).
+          mockCLibs = [ ];
+        };
+      };
+      nftModulePkgs = nftModuleOutputs.packages or { };
+
+      # Explicit nft-module-* aliases, for the collision reason given for the token
+      # module's above.
+      nftModuleAliases = builtins.mapAttrs (
+        system: attrs:
+        (if attrs ? lgx then { nft-module-lgx = attrs.lgx; } else { })
+        // (if attrs ? lgx-portable then { nft-module-lgx-portable = attrs.lgx-portable; } else { })
+        // (if attrs ? install then { nft-module-install = attrs.install; } else { })
+        // (if attrs ? install-portable then { nft-module-install-portable = attrs.install-portable; } else { })
+        // (if attrs ? unit-tests then { nft-module-tests = attrs.unit-tests; } else { })
+      ) nftModulePkgs;
+
+      # The stablecoin module uses the actor-aware lez_core wallet client.
       stablecoinModuleOutputs = logos-module-builder.lib.mkLogosModule {
         src = ./modules/stablecoin;
         configFile = ./modules/stablecoin/metadata.json;
@@ -371,10 +389,7 @@
         };
         tests = {
           dir = ./modules/stablecoin/tests;
-          # Keep the existing mock suite and also build the real-FFI journey
-          # target declared by the test CMake file.
           mockCLibs = [ ];
-          extraCmakeFlags = [ "-DSTABLECOIN_REAL_FFI_TESTS=ON" ];
         };
       };
       stablecoinModulePkgs = stablecoinModuleOutputs.packages or { };
@@ -489,6 +504,8 @@
           ammModAliasPkgs = ammModuleAliases.${system} or { };
           tokenModSysPkgs = tokenModulePkgs.${system} or { };
           tokenModAliasPkgs = tokenModuleAliases.${system} or { };
+          nftModSysPkgs = nftModulePkgs.${system} or { };
+          nftModAliasPkgs = nftModuleAliases.${system} or { };
           oracleModSysPkgs = oracleModulePkgs.${system} or { };
           oracleModAliasPkgs = oracleModuleAliases.${system} or { };
           stablecoinModSysPkgs = stablecoinModulePkgs.${system} or { };
@@ -507,6 +524,9 @@
         // (builtins.removeAttrs tokenModSysPkgs [ "default" ])
         // (if tokenModSysPkgs ? default then { token-module = tokenModSysPkgs.default; } else { })
         // tokenModAliasPkgs
+        // (builtins.removeAttrs nftModSysPkgs [ "default" ])
+        // (if nftModSysPkgs ? default then { nft-module = nftModSysPkgs.default; } else { })
+        // nftModAliasPkgs
         // (builtins.removeAttrs stablecoinModSysPkgs [ "default" ])
         // (if stablecoinModSysPkgs ? default then { stablecoin-module = stablecoinModSysPkgs.default; } else { })
         // stablecoinModAliasPkgs
