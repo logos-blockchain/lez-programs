@@ -95,6 +95,13 @@
       }
     },
     {
+      "name": "Reanchored",
+      "selector": "1a2378dca98da97a",
+      "type": {
+        "defined": "Reanchored"
+      }
+    },
+    {
       "name": "Published",
       "selector": "8022777573e9e8cd",
       "type": {
@@ -344,7 +351,7 @@
         {
           "name": "total_entries",
           "type": "u64",
-          "docs": "Total entries ever appended (never resets; tells a partial buffer from a full one)."
+          "docs": "Entries appended since the buffer started; tells a partial buffer from a full one.\nDropping entries dated after the clock lowers it to the entries kept."
         },
         {
           "name": "last_recorded_tick",
@@ -409,6 +416,35 @@
         {
           "name": "timestamp",
           "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "Reanchored",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "price_observations",
+          "type": "account_id"
+        },
+        {
+          "name": "window_duration",
+          "type": "u64"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64",
+          "docs": "The clock the buffer re-anchored at."
+        },
+        {
+          "name": "dropped",
+          "type": "u64",
+          "docs": "The entries dropped."
+        },
+        {
+          "name": "kept",
+          "type": "u64",
+          "docs": "The entries left; 1 when every entry was dropped and the buffer restarted at `timestamp`."
         }
       ]
     },
