@@ -523,6 +523,10 @@ spel --idl artifacts/twap_oracle-idl.json --program "$TWAP" inspect "$OBSERVATIO
   | jq '.PriceObservations.total_entries'   # 2 after the first record
 ```
 
+If more than a window passed since step 10, the first record replaces the first observation
+instead, `total_entries` stays 1, and a price needs one more record: a single tick held over
+that gap would outweigh every later sample.
+
 `--window-duration` must match step 10: it picks the observations actor. Nothing records
 ticks on its own: a keeper sends it regularly, and swaps (step 8) move the tick in between.
 

@@ -22,7 +22,7 @@ use twap_oracle_core::{
 use crate::{
     assert_root, clock::read_clock, current_tick_state, drop_future_entries, min_interval,
     newest_index, observations_actor, observations_state, oldest_index, oracle_actor, price_state,
-    write,
+    reanchored, write,
 };
 
 /// At the current-tick actor, as the root message.
@@ -51,8 +51,8 @@ pub(crate) fn finish(
 }
 
 /// At the observations actor, from its current-tick actor. Entries dated after `now` are dropped
-/// first and the buffer written back. With fewer than two entries there is no average yet, and
-/// nothing is sent.
+/// first, and the buffer written back with a [`Reanchored`](twap_oracle_core::event::Reanchored)
+/// event. With fewer than two entries there is no average yet, and nothing is sent.
 pub(crate) fn compute_price(
     input: &ReceiveInput,
     from: Actor,
@@ -65,11 +65,12 @@ pub(crate) fn compute_price(
         from.account_id == observations.current_tick,
         "sender is not this window's current-tick actor"
     );
-    let reanchored = drop_future_entries(&mut observations, now);
+    let dropped = drop_future_entries(&mut observations, now);
     let twap_tick = twap(&observations, tick, last_updated, now);
     let (current_tick, window_duration) = (observations.current_tick, observations.window_duration);
-    let response = if reanchored {
-        write(OracleState::PriceObservations(observations))
+    let response = if let Some(dropped) = dropped {
+        let event = reanchored(input, observations.window_duration, now, dropped);
+        write(OracleState::PriceObservations(observations)).event(event)
     } else {
         Response::keep_state()
     };
@@ -296,10 +297,12 @@ mod tests {
             let response = compute_price(&pre, 100, 0, 3_000);
             assert_eq!(
                 response,
-                write(&observations_at(&[(1_000, 0), (3_000, 200_000)], 100)).send_sync(
-                    oracle(price_id()),
-                    &set_price_message(tick_to_oracle_price(100), 3_000)
-                )
+                write(&observations_at(&[(1_000, 0), (3_000, 200_000)], 100))
+                    .event(reanchored_event(3_000, 1, 2))
+                    .send_sync(
+                        oracle(price_id()),
+                        &set_price_message(tick_to_oracle_price(100), 3_000)
+                    )
             );
         }
 
@@ -308,7 +311,24 @@ mod tests {
             let pre = observations_at(&[(10_000, 0), (20_000, 7)], 42);
             assert_eq!(
                 compute_price(&pre, 0, 0, 3_000),
-                write(&observations_at(&[(3_000, 0)], 42))
+                write(&observations_at(&[(3_000, 0)], 42)).event(reanchored_event(3_000, 2, 1))
+            );
+        }
+
+        /// The dropped entry recorded tick 900 after a source change the clock now places in
+        /// the future. The tail before `last_updated` holds the kept entries' tick 100, not 900.
+        #[test]
+        fn the_tail_uses_the_tick_of_the_kept_entries() {
+            let pre = observations_at(&[(1_000, 0), (3_000, 200_000), (u64::MAX, 7)], 900);
+            let response = compute_price(&pre, 100, 4_000, 4_000);
+            assert_eq!(
+                response,
+                write(&observations_at(&[(1_000, 0), (3_000, 200_000)], 100))
+                    .event(reanchored_event(4_000, 1, 2))
+                    .send_sync(
+                        oracle(price_id()),
+                        &set_price_message(tick_to_oracle_price(100), 4_000)
+                    )
             );
         }
 

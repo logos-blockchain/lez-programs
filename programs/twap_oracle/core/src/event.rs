@@ -55,7 +55,7 @@ impl OracleEvent for PriceAccountsCreated {
     const NAME: &'static str = "PriceAccountsCreated";
 }
 
-/// Emitted by the observations actor when it appends an entry.
+/// Emitted by the observations actor when it records a tick.
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Recorded {
     pub price_observations: AccountId,
@@ -67,6 +67,24 @@ pub struct Recorded {
 
 impl OracleEvent for Recorded {
     const NAME: &'static str = "Recorded";
+}
+
+/// Emitted by the observations actor when a clock behind its newest entry makes it drop the
+/// entries dated after the clock. The history they held is lost.
+#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Reanchored {
+    pub price_observations: AccountId,
+    pub window_duration: u64,
+    /// The clock the buffer re-anchored at.
+    pub timestamp: u64,
+    /// The entries dropped.
+    pub dropped: u64,
+    /// The entries left; 1 when every entry was dropped and the buffer restarted at `timestamp`.
+    pub kept: u64,
+}
+
+impl OracleEvent for Reanchored {
+    const NAME: &'static str = "Reanchored";
 }
 
 /// Emitted by the price actor when it takes a new price.

@@ -15,9 +15,9 @@ use lee_core::{
 use twap_oracle_core::{
     compute_current_tick_account_pda_seed, compute_oracle_price_account_pda,
     compute_price_observations_pda,
-    event::{self, OracleEvent, Published, Recorded},
+    event::{self, OracleEvent, Published, Reanchored, Recorded},
     tick_to_oracle_price, CurrentTickState, Message, OraclePrice, OracleState, PriceObservations,
-    PriceReply, PriceSource, ReadPrice,
+    PriceReply, PriceSource, ReadPrice, MAX_TICK_DELTA,
 };
 use twap_oracle_methods::TWAP_ORACLE_ELF;
 
@@ -505,16 +505,33 @@ fn after_a_clock_step_back_an_update_a_record_and_a_publish_all_succeed() {
     chain
         .update(&source, tick_to_oracle_price(100))
         .expect("the update succeeds");
-    assert_eq!(chain.current_tick(t).last_updated, T0 + 2_000);
+    let current = chain.current_tick(t);
+    assert_eq!(current.last_updated, T0 + 2_000);
+    let tick = current.tick;
+    assert_ne!(tick, 0, "the update moves the tick off the recorded one");
+    assert!(
+        tick.abs() <= MAX_TICK_DELTA,
+        "within one record's clamp of the recorded tick 0"
+    );
     let events = chain.record(t).expect("the record succeeds");
     let observations = chain.observations(observations_id(t));
-    let tick = observations.last_recorded_tick;
+    assert_eq!(observations.last_recorded_tick, tick);
     assert_eq!(
         newest(&observations),
         (T0 + 2_000, i64::from(tick) * 1_000),
         "the future entry is dropped and the record lands at now"
     );
     assert_eq!(observations.total_entries, 3);
+    assert_eq!(
+        events_of::<Reanchored>(&events),
+        vec![Reanchored {
+            price_observations: observations_id(t),
+            window_duration: WINDOW,
+            timestamp: T0 + 2_000,
+            dropped: 1,
+            kept: 2,
+        }]
+    );
     assert_eq!(
         events_of::<Recorded>(&events),
         vec![Recorded {
@@ -538,10 +555,11 @@ fn a_publish_after_a_clock_step_back_drops_the_future_entry() {
     let mut chain = with_a_future_entry(&source);
     let t = source.current_tick();
 
-    chain.publish(t).expect("the publish succeeds");
+    let events = chain.publish(t).expect("the publish succeeds");
 
     let observations = chain.observations(observations_id(t));
     assert_eq!(newest(&observations), (T0 + 1_000, 0), "written back");
+    assert_eq!(events_of::<Reanchored>(&events).len(), 1);
     assert_eq!(observations.total_entries, 2);
     let price = chain.price(price_id(t));
     assert_eq!(price.timestamp, T0 + 2_000);

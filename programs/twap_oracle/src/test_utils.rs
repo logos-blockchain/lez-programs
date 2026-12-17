@@ -10,7 +10,10 @@ pub(crate) use lee_core::{
 pub(crate) use twap_oracle_core::{
     compute_oracle_price_account_pda, compute_oracle_price_account_pda_seed,
     compute_price_observations_pda, compute_price_observations_pda_seed,
-    event::{CurrentTickAccountCreated, OracleEvent, PriceAccountsCreated, Published, Recorded},
+    event::{
+        CurrentTickAccountCreated, OracleEvent, PriceAccountsCreated, Published, Reanchored,
+        Recorded,
+    },
     price_to_tick, tick_to_oracle_price, CurrentTickState, Internal, Message, ObservationEntry,
     OraclePrice, OracleState, Pending, PriceObservations, PriceReply, PriceSource, ReadPrice,
     MAX_TAIL_INTERVALS, MAX_TICK_DELTA, OBSERVATIONS_CAPACITY,
@@ -102,6 +105,22 @@ pub(crate) fn clock_reply(receiver: AccountId, pre: &OracleState, now: u64) -> R
 
 pub(crate) fn write(state: &OracleState) -> Response {
     Response::set_state(state.encode())
+}
+
+/// The event for a re-anchor of the test window's buffer at `now`.
+pub(crate) fn reanchored_event(
+    now: u64,
+    dropped: u64,
+    kept: u64,
+) -> lee_core::program::ProgramEvent {
+    Reanchored {
+        price_observations: observations_id(),
+        window_duration: WINDOW,
+        timestamp: now,
+        dropped,
+        kept,
+    }
+    .to_program_event()
 }
 
 /// What a current-tick actor returns when it parks an operation: its new state and the read.
