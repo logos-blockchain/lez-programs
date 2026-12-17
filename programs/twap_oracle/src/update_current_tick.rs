@@ -13,12 +13,10 @@ pub(crate) fn update_current_tick(input: &ReceiveInput, price: u128) -> Response
     read_clock(state, Pending::UpdateCurrentTick { price })
 }
 
-/// After the clock's reply.
+/// After the clock's reply. A clock behind `last_updated` is accepted: a refusal here would
+/// revert the source's own operation, so one block stamped in the future would lock the pool.
+/// `PublishPrice` clamps `last_updated` into `[t2, now]`.
 pub(crate) fn finish(mut state: CurrentTickState, price: u128, now: u64) -> Response {
-    assert!(
-        now >= state.last_updated,
-        "clock is behind the current tick's last update"
-    );
     state.tick = price_to_tick(price);
     state.last_updated = now;
     write(OracleState::CurrentTick(state))
@@ -81,13 +79,23 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "clock is behind the current tick's last update")]
-    fn a_clock_behind_the_last_update_panics() {
-        let _ = clock_reply(
+    fn a_clock_behind_the_last_update_still_updates() {
+        let response = clock_reply(
             current_tick_id(),
             &current_tick(5, 7_000, parked(ONE)),
             6_999,
         );
+        assert_eq!(response, write(&current_tick(0, 6_999, None)));
+    }
+
+    #[test]
+    fn a_far_future_last_update_is_overwritten() {
+        let response = clock_reply(
+            current_tick_id(),
+            &current_tick(5, u64::MAX, parked(ONE)),
+            7_000,
+        );
+        assert_eq!(response, write(&current_tick(0, 7_000, None)));
     }
 
     #[test]
