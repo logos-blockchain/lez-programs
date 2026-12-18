@@ -100,6 +100,8 @@ Admin requests include the current `adminId` and `feePayerId`. The admin's stabl
 | `setFreezeAuthority` | `newFreezeAuthorityId` |
 | `setMarketPriceOracle` | `newOracleId`, `newOracleProgramId` |
 
+The admin message `ResetRedemptionRateController` has no module method.
+
 `freeze` and `unfreeze` take `freezeAuthorityId` and `feePayerId`. The configured freeze authority signs the request.
 
 ## Build and test

@@ -60,7 +60,7 @@ hash, is `wallet_submission_failed`.
 
 | Method | Arguments | Result payload |
 | --- | --- | --- |
-| `programInfo` | none | NFT Program ID in base58 and hex, plus the binary's `imageIdHex` when one is configured |
+| `programInfo` | none | NFT Program ID in base58 and hex, `networkFingerprint` (the program ID hex), plus the binary's `imageIdHex` when one is configured |
 | `inspectDefinition` | definition ID | `definition`: name, `printableSupplyRaw`, `metadata { standard, uri, creators }` |
 | `inspectHolding` | holding ID | `holding`: `kind` `master` (`printBalanceRaw`) or `copy` (`owned`), its definition, `holdsNothing` |
 | `walletNftAccounts` | none | every wallet account with NFT state that decodes |

@@ -27,8 +27,9 @@
       externalLibInputs = {
         nft_ffi = { input = lez_programs; packages.default = "nft_ffi"; };
       };
-      # Mirrors the repo-root flake's nftModuleOutputs so the module's own
-      # test suite stays buildable from this flake too.
+      # Keeps the module's own test suite buildable from this flake too, like
+      # the repo-root flake's nftModuleOutputs, except that the root passes
+      # mockCLibs = [ ] (its adapter suite scripts nft_ffi in tests/mocks).
       tests = {
         dir = ./tests;
         mockCLibs = [ "nft_ffi" ];

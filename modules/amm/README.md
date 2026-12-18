@@ -24,8 +24,9 @@ methods (the module API is generated from the header) are:
   `feeBps` from the pool state and `liquiditySupply` from the LP token
   definition so direct LP burns are reflected in pool shares. An absent /
   uninitialized pool or one with no liquidity is `{ status: "error", error:
-  "no_pool", poolId }` (other codes: `no_program_bin`, `amm_not_initialized`,
-  `bad_config`, `lp_supply_unavailable`, `pool_read_failed`). Only the AMM actor at the pool address
+  "no_pool", poolId }` (other codes: `no_program_bin`, `bad_config`,
+  `config_read_failed`, `amm_not_initialized`, `same_token_pair`,
+  `pool_read_failed`, `lp_supply_unavailable`). Only the AMM actor at the pool address
   supplies pool data. Other actors on the same account remain independent. Swap
   submissions stop on a failed pool read and return an empty transaction hash.
 - `configAccount()` — decodes the AMM instance's config (authority, the

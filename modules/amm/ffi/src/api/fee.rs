@@ -1,6 +1,5 @@
-//! Supported fee tiers. The single source of truth is `amm_core::SUPPORTED_FEE_TIERS` — the guest
-//! enforces the same set via `is_supported_fee_tier`, so exposing the list here keeps the UI from
-//! drifting. Raw basis points only; the app formats labels and decides selectability.
+//! Legacy fee-tier presets from `amm_core::SUPPORTED_FEE_TIERS`, in raw basis points. The program
+//! does not enforce them: the swap fee is instance-wide and any value below 10000 bps is valid.
 
 use amm_core::SUPPORTED_FEE_TIERS;
 use serde_json::{json, Value};

@@ -1,5 +1,11 @@
 # Oracle module
 
+> **Not ported.** This module is pending its port to the actor-model
+> `twap_oracle` program: CI lists it as known-broken
+> (`.github/known-broken.txt`) and `modules/oracle/ffi` is out of the root
+> Cargo workspace. The API below is the pre-port one and does not build against
+> the current program.
+
 `oracle_module` is a headless universal Logos core module. Its Qt-free C++
 implementation normalizes identities, reads live public accounts, calls the
 stateless `oracle_ffi` Rust library, and submits validated plans through
