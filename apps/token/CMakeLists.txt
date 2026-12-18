@@ -24,8 +24,9 @@ set(LOGOS_WALLET_GENERATED_DIR
 )
 add_subdirectory("${LOGOS_WALLET_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/shared-wallet")
 
-# UI module with a hand-written C++ adapter. The adapter forwards token
-# operations to token_module and owns only wallet-session/UI aggregation logic.
+# UI module with a hand-written C++ adapter. The adapter forwards token and NFT
+# operations to token_module and nft_module and owns only wallet-session/UI
+# aggregation logic.
 logos_module(
     NAME token_ui
     REP_FILE src/TokenUiBackend.rep

@@ -246,21 +246,20 @@ QtObject {
 
         // Route by pool state: creation (price is set only on the missing-pool
         // path) goes through createPool; the active-pool branch through addLiquidity. Both
-        // mint a fresh LP holding then submit via the lean module ops (hex ids,
-        // caller-provided accounts). Quoting for both branches is now on the lean ops
-        // (createPoolQuote / addLiquidityQuote), routed by resolvePool in requestQuoteNow.
+        // mint into the chosen LP holding, or a new account, then submit via the module ops
+        // (hex ids, caller-provided accounts). Quoting goes through createPoolQuote /
+        // addLiquidityQuote, routed by resolvePool in requestQuoteNow.
         if (snapshot.request.price !== undefined)
             root.createPool(snapshot)
         else
             root.addLiquidity(snapshot)
     }
 
-    // Create a pool via the new createPool op. A new pool has no pre-existing LP
-    // holding, so the caller provides a fresh account: create one, then submit. No
-    // confirmation poll yet (transactionStatus is pending an upstream dependency).
+    // Create a pool via the createPool op, minting the initial LP into the picked
+    // holding or a fresh account. No confirmation poll yet (transactionStatus is pending an upstream dependency).
     function createPool(snapshot) {
         // If the user picked an existing LP holding, mint straight into it; otherwise create a
-        // fresh account first. Create-pool has no existing LP, so it always takes the fresh path.
+        // fresh account first.
         if (!snapshot.createLpNew && String(snapshot.lpHoldingId || "").length > 0) {
             root.submitCreatePool(snapshot, String(snapshot.lpHoldingId))
             return

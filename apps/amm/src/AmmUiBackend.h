@@ -26,10 +26,9 @@ class RegistryLoader;
 //
 // The AMM business logic (pool resolution, swaps, add-liquidity) lives in the
 // amm_module core Logos module; this backend owns only wallet-session lifecycle
-// and forwards every AMM slot to modules().amm_module. The one exception is
-// creating a fresh LP holding for add-liquidity: that mutates the wallet keyset,
-// so it stays here (via the wallet provider, which keeps the account model and
-// on-disk storage coherent) and its id is handed to the module's submit.
+// and forwards every AMM slot to modules().amm_module. A new LP holding comes from
+// the generic createAccountPublic() slot; the QML flow puts its id in the
+// createPool / addLiquidity request.
 class AmmUiBackend : public AmmUiBackendSimpleSource {
     Q_OBJECT
     Q_PROPERTY(WalletAccountModel* accountModel READ accountModel CONSTANT)
@@ -79,15 +78,15 @@ public slots:
     // source-provided labels and ids are not checked against chain state here.
     QVariantList tokenList() override;
     // Create-pool preview (createPoolQuote, read-only) and submit (createPool). The caller
-    // supplies lpHoldingId in the request — a fresh account it created via
-    // createAccountPublic() — so createPool forwards to the module and creates no wallet
-    // accounts here.
+    // supplies lpHoldingId in the request, so createPool forwards to the module and
+    // creates no wallet accounts here.
     QVariantMap createPoolQuote(QVariantMap request) override;
     // Read-only add-liquidity preview (forwards to the module).
     QVariantMap addLiquidityQuote(QVariantMap request) override;
     QVariantMap createPool(QVariantMap request) override;
-    // Add-liquidity submit. Forwards to the module; the flow supplies a fresh LP
-    // holding in the request (the backend creates no wallet accounts here).
+    // Add-liquidity submit. Forwards to the module; the flow supplies the LP holding in
+    // the request (an existing one, or a new account with initializeLpHolding set) and
+    // the backend creates no wallet accounts here.
     QVariantMap addLiquidity(QVariantMap request) override;
     // Read-only remove-liquidity preview (forwards to the module).
     QVariantMap removeLiquidityQuote(QVariantMap request) override;
@@ -140,7 +139,8 @@ private:
     std::unique_ptr<LogosWalletProvider> m_wallet;
     std::unique_ptr<WalletController> m_walletController;
     WalletUiState m_lastWalletState;
-    // Known-tokens / known-pools snapshot source (local files now; remote later).
+    // Known-tokens / known-pools snapshot source (local files, fetched registry, or
+    // disk cache).
     std::unique_ptr<RegistryLoader> m_registry;
 };
 
