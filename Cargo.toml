@@ -23,9 +23,8 @@ members = [
     "modules/token/ffi",
     "modules/nft/ffi",
     "modules/stablecoin/ffi",
-    # Not yet ported to LEZ's actor model.
-    # Each returns to the workspace with its port:
     "modules/amm/ffi",
+    # Not yet ported to LEZ's actor model; returns to the workspace with its port.
     # "modules/oracle/ffi",
     "programs/amm/core",
     "programs/amm",
@@ -43,8 +42,9 @@ exclude = [
     "programs/stablecoin/methods/guest",
     "programs/token_mint_authority/methods/guest",
     "programs/twap_oracle/methods/guest",
-    # Cycle benchmarks: standalone crate, kept out of --workspace builds/tests/CI. Run on demand
-    # with `cargo test --manifest-path programs/benchmark/Cargo.toml -- --ignored --nocapture`.
+    # Cycle benchmarks: standalone crate, kept out of --workspace builds and tests; CI lints it
+    # with `make check-benchmark`. Run on demand with
+    # `cargo test --manifest-path programs/benchmark/Cargo.toml -- --ignored --nocapture`.
     "programs/benchmark",
 ]
 resolver = "2"

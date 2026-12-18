@@ -6,10 +6,11 @@ Essential programs for the **Logos Execution Zone (LEZ)** — a zkVM-based execu
 
 | Program | Description |
 |---|---|
-| **token** | Fungible and non-fungible token program — create definitions, mint/burn tokens, transfer, initialize accounts, print NFTs |
-| **amm** | Constant-product AMM — add/remove liquidity and swap via chained calls to the token program |
-| **ata** | Associated Token Account program — derives and initializes deterministic token holding accounts for a given owner and token definition |
-| **stablecoin** | Collateral-backed position program — open collateral positions as a foundation for stablecoin debt issuance |
+| **token** | Fungible token program — create definitions, initialize holdings, mint/burn tokens, transfer, set the mint authority |
+| **nft** | Non-fungible token program — create definitions, initialize holdings, transfer, print copies from a master, burn |
+| **amm** | Constant-product AMM — add/remove liquidity and swap by messaging the token program |
+| **ata** | Associated Token Account program — derives and initializes deterministic token and NFT holding accounts for a given owner and definition |
+| **stablecoin** | Collateral-backed debt positions (RAI-style) — deposit/withdraw collateral, generate/repay debt, stability fee accrual and a PI-controlled redemption price ([spec](docs/stablecoin/README.md)) |
 | **twap_oracle** | TWAP oracle — provides canonical on-chain price accounts consumed by other programs (e.g. stablecoin) |
 | **token-mint-authority** | Testnet faucet. An authorized recipient can claim 10,000 tokens every 24 hours per definition. Each token deployment has its own faucet mint-authority PDA. |
 
@@ -17,7 +18,10 @@ Essential programs for the **Logos Execution Zone (LEZ)** — a zkVM-based execu
 
 | App | Description |
 |---|---|
-| **amm** | QML-based UI for interacting with the AMM program |
+| **amm** | QML-based UI for interacting with the AMM program (`nix run .#amm-ui`) |
+| **token** | QML-based UI for creating and inspecting token and NFT assets (`nix run .#token-ui`) |
+
+Both use the shared wallet QML module in `apps/shared/wallet`.
 
 ## Running Apps
 
@@ -75,11 +79,11 @@ See `apps/amm/README.md` for full details on these variables.
 # Lint the entire workspace (skips expensive guest ZK builds)
 make clippy
 
-# Format check
+# Format
 make fmt
 
 # Run unit tests for all programs (no zkVM, no ZK proof generation)
-RISC0_DEV_MODE=1 cargo test -p token_program -p amm_program -p ata_program -p stablecoin_program -p twap_oracle_program -p token_mint_authority_program
+RISC0_DEV_MODE=1 cargo test -p token_program -p nft_program -p amm_program -p ata_program -p stablecoin_program -p twap_oracle_program -p token_mint_authority_program
 
 # Run integration tests (dev mode skips ZK proof generation)
 RISC0_DEV_MODE=1 cargo test -p integration_tests
@@ -88,15 +92,12 @@ RISC0_DEV_MODE=1 cargo test -p integration_tests
 make test
 ```
 
-Integration tests live in `programs/integration_tests/tests/` and cover `token`, `amm`, `ata`, `stablecoin`, and `token-mint-authority` programs end-to-end through the zkVM using `RISC0_DEV_MODE=1` to skip proof generation. Each test file corresponds to a program:
+Integration tests live in `programs/integration_tests/tests/` and run the real guests end-to-end through the zkVM, using `RISC0_DEV_MODE=1` to skip proof generation. Each program has its own test file (`token.rs`, `nft.rs`, `amm.rs`, `ata.rs`, `stablecoin.rs`, `twap_oracle.rs`, `token_mint_authority.rs`, some with a same-named directory of submodules). Alongside them:
 
-- `programs/integration_tests/tests/token.rs`
-- `programs/integration_tests/tests/amm.rs`
-- `programs/integration_tests/tests/ata.rs`
-- `programs/integration_tests/tests/stablecoin.rs`
-- `programs/integration_tests/tests/token_mint_authority.rs`
-
-`twap_oracle` is tested via its own unit tests (`cargo test -p twap_oracle_program`).
+- `token_ffi.rs`, `nft_ffi.rs` — the modules' FFI transaction plans against the real guests
+- `token_private.rs`, `nft_private.rs` — privacy-preserving transactions
+- `stablecoin_cycles.rs` — zkVM cycles charged per stablecoin transaction
+- `metered_reverts.rs` — metered settlement of expected reverts
 
 ## Compile guest binaries
 
