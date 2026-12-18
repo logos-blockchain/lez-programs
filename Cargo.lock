@@ -2411,6 +2411,7 @@ dependencies = [
  "nft-methods",
  "nft_core",
  "nft_ffi",
+ "oracle_ffi",
  "program-revert",
  "programs",
  "serde",
@@ -2987,6 +2988,21 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "oracle_ffi"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "cbindgen",
+ "clock_core",
+ "hex",
+ "lee_core",
+ "risc0-binfmt",
+ "serde",
+ "serde_json",
+ "twap_oracle_core",
+]
 
 [[package]]
 name = "parity-scale-codec"

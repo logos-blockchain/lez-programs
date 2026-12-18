@@ -30,6 +30,7 @@ suite, `<program>-module`, drives a Logos core module and `lez_core` through a h
 | `token_mint_authority-private` | faucet claims by private claimants |
 | `token-module` | `token_module`: create, initialize, transfer, burn, mint, the mint authority (also minting into its own holding), revocation; refusals before sending and in simulation |
 | `nft-module` | `nft_module`: create, initialize, print, transfer, burn; refusals before sending and in simulation |
+| `oracle-module` | `oracle_module`: a key creates its feed, opens a window and moves its price; anyone records and publishes; refusals before sending |
 
 ## Versions
 

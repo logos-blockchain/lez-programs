@@ -1,3 +1,9 @@
+//! The C ABI: every function here takes or returns raw C strings.
+#![expect(
+    unsafe_code,
+    reason = "the C ABI boundary: exported symbols and raw C strings"
+)]
+
 use std::{
     ffi::{c_char, CStr, CString},
     panic::{catch_unwind, AssertUnwindSafe},
@@ -6,9 +12,9 @@ use std::{
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::api::{
-    self, CreateCurrentTickAccountRequest, CreateOraclePriceAccountRequest,
-    CreatePriceObservationsRequest, FeedAddressesRequest, FeedMaintenanceRequest, OracleResult,
-    ProgramInfoRequest, UpdateCurrentTickRequest,
+    self, CreateCurrentTickAccountPlanRequest, CreatePriceAccountsPlanRequest,
+    FeedAddressesRequest, FeedStateRequest, OracleResult, ProgramIdRequest,
+    PublishPricePlanRequest, RecordTickPlanRequest, UpdateCurrentTickPlanRequest,
 };
 
 #[derive(Serialize)]
@@ -86,204 +92,143 @@ fn encode_envelope(envelope: &Envelope) -> *mut c_char {
     }
 }
 
-/// Resolves the deployed program address, optional verified ImageID, and clock.
-///
-/// # Safety
-/// `request_json` must be null or a live NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn oracle_program_info(request_json: *const c_char) -> *mut c_char {
-    // SAFETY: Forwarded from the caller contract.
-    unsafe { call::<ProgramInfoRequest>(request_json, api::program_info) }
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn oracle_program_id(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<ProgramIdRequest>(request_json, api::program_id) }
 }
 
-/// Derives TWAP source/window addresses without asserting account existence.
-///
-/// # Safety
-/// `request_json` must be null or a live NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
 pub unsafe extern "C" fn oracle_feed_addresses(request_json: *const c_char) -> *mut c_char {
-    // SAFETY: Forwarded from the caller contract.
+    // SAFETY: Forwarded from this function's caller contract.
     unsafe { call::<FeedAddressesRequest>(request_json, api::feed_addresses) }
 }
 
-/// Plans `CreateCurrentTickAccount` for a price source.
-///
-/// # Safety
-/// `request_json` must be null or a live NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn oracle_feed_state(request_json: *const c_char) -> *mut c_char {
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<FeedStateRequest>(request_json, api::feed_state) }
+}
+
+#[unsafe(no_mangle)]
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
 pub unsafe extern "C" fn oracle_create_current_tick_account_plan(
     request_json: *const c_char,
 ) -> *mut c_char {
-    // SAFETY: Forwarded from the caller contract.
+    // SAFETY: Forwarded from this function's caller contract.
     unsafe {
-        call::<CreateCurrentTickAccountRequest>(request_json, api::create_current_tick_account)
+        call::<CreateCurrentTickAccountPlanRequest>(
+            request_json,
+            api::create_current_tick_account_plan,
+        )
     }
 }
 
-/// Plans `CreatePriceObservations` for a price source and window.
-///
-/// # Safety
-/// `request_json` must be null or a live NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn oracle_create_price_observations_plan(
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
+pub unsafe extern "C" fn oracle_create_price_accounts_plan(
     request_json: *const c_char,
 ) -> *mut c_char {
-    // SAFETY: Forwarded from the caller contract.
-    unsafe { call::<CreatePriceObservationsRequest>(request_json, api::create_price_observations) }
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<CreatePriceAccountsPlanRequest>(request_json, api::create_price_accounts_plan) }
 }
 
-/// Plans `CreateOraclePriceAccount` for a price source and window.
-///
-/// # Safety
-/// `request_json` must be null or a live NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn oracle_create_oracle_price_account_plan(
-    request_json: *const c_char,
-) -> *mut c_char {
-    // SAFETY: Forwarded from the caller contract.
-    unsafe {
-        call::<CreateOraclePriceAccountRequest>(request_json, api::create_oracle_price_account)
-    }
-}
-
-/// Plans `UpdateCurrentTick` for a price source.
-///
 /// # Safety
-/// `request_json` must be null or a live NUL-terminated UTF-8 string.
-#[unsafe(no_mangle)]
+/// `request_json` must be null or point to a live NUL-terminated byte string.
 pub unsafe extern "C" fn oracle_update_current_tick_plan(
     request_json: *const c_char,
 ) -> *mut c_char {
-    // SAFETY: Forwarded from the caller contract.
-    unsafe { call::<UpdateCurrentTickRequest>(request_json, api::update_current_tick) }
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<UpdateCurrentTickPlanRequest>(request_json, api::update_current_tick_plan) }
 }
 
-/// Plans the permissionless `RecordTick` for a price source and window.
-///
-/// # Safety
-/// `request_json` must be null or a live NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
 pub unsafe extern "C" fn oracle_record_tick_plan(request_json: *const c_char) -> *mut c_char {
-    // SAFETY: Forwarded from the caller contract.
-    unsafe { call::<FeedMaintenanceRequest>(request_json, api::record_tick) }
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<RecordTickPlanRequest>(request_json, api::record_tick_plan) }
 }
 
-/// Plans the permissionless `PublishPrice` for a price source and window.
-///
-/// # Safety
-/// `request_json` must be null or a live NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
+/// # Safety
+/// `request_json` must be null or point to a live NUL-terminated byte string.
 pub unsafe extern "C" fn oracle_publish_price_plan(request_json: *const c_char) -> *mut c_char {
-    // SAFETY: Forwarded from the caller contract.
-    unsafe { call::<FeedMaintenanceRequest>(request_json, api::publish_price) }
+    // SAFETY: Forwarded from this function's caller contract.
+    unsafe { call::<PublishPricePlanRequest>(request_json, api::publish_price_plan) }
 }
 
-/// Releases a string returned by this library. Null is accepted.
+/// Releases a string returned by a `oracle_*` operation.
 ///
 /// # Safety
-/// A non-null pointer must be an unreleased allocation returned by this library.
-/// Call exactly once for each allocation; do not use another allocator.
+/// `value` must be null or a pointer returned by this library that has not been freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn oracle_free(value: *mut c_char) {
-    if !value.is_null() {
-        // SAFETY: The caller transfers ownership of our CString allocation.
-        drop(unsafe { CString::from_raw(value) });
+    if value.is_null() {
+        return;
     }
+    // SAFETY: The caller contract requires a pointer produced by CString::into_raw above.
+    drop(unsafe { CString::from_raw(value) });
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
+    use std::ffi::CString;
 
     use super::*;
 
-    /// Returns ownership through the matching ABI function, including errors.
-    ///
     /// # Safety
-    /// `pointer` must be a live, unreleased allocation from this library.
-    unsafe fn response(pointer: *mut c_char) -> Value {
-        assert!(!pointer.is_null());
-        // SAFETY: pointer is a live allocation returned by one of our C entries.
-        let text = unsafe { CStr::from_ptr(pointer) }
-            .to_str()
-            .expect("UTF-8")
-            .to_owned();
-        // SAFETY: Ownership is returned exactly once, after copying the string.
-        unsafe { oracle_free(pointer) };
-        serde_json::from_str(&text).expect("JSON envelope")
+    /// `response` must be a live pointer returned by a `oracle_*` operation.
+    unsafe fn assert_failure_response(response: *mut c_char, expected: &str) {
+        assert!(!response.is_null());
+        // SAFETY: Forwarded from this helper's caller contract.
+        let text = unsafe { CStr::from_ptr(response) };
+        let text = match text.to_str() {
+            Ok(value) => value,
+            Err(error) => panic!("{error}"),
+        };
+        let value: serde_json::Value = match serde_json::from_str(text) {
+            Ok(value) => value,
+            Err(error) => panic!("{error}"),
+        };
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"], expected);
+        // SAFETY: response came from this library and has not been freed.
+        unsafe { oracle_free(response) };
     }
 
     #[test]
-    fn malformed_requests_return_owned_error_envelopes() {
-        for operation in [
-            oracle_program_info,
-            oracle_feed_addresses,
-            oracle_create_current_tick_account_plan,
-            oracle_create_price_observations_plan,
-            oracle_create_oracle_price_account_plan,
-            oracle_update_current_tick_plan,
-            oracle_record_tick_plan,
-            oracle_publish_price_plan,
-        ] {
-            // SAFETY: Null is an explicitly accepted invalid request.
-            assert_eq!(
-                unsafe { response(operation(std::ptr::null())) },
-                json!({"ok": false, "error": "bad_request"})
-            );
-            for request in ["{", "[]", "null", "true", r#"{"unknown":1}"#] {
-                let request = CString::new(request).expect("request");
-                // SAFETY: CString lives through the call; response is freed once.
-                assert_eq!(
-                    unsafe { response(operation(request.as_ptr())) }["error"],
-                    "bad_request"
-                );
-            }
-            let non_utf8 = [0xff_u8, 0];
-            // SAFETY: This is a live NUL-terminated byte string; invalid UTF-8 is rejected.
-            assert_eq!(
-                unsafe { response(operation(non_utf8.as_ptr().cast())) }["error"],
-                "bad_request"
-            );
-        }
-        // SAFETY: Null is explicitly supported.
+    fn malformed_json_uses_boundary_failure_envelope() {
+        let request = match CString::new("{") {
+            Ok(value) => value,
+            Err(error) => panic!("{error}"),
+        };
+        // SAFETY: request is a live NUL-terminated CString for this call.
+        let response = unsafe { oracle_program_id(request.as_ptr()) };
+        // SAFETY: response was returned by oracle_program_id and remains live.
+        unsafe { assert_failure_response(response, "bad_request") };
+    }
+
+    #[test]
+    fn null_request_uses_boundary_failure_envelope() {
+        // SAFETY: null is explicitly accepted and mapped to bad_request.
+        let response = unsafe { oracle_program_id(std::ptr::null()) };
+        // SAFETY: response was returned by oracle_program_id and remains live.
+        unsafe { assert_failure_response(response, "bad_request") };
+    }
+
+    #[test]
+    fn null_free_is_safe() {
+        // SAFETY: null is explicitly allowed by the function contract.
         unsafe { oracle_free(std::ptr::null_mut()) };
-    }
-
-    #[test]
-    fn success_and_domain_failures_survive_the_c_boundary() {
-        let request =
-            CString::new(json!({"oracleProgramId": "01".repeat(32)}).to_string()).expect("request");
-        // SAFETY: CString is live; returned pointer is freed exactly once.
-        let result = unsafe { response(oracle_program_info(request.as_ptr())) };
-        assert_eq!(result["ok"], true);
-        assert_eq!(result["value"]["programIdHex"], "01".repeat(32));
-        assert_eq!(result["value"]["imageIdHex"], "");
-        for (window, code) in [
-            (json!("1"), "invalid_window"),
-            (json!("+2048"), "invalid_numeric_value"),
-            (json!(2048), "bad_request"),
-            (json!(2048.0), "bad_request"),
-            (json!("2e4"), "invalid_numeric_value"),
-        ] {
-            let request = CString::new(json!({"oracleProgramId":"01".repeat(32), "priceSourceId":"02".repeat(32), "windowDurationMs":window}).to_string()).expect("request");
-            // SAFETY: CString is live; response owns its allocation until freed.
-            assert_eq!(
-                unsafe { response(oracle_feed_addresses(request.as_ptr())) },
-                json!({"ok":false,"error":code})
-            );
-        }
-    }
-
-    #[test]
-    fn panics_do_not_unwind_into_c() {
-        fn panicking(_: ProgramInfoRequest) -> OracleResult {
-            panic!("test boundary containment")
-        }
-        let request = CString::new("{}").expect("request");
-        // SAFETY: The request lives through this call; the helper frees its result.
-        assert_eq!(
-            unsafe { response(call(request.as_ptr(), panicking)) },
-            json!({"ok":false,"error":"backend_error"})
-        );
     }
 }

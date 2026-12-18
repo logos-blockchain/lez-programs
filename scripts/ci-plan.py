@@ -174,12 +174,19 @@ COMPONENTS = [
     e2e("token_mint_authority-private"),
     e2e("nft-module"),
     e2e("token-module"),
+    e2e("oracle-module"),
     {
         "kind": "single",
         "name": "integration",
-        # token_ffi.rs, nft_ffi.rs and the stablecoin tests run the modules' FFI plans through
-        # the guests.
-        "paths": ["programs/", "modules/token/ffi/", "modules/nft/ffi/", "modules/stablecoin/ffi/"],
+        # token_ffi.rs, nft_ffi.rs, oracle_ffi.rs and the stablecoin tests run the modules' FFI
+        # plans through the guests.
+        "paths": [
+            "programs/",
+            "modules/token/ffi/",
+            "modules/nft/ffi/",
+            "modules/oracle/ffi/",
+            "modules/stablecoin/ffi/",
+        ],
     },
     {
         "kind": "single",
