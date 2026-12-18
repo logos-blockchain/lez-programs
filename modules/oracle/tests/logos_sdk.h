@@ -1,105 +1,121 @@
 #pragma once
 
-#include <QByteArray>
-#include <QString>
-#include <QStringList>
-#include <QVariant>
-#include <QVariantList>
-#include <QVariantMap>
 #include <cstdint>
-#include <nlohmann/json.hpp>
+#include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
-#include "lez_core_api.h"
+#include <logos_json.h>
+#include <nlohmann/json.hpp>
 
-// Test adapter between the universal module's std-based generated API and the
-// Qt test framework's generated dependency client.
-class UniversalLezCore {
-public:
-    static std::string transportErrorSentinel() { return "__logos_test_transport_error__"; }
+#if __has_include(<logos_call_error.h>)
+#include <logos_call_error.h>
+#else
+namespace logos {
+struct CallError {
+    std::string code;
+    std::string message;
+    std::string origin;
+    bool ok() const { return code.empty(); }
+};
+}  // namespace logos
+#endif
 
-    explicit UniversalLezCore(LogosAPI* api) : qt_(api) {}
+// Test-only replacement for the generated lez_core client: the same signatures as the
+// module-lib API (std types, `logos::CallError*`, `int timeout_ms`), so a call the real
+// client would reject fails to compile here too. No wallet or sequencer is contacted.
+struct TestLezCore {
+    struct Submission {
+        std::vector<std::string> accounts;
+        std::uint64_t root;
+        std::vector<bool> signers;
+        std::vector<std::uint8_t> message;
+        std::string payer;
+        std::vector<std::string> programs;
+    };
 
-    std::string account_id_from_base58(const std::string& base58) {
-        return qt_.account_id_from_base58(QString::fromStdString(base58)).toStdString();
+    // Account id (hex) -> get_account_public's reply. Unknown ids reply "", as lez_core
+    // does for an account the sequencer doesn't know, and get_balance "0".
+    std::unordered_map<std::string, std::string> accounts;
+    // Reads that fail in transport.
+    std::set<std::string> failing_reads;
+    // Reads the wallet fails: get_account_public and get_balance both reply "".
+    std::set<std::string> unreadable;
+    std::vector<std::string> reads;
+
+    LogosList inventory = LogosList::array();
+    bool inventory_fails = false;
+
+    // base58 -> hex; account_id_to_base58 answers "b58:<hex>".
+    std::unordered_map<std::string, std::string> base58;
+
+    std::string submission_reply = R"({"success":true,"tx_hash":"test-transaction"})";
+    bool submission_fails = false;
+    std::vector<Submission> submissions;
+
+    LogosList list_accounts(logos::CallError* err = nullptr, int /*timeout_ms*/ = 0) {
+        if (inventory_fails) return fail(err), LogosList();
+        return inventory;
     }
 
-    nlohmann::json list_accounts(logos::CallError* error = nullptr) {
-        const QVariantList accounts = qt_.list_accounts(error);
-        if (accounts.size() == 1 &&
-            accounts.front().toString().toStdString() == transportErrorSentinel()) {
-            if (error != nullptr) {
-                error->code = "transport_error";
-                error->message = "simulated transport failure";
-                error->origin = "lez_core";
-            }
-            return nlohmann::json::array();
-        }
-        nlohmann::json result = nlohmann::json::array();
-        for (const QVariant& account : accounts) {
-            const QVariantMap fields = account.toMap();
-            result.push_back({
-                {"account_id", fields.value("account_id").toString().toStdString()},
-                {"is_public", fields.value("is_public").toBool()},
-            });
-        }
-        return result;
+    std::string get_account_public(const std::string& account_id_hex,
+                                   logos::CallError* err = nullptr,
+                                   int /*timeout_ms*/ = 0) {
+        reads.push_back(account_id_hex);
+        if (failing_reads.count(account_id_hex) != 0) return fail(err), std::string();
+        const auto it = accounts.find(account_id_hex);
+        return it == accounts.end() || unreadable.count(account_id_hex) != 0 ? std::string()
+                                                                             : it->second;
     }
 
-    std::string get_account_public(const std::string& account_id,
-                                   logos::CallError* error = nullptr) {
-        const std::string result =
-            qt_.get_account_public(QString::fromStdString(account_id), error).toStdString();
-        if (result == transportErrorSentinel() && error != nullptr) {
-            error->code = "transport_error";
-            error->origin = "lez_core";
-            return {};
-        }
-        return result;
+    std::string get_balance(const std::string& account_id_hex,
+                            bool /*is_public*/,
+                            logos::CallError* err = nullptr,
+                            int /*timeout_ms*/ = 0) {
+        balance_reads.push_back(account_id_hex);
+        if (failing_reads.count(account_id_hex) != 0) return fail(err), std::string();
+        return unreadable.count(account_id_hex) != 0 ? std::string() : std::string("0");
+    }
+    std::vector<std::string> balance_reads;
+
+    std::string account_id_to_base58(const std::string& account_id_hex,
+                                     logos::CallError* /*err*/ = nullptr,
+                                     int /*timeout_ms*/ = 0) {
+        return "b58:" + account_id_hex;
     }
 
-    std::string send_generic_public_transaction(const std::vector<std::string>& account_ids,
-                                                const std::vector<bool>& signing_requirements,
-                                                const std::vector<std::uint8_t>& instruction,
-                                                const std::string& program_id,
-                                                const std::string& payer_account_id,
-                                                logos::CallError* error = nullptr) {
-        QStringList qt_account_ids;
-        qt_account_ids.reserve(static_cast<qsizetype>(account_ids.size()));
-        for (const auto& account_id : account_ids) {
-            qt_account_ids.push_back(QString::fromStdString(account_id));
-        }
+    std::string account_id_from_base58(const std::string& base58_str,
+                                       logos::CallError* /*err*/ = nullptr,
+                                       int /*timeout_ms*/ = 0) {
+        const auto it = base58.find(base58_str);
+        return it == base58.end() ? std::string() : it->second;
+    }
 
-        QVariantList qt_signing_requirements;
-        qt_signing_requirements.reserve(static_cast<qsizetype>(signing_requirements.size()));
-        for (const bool required : signing_requirements) {
-            qt_signing_requirements.push_back(required);
-        }
-
-        const QByteArray qt_instruction(reinterpret_cast<const char*>(instruction.data()),
-                                        static_cast<qsizetype>(instruction.size()));
-        const std::string result =
-            qt_.send_generic_public_transaction(qt_account_ids, qt_signing_requirements,
-                                                QVariant(qt_instruction),
-                                                QString::fromStdString(program_id),
-                                                QString::fromStdString(payer_account_id), error)
-                .toStdString();
-        if (result == transportErrorSentinel() && error != nullptr) {
-            error->code = "transport_error";
-            error->message = "simulated transport failure";
-            error->origin = "lez_core";
-            return {};
-        }
-        return result;
+    std::string send_generic_public_transaction(
+        const std::vector<std::string>& account_ids,
+        uint64_t root_mention,
+        const LogosList& signing_requirements,
+        const std::vector<uint8_t>& message,
+        const std::string& payer_account_id_hex,
+        const std::vector<std::string>& actor_state_program_account_ids_hex,
+        const std::string& /*fee_params_json*/,
+        bool /*dry_run*/,
+        logos::CallError* err = nullptr,
+        int /*timeout_ms*/ = 0) {
+        if (submission_fails) return fail(err), std::string();
+        submissions.push_back({account_ids, root_mention,
+                               signing_requirements.get<std::vector<bool>>(), message,
+                               payer_account_id_hex, actor_state_program_account_ids_hex});
+        return submission_reply;
     }
 
 private:
-    LezCore qt_;
+    static void fail(logos::CallError* err) {
+        if (err != nullptr) err->code = "object_unavailable";
+    }
 };
 
 struct LogosModules {
-    explicit LogosModules(LogosAPI* api) : lez_core(api) {}
-
-    UniversalLezCore lez_core;
+    TestLezCore lez_core;
 };

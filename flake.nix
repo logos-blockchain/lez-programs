@@ -405,7 +405,7 @@
         // (if attrs ? unit-tests then { stablecoin-module-tests = attrs.unit-tests; } else { })
       ) stablecoinModulePkgs;
 
-      # Headless oracle discovery and shared transaction transport.
+      # TWAP oracle feeds: reads, planning and submission.
       oracleModuleOutputs = logos-module-builder.lib.mkLogosModule {
         src = ./modules/oracle;
         configFile = ./modules/oracle/metadata.json;

@@ -15,75 +15,58 @@ extern "C" {
 #endif // __cplusplus
 
 /**
- * Resolves the deployed program address, optional verified ImageID, and clock.
- *
  * # Safety
- * `request_json` must be null or a live NUL-terminated UTF-8 string.
+ * `request_json` must be null or point to a live NUL-terminated byte string.
  */
-char *oracle_program_info(const char *request_json);
+char *oracle_program_id(const char *request_json);
 
 /**
- * Derives TWAP source/window addresses without asserting account existence.
- *
  * # Safety
- * `request_json` must be null or a live NUL-terminated UTF-8 string.
+ * `request_json` must be null or point to a live NUL-terminated byte string.
  */
 char *oracle_feed_addresses(const char *request_json);
 
 /**
- * Plans `CreateCurrentTickAccount` for a price source.
- *
  * # Safety
- * `request_json` must be null or a live NUL-terminated UTF-8 string.
+ * `request_json` must be null or point to a live NUL-terminated byte string.
+ */
+char *oracle_feed_state(const char *request_json);
+
+/**
+ * # Safety
+ * `request_json` must be null or point to a live NUL-terminated byte string.
  */
 char *oracle_create_current_tick_account_plan(const char *request_json);
 
 /**
- * Plans `CreatePriceObservations` for a price source and window.
- *
  * # Safety
- * `request_json` must be null or a live NUL-terminated UTF-8 string.
+ * `request_json` must be null or point to a live NUL-terminated byte string.
  */
-char *oracle_create_price_observations_plan(const char *request_json);
+char *oracle_create_price_accounts_plan(const char *request_json);
 
 /**
- * Plans `CreateOraclePriceAccount` for a price source and window.
- *
  * # Safety
- * `request_json` must be null or a live NUL-terminated UTF-8 string.
- */
-char *oracle_create_oracle_price_account_plan(const char *request_json);
-
-/**
- * Plans `UpdateCurrentTick` for a price source.
- *
- * # Safety
- * `request_json` must be null or a live NUL-terminated UTF-8 string.
+ * `request_json` must be null or point to a live NUL-terminated byte string.
  */
 char *oracle_update_current_tick_plan(const char *request_json);
 
 /**
- * Plans the permissionless `RecordTick` for a price source and window.
- *
  * # Safety
- * `request_json` must be null or a live NUL-terminated UTF-8 string.
+ * `request_json` must be null or point to a live NUL-terminated byte string.
  */
 char *oracle_record_tick_plan(const char *request_json);
 
 /**
- * Plans the permissionless `PublishPrice` for a price source and window.
- *
  * # Safety
- * `request_json` must be null or a live NUL-terminated UTF-8 string.
+ * `request_json` must be null or point to a live NUL-terminated byte string.
  */
 char *oracle_publish_price_plan(const char *request_json);
 
 /**
- * Releases a string returned by this library. Null is accepted.
+ * Releases a string returned by a `oracle_*` operation.
  *
  * # Safety
- * A non-null pointer must be an unreleased allocation returned by this library.
- * Call exactly once for each allocation; do not use another allocator.
+ * `value` must be null or a pointer returned by this library that has not been freed.
  */
 void oracle_free(char *value);
 

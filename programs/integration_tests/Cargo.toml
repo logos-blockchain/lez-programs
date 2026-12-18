@@ -34,6 +34,10 @@ name = "nft_ffi"
 path = "tests/nft_ffi.rs"
 
 [[test]]
+name = "oracle_ffi"
+path = "tests/oracle_ffi.rs"
+
+[[test]]
 name = "nft_private"
 path = "tests/nft_private.rs"
 
@@ -93,6 +97,7 @@ stablecoin_ffi = { path = "../../modules/stablecoin/ffi" }
 # `MAX_GAS_EXEC`: the cap on a transaction's `gas_limit`, for the cycle measurements.
 fee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 amm_ffi = { path = "../../modules/amm/ffi" }
+oracle_ffi = { path = "../../modules/oracle/ffi" }
 serde_json = { workspace = true }
 spel-framework-core = { workspace = true }
 hex = "0.4"
