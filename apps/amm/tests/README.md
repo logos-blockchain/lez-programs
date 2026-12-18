@@ -95,8 +95,8 @@ nix build .#integration-test -L
 
 - **Wallet password.** The setup restores the test wallet with the storage password
   in `TEST_WALLET_PASSWORD`, empty by default, so its keys are stored in the clear
-  and `wallet`/`spel` never prompt. Unlock the UI's **Connect** modal with the same
-  password: empty by default. With a password set, export the same
+  and `wallet`/`spel` never prompt. **Connect** then opens it without asking; with
+  a password set, enter it in the **Unlock wallet** dialog, and export the same
   `TEST_WALLET_PASSWORD` for `faucet-swap.mjs`.
 - **Re-bootstrap.** `FORCE_BOOTSTRAP=1 apps/amm/tests/testnet/setup-amm-testnet.sh`
   re-restores the isolated `.wallet` (rewrites only that directory).
@@ -114,7 +114,12 @@ nix build .#integration-test -L
 - `add-liquidity.mjs` — the end-to-end add-liquidity UI test (adds to the A/B pool).
 - `remove-liquidity.mjs` — the end-to-end remove-liquidity UI test (removes 50% from the A/B pool).
 - `faucet-swap.mjs` — faucet-mint token A to a fresh account, refresh the UI, then swap A→B.
-- `testnet/setup-amm-testnet.sh` — isolated testnet + wallet bootstrap (TKA/TKB/TKC,
-  seeds the A/B pool only; also deploys the faucet, sets every token's mint authority
-  to the faucet PDA, and writes `testnet/faucet.json` for faucet-swap.mjs).
+- `custom-token.mjs` — pastes the unlisted token D by id and checks the app resolves and
+  persists it.
+- `testnet/setup-amm-testnet.sh` — isolated testnet + wallet bootstrap: creates TKA..TKD,
+  seeds the A/B pool only, deploys the faucet (every token's mint authority is the
+  faucet PDA) and the NFT program, and deploys the stablecoin (writing `stablecoin.json`)
+  unless `DEPLOY_STABLECOIN=0`. Writes `amm-tokens.json`, `amm-pools.json`,
+  `amm-registry.json`, `custom-tokens.json`, `faucet.json` and
+  `custom-token-manifest.json` under `testnet/`.
 - `qml/`, `cpp/` — the module's own QML/C++ unit tests.

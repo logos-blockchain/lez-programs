@@ -73,9 +73,9 @@ class AmmUiBackend
     // Re-open the existing on-disk wallet after a disconnect.
     SLOT(bool openExisting())
     SLOT(bool openExistingWithPassword(QString password))
+    SLOT(void cancelSync())
     // Close this app's wallet view (lock); does not delete the wallet and, in
     // Basecamp, does not close the wallet other apps share.
-    SLOT(void cancelSync())
     SLOT(void disconnectWallet())
     // Pick the fee payer (persisted per app). False unless it is a funded
     // public account in the open wallet.
@@ -93,7 +93,8 @@ class AmmUiBackend
     // failed pool read and an occupied pool address with those same two codes.
     SLOT(QVariantMap resolvePoolAccount(QString defAHex, QString defBHex))
     // Decodes the singleton AMM config account: `{ status:"ok", error:"", configId,
-    // ammProgramId, authority, tokenProgramId, twapOracleProgramId }` (ids base58), or
+    // ammProgramId, authority, tokenProgramId, twapOracleProgramId, swapFeeBps,
+    // protocolFeeBps }` (ids base58), or
     // `{ status:"error", error:"config_missing"|"config_unavailable"|"backend_error" }`.
     SLOT(QVariantMap configAccount())
     // Submits an UpdateConfig transferring admin authority. `request` carries
@@ -115,9 +116,9 @@ class AmmUiBackend
     // (defAHex, defBHex). amountInDecimal/minOutDecimal are decimal-string
     // u128 amounts in base units; deadlineDecimal is a decimal-string u64 unix
     // timestamp in MILLISECONDS (matches amm_core's SwapExactInput deadline —
-    // passing seconds would expire the swap immediately once deadline handling
-    // is enforced). Returns the tx hash, or an empty string on failure
-    // (no pool, no AMM program id, bad inputs, or a failed tx).
+    // passing seconds would expire the swap immediately). Returns the tx hash, or
+    // an empty string on failure (no pool, no AMM program id, bad inputs, or a
+    // failed tx).
     SLOT(QString swapExactInput(QString defAHex, QString defBHex, QString userInputHoldingHex, QString userOutputHoldingHex, QString amountInDecimal, QString minOutDecimal, QString deadlineDecimal))
     // Server-side SwapExactInput preview for (tokenInHex, tokenOutHex): reads the
     // pool and returns { status:"ok", error:"", expectedOut, minReceived,
@@ -195,25 +196,29 @@ class AmmUiBackend
     SLOT(QVariantMap addLiquidityQuote(QVariantMap request))
     // Submits a NewDefinition transaction creating the pool for the request's pair.
     // `request` carries { tokenAId, tokenBId, holdingAId, holdingBId, lpHoldingId,
-    // amountA, amountB, feeBps, deadlineMs } (ids hex or base58; amounts/deadline
-    // decimal strings). A new pool has no existing LP holding, so the caller supplies
-    // lpHoldingId — a fresh account it created via createAccountPublic(); the backend
-    // just forwards to the module and creates no wallet accounts here. Returns
+    // amountA, amountB, deadlineMs } (ids hex or base58; amounts/deadline decimal
+    // strings); the swap fee comes from the AMM config. A new pool has no existing
+    // LP holding, so the caller supplies lpHoldingId — a fresh account it created via
+    // createAccountPublic(); the backend just forwards to the module and creates no
+    // wallet accounts here. Returns
     // { status:"ok", error:"", transactionId:<hex tx hash> } on success, else
     // { status:"error", error:<code> } (wallet_unavailable, config_missing,
-    // invalid_account_id, bad_amount, bad_fee_bps_amount, invalid_fee_tier,
+    // invalid_account_id, bad_amount, same_token_pair, config_unavailable,
     // already_exists, pool_read_failed, pool_address_occupied,
     // wallet_submission_failed, backend_error).
     SLOT(QVariantMap createPool(QVariantMap request))
     // Submits an AddLiquidity transaction into the request's existing pool. `request`
     // carries { tokenAId, tokenBId, holdingAId, holdingBId, lpHoldingId, maxAmountA,
-    // maxAmountB, minLp, deadlineMs } (ids hex or base58; amounts/deadline decimal
-    // strings). minLp is the slippage floor on the LP minted; lpHoldingId is a fresh
-    // holding the caller supplies (the flow creates it) to receive the minted LP — the
-    // backend forwards and creates no wallet accounts. Returns
+    // maxAmountB, minLp, deadlineMs, initializeLpHolding } (ids hex or base58;
+    // amounts/deadline decimal strings). minLp is the slippage floor on the LP minted;
+    // lpHoldingId receives it — an existing LP holding, or a new account the flow
+    // created via createAccountPublic() with initializeLpHolding set, which the module
+    // initializes before the deposit. The backend creates no wallet accounts. Returns
     // { status:"ok", error:"", transactionId:<hex tx hash> } on success, else
     // { status:"error", error:<code> } (wallet_unavailable, config_missing,
-    // invalid_account_id, bad_amount, no_pool, wallet_submission_failed, backend_error).
+    // invalid_account_id, bad_amount, no_pool, pair_mismatch, config_unavailable,
+    // account_read_failed, lp_initialization_failed, wallet_submission_failed,
+    // backend_error).
     SLOT(QVariantMap addLiquidity(QVariantMap request))
     // Server-side remove-liquidity preview: burning `lpAmount` returns the
     // proportional share of each reserve. `request` carries { tokenAId, tokenBId,

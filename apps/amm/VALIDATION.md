@@ -16,7 +16,7 @@ Run from the repository root:
 cargo +1.94.0 test -p amm_ffi
 cargo +1.94.0 clippy -p amm_ffi --all-targets -- -D warnings
 logos_qml=$(nix build github:logos-co/logos-design-system/6176f0d7a5dfeb64a7f0f98e7ca2bf71a4804772 --no-link --print-out-paths)
-amm_qml=$(nix build ./apps/amm#packages.x86_64-linux.default --no-link --print-out-paths)
+amm_qml=$(nix build ./apps/amm#default --no-link --print-out-paths)
 qt_qml=$(nix-store --query --requisites "$amm_qml" | rg -m1 -- '-qtdeclarative-[0-9]')
 qt_svg=$(nix-store --query --requisites "$amm_qml" | rg -m1 -- '-qtsvg-[0-9]')
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_PLUGIN_PATH="$qt_svg/lib/qt-6/plugins"
@@ -32,9 +32,8 @@ affected Rust checks:
 
 ```bash
 RISC0_DEV_MODE=1 cargo +1.94.0 test -p amm_program
-cargo +1.94.0 build -p idl-gen --release
-./target/release/idl-gen programs/amm/core --message Message --state AmmState --events event > /tmp/amm-idl.json
-diff artifacts/amm-idl.json /tmp/amm-idl.json
+make idl PROGRAM=amm
+git diff --exit-code artifacts/
 ```
 
 Live wallet/sequencer validation uses the configured Network and an External
@@ -53,5 +52,5 @@ transaction ID is displayed.
 - Active Pool flow keeps the reserve ratio and previews expected LP output.
 - Create and add plans encode the IDL's `NewDefinition` and `AddLiquidity`
   messages and select the config and pool actors, respectively, as the root mention.
-- Submit re-quotes and surfaces `quote_changed` when the request no longer
-  matches the preview hash.
+- Add-liquidity submits carry the previewed `minLp` as the slippage floor. A
+  failed submit surfaces its error code and re-quotes against the current pool.

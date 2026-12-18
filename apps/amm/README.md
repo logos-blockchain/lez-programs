@@ -7,10 +7,13 @@ See the [Logos QML UI App Tutorial](https://github.com/logos-co/logos-tutorial/b
 ## Wallet / chain integration
 
 This app is a `ui_qml` module with a hand-written C++ backend
-(`src/AmmUiBackend.*`, plugin in `src/AmmUiPlugin.*`) that depends on the core
-**`lez_core`** wallet module. The backend calls the core module's
-wallet FFI through `m_logos->lez_core.*` and exposes an async QtRO
-surface (`src/AmmUiBackend.rep`) plus an account list model to the QML view.
+(`src/AmmUiBackend.*`, plugin in `src/AmmUiPlugin.*`) that depends on the
+**`amm_module`** core module and the **`lez_core`** wallet module. The backend
+calls `m_logos->amm_module.*` for AMM reads, quotes and submits, reaches the
+wallet through the shared `WalletController` and `LogosWalletProvider`
+(`apps/shared/wallet`, the app's only direct `lez_core` caller), and exposes an
+async QtRO surface (`src/AmmUiBackend.rep`) plus an account list model to the
+QML view.
 
 **Onboarding is non-invasive.** The app opens straight to the Trade screen; the
 navbar shows **Connect** or **Connected** + the account selector. **Connect**
@@ -285,8 +288,8 @@ cp apps/amm/amm-pools.json.example apps/amm/amm-pools.json   # then replace the 
 
 In local mode, an unset, unreadable or invalid `AMM_POOLS_CONFIG` yields an
 empty pool list. Entries missing `tokenA` or `tokenB` are skipped
-individually. The AMM testnet setup script writes this file for the pool(s) it
-seeds (see below).
+individually. The AMM testnet setup script writes its own copy,
+`apps/amm/tests/testnet/amm-pools.json`, for the pool(s) it seeds (see below).
 
 The **Pool** tab in the nav bar is a dropdown with two entries. *Create pool*
 opens the new-position / add-liquidity form. *View positions* lists the wallet's
@@ -304,10 +307,12 @@ wallet holds LP tokens for that pool; then it becomes *Manage position*, whose
 hover dropdown offers both *Add liquidity* and *Remove liquidity*. Removing
 opens a sheet with the usual percentage presets and a slider, previews the two
 withdrawals through `removeLiquidityQuote`, and submits through
-`removeLiquidity` with the previewed amounts as the slippage floors. Note that
-every add mints into a *fresh* LP holding, so a wallet that has added twice
-holds two LP accounts for one pool; a burn names a single account, so the sheet
-draws on the largest and says so when the position spans more than one.
+`removeLiquidity` with the previewed amounts as the slippage floors. An add
+mints into the LP holding picked under *Receive LP into* (the wallet's existing
+one by default) or into a new account, so a wallet can hold several LP accounts
+for one pool. A burn names a single account: the sheet's *Remove from* selector
+picks it, defaulting to the largest, and says so when the position spans more
+than one.
 
 Clicking a row in the Pools list opens the pool detail view, which reads the live pool through
 `resolvePoolAccount` and shows the reserve split, spot price, the instance swap fee, LP
@@ -355,8 +360,9 @@ import from `test-framework/framework.mjs` — comes from the
 It isn't vendored here; the `nix build .#test-framework` step below materializes
 it (Nix resolves it via this app's flake inputs, pinned in `flake.lock`).
 
-Run everything **from the repository root** (the `apps/amm` flake can't resolve
-`amm_client_ffi` on its own).
+Run everything **from the repository root**: the commands below use repo-relative
+paths and the root flake's `amm-ui`, `test-framework` and `integration-test`
+outputs.
 
 **Prerequisites** for the swap test to complete:
 
