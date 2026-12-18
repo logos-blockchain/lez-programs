@@ -8,7 +8,7 @@
 
 use alloy_primitives::{I256, U512};
 
-use crate::math::FIXED_POINT_ONE;
+use crate::math::{FIXED_POINT_ONE, MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS};
 
 /// Anti-windup clamp on the integral term, per spec §8: equal to
 /// [`RATE_DELTA_CLAMP`].
@@ -91,15 +91,15 @@ pub struct ControllerOutput {
 /// this function; operators tune gain *magnitude*, while the stabilizing
 /// direction is embedded here.
 ///
-/// `milliseconds_elapsed` is the window since the last update. Callers pass the
-/// same value they clamped to [`crate::math::MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS`]
-/// when projecting `current_redemption_price`, which also bounds the integral
-/// term's growth per tick.
+/// `milliseconds_elapsed` is the window since the last update. It is clamped to
+/// [`MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS`], the same window the redemption
+/// price projection compounds over, so the integral term accrues no further than
+/// the price drifted.
 ///
 /// # Panics
 /// Only on internal arithmetic overflow of the 256-bit intermediates, which the
-/// §8 gain bounds and the elapsed-window clamp make unreachable in practice. If
-/// it ever fires, a bound has regressed.
+/// §8 gain bounds and the window clamp make unreachable. If it ever fires, a
+/// bound has regressed.
 #[must_use]
 pub fn run_controller_tick(
     current_redemption_price: u128,
@@ -123,7 +123,8 @@ pub fn run_controller_tick(
         .expect("controller: proportional term overflows I256")
         / fixed_point_one;
 
-    // integral_delta = Ki × error × Δt / FIXED_POINT_ONE
+    // integral_delta = Ki × error × min(Δt, window) / FIXED_POINT_ONE
+    let milliseconds_elapsed = milliseconds_elapsed.min(MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS);
     let integral_delta = I256::try_from(controller_integral_gain)
         .expect("integral gain fits I256")
         .checked_mul(error)
@@ -559,16 +560,41 @@ mod tests {
     }
 
     #[test]
+    fn integral_accrues_no_further_than_the_compounding_window() {
+        let window = MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS;
+        // A one-unit error at gain 10^-6 stays well inside INTEGRAL_CLAMP over a full window.
+        let tick = |elapsed| {
+            run_controller_tick(
+                FIXED_POINT_ONE + 1,
+                FIXED_POINT_ONE,
+                0,
+                0,
+                1_000_000_000_000_000_000_000,
+                elapsed,
+            )
+        };
+        let at_window = tick(window);
+        assert!(at_window.controller_integral_term > 0);
+        assert!(at_window.controller_integral_term < INTEGRAL_CLAMP);
+        assert_eq!(
+            at_window.controller_integral_term,
+            i128::from(window / 1_000_000)
+        );
+        assert_eq!(tick(window * 2), at_window);
+        assert_eq!(tick(u64::MAX), at_window);
+    }
+
+    #[test]
     fn extreme_inputs_do_not_overflow() {
-        // Worst case the §8 bounds and the §5.3 elapsed-window clamp permit:
-        // max gains, an enormous price error, and a full compounding window.
+        // Worst case the §8 bounds permit: max gains, the largest price error,
+        // and an elapsed time far past the window.
         let output = run_controller_tick(
             MAXIMUM_REDEMPTION_PRICE - 1,
             0,
             INTEGRAL_CLAMP,
-            (FIXED_POINT_ONE as i128) * 1_000,
-            FIXED_POINT_ONE as i128,
-            crate::math::MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS,
+            crate::protocol_parameters::MAXIMUM_CONTROLLER_PROPORTIONAL_GAIN,
+            crate::protocol_parameters::MAXIMUM_CONTROLLER_INTEGRAL_GAIN,
+            u64::MAX,
         );
         assert_eq!(output.controller_integral_term, INTEGRAL_CLAMP);
         assert_eq!(
