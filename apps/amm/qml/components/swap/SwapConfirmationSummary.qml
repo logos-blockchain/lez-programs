@@ -1,6 +1,9 @@
 import QtQuick
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Controls
+
 ColumnLayout {
     id: root
 
@@ -13,28 +16,28 @@ ColumnLayout {
     // accordingly.
     readonly property bool isExactOut: (root.snapshot.swapMode || "") === "swap-exact-output"
 
-    spacing: 10
+    spacing: Theme.spacing.medium
 
     Rectangle {
         Layout.fillWidth: true
         color: root.theme.colors.inputBg
-        radius: 8
-        implicitHeight: payColumn.implicitHeight + 24
+        radius: Theme.spacing.radiusLarge
+        implicitHeight: payColumn.implicitHeight + 2 * Theme.spacing.medium
 
         ColumnLayout {
             id: payColumn
             anchors.fill: parent
-            anchors.margins: 12
-            spacing: 4
+            anchors.margins: Theme.spacing.medium
+            spacing: Theme.spacing.tiny
 
-            Text {
+            LogosText {
                 Layout.fillWidth: true
                 text: root.isExactOut ? qsTr("You pay at most") : qsTr("You pay")
                 color: root.theme.colors.textSecondary
-                font.pixelSize: 12
+                font.pixelSize: Theme.typography.secondaryText
             }
 
-            Text {
+            LogosText {
                 objectName: "swapConfirmedPay"
                 Layout.fillWidth: true
                 text: qsTr("%1 %2")
@@ -42,30 +45,30 @@ ColumnLayout {
                     .arg(root.snapshot.sellToken || qsTr("Token"))
                 textFormat: Text.PlainText
                 color: root.theme.colors.textPrimary
-                font.bold: true
-                font.pixelSize: 18
+                font.weight: Theme.typography.weightBold
+                font.pixelSize: Theme.typography.subtitleText
                 wrapMode: Text.WrapAnywhere
             }
 
-            Text {
+            LogosText {
                 objectName: "swapConfirmedSellDefinition"
                 Layout.fillWidth: true
                 text: qsTr("Token definition: %1").arg(root.intent.sellDefinitionId || "")
                 textFormat: Text.PlainText
                 color: root.theme.colors.textPrimary
-                font.family: "monospace"
-                font.pixelSize: 12
+                font.family: Theme.typography.mono
+                font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.WrapAnywhere
             }
 
-            Text {
+            LogosText {
                 objectName: "swapConfirmedSellHolding"
                 Layout.fillWidth: true
                 text: qsTr("From account: %1").arg(root.intent.sellHoldingId || "")
                 textFormat: Text.PlainText
                 color: root.theme.colors.textSecondary
-                font.family: "monospace"
-                font.pixelSize: 12
+                font.family: Theme.typography.mono
+                font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.WrapAnywhere
             }
         }
@@ -74,23 +77,23 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         color: root.theme.colors.inputBg
-        radius: 8
-        implicitHeight: receiveColumn.implicitHeight + 24
+        radius: Theme.spacing.radiusLarge
+        implicitHeight: receiveColumn.implicitHeight + 2 * Theme.spacing.medium
 
         ColumnLayout {
             id: receiveColumn
             anchors.fill: parent
-            anchors.margins: 12
-            spacing: 4
+            anchors.margins: Theme.spacing.medium
+            spacing: Theme.spacing.tiny
 
-            Text {
+            LogosText {
                 Layout.fillWidth: true
                 text: root.isExactOut ? qsTr("You receive exactly") : qsTr("You receive at least")
                 color: root.theme.colors.textSecondary
-                font.pixelSize: 12
+                font.pixelSize: Theme.typography.secondaryText
             }
 
-            Text {
+            LogosText {
                 objectName: "swapConfirmedReceive"
                 Layout.fillWidth: true
                 text: qsTr("%1 %2")
@@ -98,41 +101,39 @@ ColumnLayout {
                     .arg(root.snapshot.buyToken || qsTr("Token"))
                 textFormat: Text.PlainText
                 color: root.theme.colors.textPrimary
-                font.bold: true
-                font.pixelSize: 18
+                font.weight: Theme.typography.weightBold
+                font.pixelSize: Theme.typography.subtitleText
                 wrapMode: Text.WrapAnywhere
             }
 
-            Text {
+            LogosText {
                 objectName: "swapConfirmedBuyDefinition"
                 Layout.fillWidth: true
                 text: qsTr("Token definition: %1").arg(root.intent.buyDefinitionId || "")
                 textFormat: Text.PlainText
                 color: root.theme.colors.textPrimary
-                font.family: "monospace"
-                font.pixelSize: 12
+                font.family: Theme.typography.mono
+                font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.WrapAnywhere
             }
 
-            Text {
+            LogosText {
                 objectName: "swapConfirmedBuyHolding"
                 Layout.fillWidth: true
                 text: qsTr("To account: %1").arg(root.intent.buyHoldingId || "")
                 textFormat: Text.PlainText
                 color: root.theme.colors.textSecondary
-                font.family: "monospace"
-                font.pixelSize: 12
+                font.family: Theme.typography.mono
+                font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.WrapAnywhere
             }
         }
     }
 
-    Text {
+    LogosNotice {
         Layout.fillWidth: true
-        text: qsTr("Symbols are registry labels. Verify the token definition IDs.")
-        color: root.theme.colors.textSecondary
-        font.pixelSize: 12
-        wrapMode: Text.WordWrap
+        severity: LogosNotice.Warning
+        message: qsTr("Symbols are registry labels. Verify the token definition IDs.")
     }
 
     SwapSummary {

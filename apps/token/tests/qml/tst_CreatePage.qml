@@ -92,6 +92,14 @@ Item {
         }
     }
 
+    Component {
+        id: spyComponent
+
+        SignalSpy {
+            signalName: "requestInspect"
+        }
+    }
+
     TestCase {
         name: "CreatePage"
         when: windowShown
@@ -116,6 +124,27 @@ Item {
             verify(prepareButton, "Object exists")
             tryCompare(prepareButton, "enabled", true)
             return { backend, runtime, store, page, prepareButton }
+        }
+
+        // A screen reader names the text box that takes focus, not only its wrapper.
+        function test_fieldsNameTheTextBoxThatTakesFocus() {
+            const page = createFixture().page
+            const names = {
+                "tokenNameField": "Token definition name",
+                "tokenSupplyField": page.supplyLabel,
+                "tokenExternalAuthorityField": "External mint authority account ID",
+                "tokenMetadataUriField": "Metadata URI",
+                "tokenCreatorsField": "Metadata creators string",
+                "tokenDefinitionTargetField": "Definition target account ID",
+                "tokenHoldingTargetField": "Initial fungible holding target account ID"
+            }
+            for (const objectName in names) {
+                const field = findChild(page, objectName)
+                verify(field, objectName)
+                compare(field.textInput.Accessible.name, names[objectName], objectName)
+            }
+            const supply = findChild(page, "tokenSupplyField")
+            verify(supply.textInput.Accessible.description.indexOf("Raw u128 value") === 0)
         }
 
         function test_rapidActivationsCreateOneSubmission() {
@@ -156,6 +185,23 @@ Item {
             tryCompare(fixture.page, "prepared", true)
             compare(fixture.store.drafts.length, 1)
             compare(fixture.store.drafts[0].id, originalDefinitionId)
+        }
+
+        // Open in Inspect names the definition the submission created.
+        function test_openInInspectNamesTheSubmittedDefinition() {
+            const fixture = createFixture()
+            const definitionId = findChild(fixture.page, "tokenDefinitionTargetField").text
+            mouseClick(fixture.prepareButton)
+            fixture.runtime.finishSuccess()
+            tryCompare(fixture.page, "prepared", true)
+
+            const inspect = findChild(fixture.page, "tokenInspectButton")
+            tryCompare(inspect, "visible", true)
+            const spy = createTemporaryObject(spyComponent, root, { target: fixture.page })
+            inspect.clicked()
+            compare(spy.count, 1)
+            compare(spy.signalArguments[0][0], definitionId)
+            compare(spy.signalArguments[0][1], "fungible")
         }
 
         function test_failureClearsLockForRetry() {
@@ -243,7 +289,7 @@ Item {
 
             supply.text = "0"
             verify(!page.validSupply)
-            verify(findChild(page, "tokenSupplyHint").text.indexOf("at least 1") !== -1)
+            verify(findChild(page, "tokenSupplyFormField").error.indexOf("at least 1") !== -1)
             tryCompare(fixture.prepareButton, "enabled", false)
             supply.text = "1"
             verify(page.canContinue)
@@ -251,7 +297,7 @@ Item {
             name.text = ""
             verify(!page.canContinue)
             verify(!page.validName)
-            verify(findChild(page, "tokenNameHint").text.indexOf("1 to 64 bytes") !== -1)
+            verify(findChild(page, "tokenNameFormField").error.indexOf("1 to 64 bytes") !== -1)
             name.text = "x".repeat(64)
             verify(page.canContinue)
             name.text = "é".repeat(33)  // 66 bytes in 33 characters

@@ -9,6 +9,9 @@ TestCase {
     id: testCase
 
     name: "TokenAmountInput"
+    // A phone's window: the picker opens over all of it.
+    width: 390
+    height: 700
     readonly property string enabledId: "22222222222222222222222222222222"
     readonly property string disabledId: "33333333333333333333333333333333"
 
@@ -150,7 +153,7 @@ TestCase {
         verify(input)
 
         input.popup.open()
-        tryCompare(input.popup, "visible", true)
+        tryCompare(input.popup, "opened", true)
         var tokenList = findChild(input, "tokenList")
         verify(tokenList)
         tryCompare(tokenList, "count", 2)
@@ -180,7 +183,7 @@ TestCase {
         selectedSpy.clear()
 
         input.popup.open()
-        tryCompare(input.popup, "visible", true)
+        tryCompare(input.popup, "opened", true)
         var tokenList = findChild(input, "tokenList")
         verify(tokenList)
         tryVerify(function() { return tokenList.itemAtIndex(1) !== null })
@@ -202,7 +205,7 @@ TestCase {
         verify(input)
 
         input.popup.open()
-        tryCompare(input.popup, "visible", true)
+        tryCompare(input.popup, "opened", true)
         var tokenList = findChild(input, "tokenList")
         verify(tokenList)
         tryVerify(function() { return tokenList.itemAtIndex(0) !== null })
@@ -231,11 +234,12 @@ TestCase {
         })
         verify(input)
         input.popup.open()
-        tryCompare(input.popup, "visible", true)
+        tryCompare(input.popup, "opened", true)
         var editor = findChild(input, "tokenSearchField")
         verify(editor)
 
-        tryCompare(editor, "activeFocus", true)
+        // A design-system search bar: its input takes the focus.
+        tryCompare(editor.textInput, "activeFocus", true)
         keyClick(Qt.Key_E)
         keyClick(Qt.Key_N)
         keyClick(Qt.Key_A)
@@ -260,7 +264,7 @@ TestCase {
 
         button.click()
 
-        tryCompare(input.popup, "visible", true)
+        tryCompare(input.popup, "opened", true)
         verify(findChild(input, "tokenSearchField"))
         verify(findChild(input, "tokenList"))
     }
@@ -276,5 +280,37 @@ TestCase {
 
         compare(enteredSpy.count, 1)
         compare(enteredSpy.signalArguments[0][0], unlistedId)
+    }
+
+    // Where the text is painted inside a Text, from its alignment.
+    function paintedLeft(text) {
+        const left = text.mapToItem(null, 0, 0).x
+        if (text.effectiveHorizontalAlignment === Text.AlignRight)
+            return left + text.width - text.contentWidth
+        if (text.effectiveHorizontalAlignment === Text.AlignHCenter)
+            return left + (text.width - text.contentWidth) / 2
+        return left
+    }
+
+    // Beside the amount, the balance ends where the button does; under it,
+    // it starts where the button does, not mid-card.
+    function test_balanceFollowsTheTokenButton_data() {
+        return [ { tag: "beside", width: 600 }, { tag: "under", width: 260 } ]
+    }
+    function test_balanceFollowsTheTokenButton(data) {
+        failOnWarning(/Binding loop/)
+        // Under the window, not the TestCase: a TestCase is invisible, and
+        // layouts leave invisible items where they are.
+        const input = createTemporaryObject(inputComponent, testCase.parent, { width: data.width, balance: "0", visible: true })
+        verify(input)
+        waitForRendering(input)
+        const button = findChild(input, "tokenSelectButton")
+        const balance = findChild(input, "tokenBalance")
+        verify(button && balance)
+        const buttonLeft = button.mapToItem(null, 0, 0).x
+        if (data.tag === "beside")
+            fuzzyCompare(paintedLeft(balance) + balance.contentWidth, buttonLeft + button.width, 1)
+        else
+            fuzzyCompare(paintedLeft(balance), buttonLeft, 1)
     }
 }

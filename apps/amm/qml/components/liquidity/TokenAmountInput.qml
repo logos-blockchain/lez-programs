@@ -58,7 +58,8 @@ AmmTokenAmountSurface {
     supportingActionText: root.showMaxButton ? qsTr("MAX") : ""
     accessory: tokenActions
     accessoryWidth: width < 360 ? 132 : 180
-    accessoryHeight: root.balance.length > 0 ? 58 : 40
+    // As tall as the balance and the token button.
+    accessoryHeight: -1
 
     onAmountEdited: function(value) {
         root.pendingValue = value
@@ -133,6 +134,7 @@ AmmTokenAmountSurface {
             tokenLetter: root.tokenLetter(root.tokenData)
             tokenText: root.tokenText(root.tokenData)
             balance: root.balance
+            stacked: root.stacked
             accessibleName: qsTr("Select %1").arg(root.label)
             onClicked: tokenModal.open()
         }

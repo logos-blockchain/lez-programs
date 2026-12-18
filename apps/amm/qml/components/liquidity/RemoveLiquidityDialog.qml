@@ -2,6 +2,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import Logos.Theme
+import Logos.Controls
+import Logos.Layouts
+
 import Logos.Wallet
 
 import "AmountMath.js" as AmountMath
@@ -12,7 +16,7 @@ import "AmountMath.js" as AmountMath
 //
 // The caller supplies the position (lpBalance + the holdings involved); this
 // component owns only the amount selection and the backend round-trips.
-Popup {
+LogosDialog {
     id: root
 
     required property var theme
@@ -141,7 +145,8 @@ Popup {
 
     function requestQuote() {
         root.quoteReady = false
-        if (!root.opened)
+        // Not `opened`: on a phone the sheet is still sliding in.
+        if (!root.visible)
             return
         quoteDebounce.restart()
     }
@@ -271,52 +276,55 @@ Popup {
     }
 
     objectName: "removeLiquidityDialog"
-    modal: true
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(420, (parent ? parent.width : 420) - 32)
-    padding: 20
+    parent: Overlay.overlay
+    title: qsTr("Remove liquidity")
+    preferredWidth: 420
+    // Nothing closes it while the withdrawal runs.
     closePolicy: root.submitting ? Popup.NoAutoClose
                                  : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
 
-    background: Rectangle {
-        radius: 20
-        color: root.theme.colors.cardBg
-        border.color: root.theme.colors.border
-        border.width: 1
-    }
+    // The slider has the focus: Enter must not remove anything.
+    onOpened: percentSlider.forceActiveFocus()
 
-    Overlay.modal: Rectangle {
-        color: "#B0000000"
-    }
-
-    contentItem: ColumnLayout {
-        spacing: 18
-
-        Text {
-            Layout.fillWidth: true
-            text: qsTr("Remove liquidity")
-            color: root.theme.colors.textPrimary
-            font.pixelSize: 20
-            font.weight: Font.Bold
-            elide: Text.ElideRight
+    leftActions: [
+        AmmSecondaryButton {
+            objectName: "removeCancelButton"
+            theme: root.theme
+            text: qsTr("Cancel")
+            enabled: !root.submitting
+            onClicked: root.close()
         }
+    ]
+
+    rightActions: [
+        AmmPrimaryButton {
+            objectName: "removeConfirmButton"
+            theme: root.theme
+            text: root.submitting ? qsTr("Removing…") : qsTr("Remove")
+            enabled: root.canSubmit
+            onClicked: root.submit()
+        }
+    ]
+
+    body: ColumnLayout {
+        spacing: Theme.spacing.xlarge
 
         // ── Amount picker ────────────────────────────────────────────────────
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: Theme.spacing.medium
 
-            Text {
+            LogosText {
                 objectName: "removePercentLabel"
                 Layout.fillWidth: true
                 text: qsTr("%1%").arg(root.percent)
                 color: root.theme.colors.textPrimary
-                font.pixelSize: 34
-                font.weight: Font.Bold
+                font.pixelSize: Theme.typography.pageTitleText
+                font.weight: Theme.typography.weightBold
                 horizontalAlignment: Text.AlignHCenter
             }
 
-            Slider {
+            LogosSlider {
                 id: percentSlider
 
                 objectName: "removePercentSlider"
@@ -330,12 +338,12 @@ Popup {
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: Theme.spacing.small
 
                 Repeater {
                     model: [25, 50, 75, 100]
 
-                    delegate: Rectangle {
+                    delegate: LogosButton {
                         id: preset
 
                         required property int modelData
@@ -344,33 +352,13 @@ Popup {
 
                         objectName: "removePreset%1".arg(preset.modelData)
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 34
-                        radius: 8
-                        color: preset.current ? root.theme.colors.selection
-                                              : root.theme.colors.inputBg
-                        border.color: preset.current ? root.theme.colors.ctaBg
-                                                     : root.theme.colors.borderStrong
-                        border.width: 1
-
-                        Accessible.role: Accessible.Button
-                        Accessible.name: presetLabel.text
-
-                        Text {
-                            id: presetLabel
-
-                            anchors.centerIn: parent
-                            text: preset.modelData === 100
-                                  ? qsTr("Max") : qsTr("%1%").arg(preset.modelData)
-                            color: root.theme.colors.textPrimary
-                            font.pixelSize: 13
-                            font.weight: preset.current ? Font.DemiBold : Font.Normal
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.percent = preset.modelData
-                        }
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: 1
+                        compact: true
+                        variant: preset.current ? LogosButton.Variant.Primary : LogosButton.Variant.Secondary
+                        text: preset.modelData === 100
+                              ? qsTr("Max") : qsTr("%1%").arg(preset.modelData)
+                        onClicked: root.percent = preset.modelData
                     }
                 }
             }
@@ -378,21 +366,21 @@ Popup {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.preferredHeight: Theme.size.borderWidth
             color: root.theme.colors.divider
         }
 
         // ── Preview ──────────────────────────────────────────────────────────
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: Theme.spacing.medium
 
-            Text {
+            LogosText {
                 Layout.fillWidth: true
                 text: qsTr("You receive")
                 color: root.theme.colors.textSecondary
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
+                font.pixelSize: Theme.typography.secondaryText
+                font.weight: Theme.typography.weightBold
             }
 
             AmountLine {
@@ -407,18 +395,18 @@ Popup {
                 amount: root.quoteReady ? root.amountText(root.amountB) : qsTr("—")
             }
 
-            Text {
+            LogosText {
                 Layout.fillWidth: true
                 visible: root.quoteReady
                 text: qsTr("At least %1 %2 and %3 %4 after slippage.")
                       .arg(root.amountText(root.minimumAmountA)).arg(root.symbolA)
                       .arg(root.amountText(root.minimumAmountB)).arg(root.symbolB)
                 color: root.theme.colors.textPlaceholder
-                font.pixelSize: 11
+                font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.Wrap
             }
 
-            Text {
+            LogosText {
                 objectName: "removeSplitPositionNote"
                 Layout.fillWidth: true
                 visible: root.positionIsSplit
@@ -426,11 +414,11 @@ Popup {
                       .arg(root.amountText(root.lpBalance))
                       .arg(root.amountText(root.lpBalanceTotal))
                 color: root.theme.colors.textPlaceholder
-                font.pixelSize: 11
+                font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.Wrap
             }
 
-            Text {
+            LogosText {
                 objectName: "removeDialogStatus"
                 Layout.fillWidth: true
                 visible: text.length > 0
@@ -439,7 +427,7 @@ Popup {
                       : root.quoteLoading ? qsTr("Loading preview…") : ""
                 color: root.submitError.length > 0 || root.quoteError.length > 0
                        ? root.theme.colors.error : root.theme.colors.textSecondary
-                font.pixelSize: 12
+                font.pixelSize: Theme.typography.secondaryText
                 wrapMode: Text.Wrap
             }
         }
@@ -448,23 +436,14 @@ Popup {
         // A withdrawal draws on one LP account. When the position spans several
         // (each add minted a fresh one), pick which to draw down; the percentage
         // and the preview above track the selected account's balance.
-        RowLayout {
+        LogosFormField {
             Layout.fillWidth: true
-            spacing: 10
-
-            Text {
-                Layout.fillWidth: true
-                text: qsTr("Remove from")
-                color: root.theme.colors.textSecondary
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
-            }
+            label: qsTr("Remove from")
 
             ProgramAccountSelector {
                 id: lpSourceSelector
 
                 objectName: "lpSourceSelector"
-                Layout.preferredWidth: Math.round(parent.width * 0.55)
                 sourceModel: root.lpHoldings
                 accountType: "TokenHolding"
                 selectionMode: ProgramAccountSelector.Input
@@ -491,60 +470,31 @@ Popup {
                 Component.onCompleted: root.primeLpSelector()
             }
         }
-
-        // ── Actions ──────────────────────────────────────────────────────────
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 12
-
-            AmmSecondaryButton {
-                objectName: "removeCancelButton"
-                theme: root.theme
-                text: qsTr("Cancel")
-                enabled: !root.submitting
-                Layout.fillWidth: true
-                onClicked: root.close()
-            }
-
-            AmmPrimaryButton {
-                objectName: "removeConfirmButton"
-                theme: root.theme
-                text: root.submitting ? qsTr("Removing…") : qsTr("Remove")
-                enabled: root.canSubmit
-                implicitHeight: 44
-                Layout.fillWidth: true
-                onClicked: root.submit()
-            }
-        }
     }
 
-    component AmountLine: RowLayout {
+    component AmountLine: LogosItemLayout {
         id: line
 
         property string symbol: ""
         property string amount: ""
 
         Layout.fillWidth: true
-        spacing: 10
+        spacing: Theme.spacing.medium
 
-        Text {
+        LogosText {
             text: line.symbol
             color: root.theme.colors.textSecondary
-            font.pixelSize: 14
             elide: Text.ElideRight
-            Layout.fillWidth: true
-            Layout.preferredWidth: implicitWidth
         }
 
-        Text {
-            text: line.amount
-            color: root.theme.colors.textPrimary
-            font.pixelSize: 14
-            font.weight: Font.Medium
-            horizontalAlignment: Text.AlignRight
-            elide: Text.ElideRight
+        meta: LogosText {
             Layout.fillWidth: true
             Layout.preferredWidth: implicitWidth
+            text: line.amount
+            color: root.theme.colors.textPrimary
+            font.weight: Theme.typography.weightMedium
+            horizontalAlignment: Text.AlignRight
+            wrapMode: Text.WrapAnywhere
         }
     }
 }

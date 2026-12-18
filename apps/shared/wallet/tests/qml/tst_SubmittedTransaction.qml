@@ -34,7 +34,7 @@ Item {
             const copyButton = findChild(result, "copySubmittedTransactionButton")
             verify(copyButton, "Copy button exists")
             mouseClick(copyButton)
-            verify(copyButton.copied)
+            verify(copyButton.recentlyCopied)
 
             result.transactionId = "0OIl"
             verify(!result.base58Shape)

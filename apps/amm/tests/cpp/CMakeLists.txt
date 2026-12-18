@@ -30,6 +30,9 @@ endfunction()
 amm_registry_test(amm_registry_loader RegistryLoaderTest.cpp)
 amm_registry_test(amm_registry_status RegistryStatusTest.cpp)
 
+amm_registry_test(amm_legacy_data LegacyDataTest.cpp)
+target_sources(amm_legacy_data_test PRIVATE ../../src/LegacyData.cpp ../../src/LegacyData.h)
+
 set(wallet_source_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../shared/wallet")
 qt_add_executable(amm_wallet_polling_test
     WalletPollingTest.cpp

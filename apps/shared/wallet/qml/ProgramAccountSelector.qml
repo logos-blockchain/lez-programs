@@ -1,7 +1,9 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls.Basic
+
+import Logos.Theme
+import Logos.Controls
 
 Item {
     id: root
@@ -23,12 +25,12 @@ Item {
     property string placeholderText: qsTr("Select account")
     property string criteriaPendingText: qsTr("Select token first")
     property string accessibleName: qsTr("Program account")
-    property color backgroundColor: "#27272a"
-    property color hoverColor: "#3f3f46"
-    property color textColor: "#f4f4f5"
-    property color secondaryTextColor: "#a1a1aa"
-    property color borderColor: "#52525b"
-    property color focusColor: "#f26a21"
+    property color backgroundColor: Theme.palette.backgroundTertiary
+    property color hoverColor: Theme.palette.border
+    property color textColor: Theme.palette.text
+    property color secondaryTextColor: Theme.palette.textSecondary
+    property color borderColor: Theme.palette.borderStrong
+    property color focusColor: Theme.palette.primary
     // Show the combo even when only one account matches. By default a single match
     // auto-selects and hides (no choice to make); consumers that want the chosen
     // holding always visible set this true.
@@ -66,7 +68,8 @@ Item {
     signal selectionChanged(string accountId, bool createNew)
 
     implicitWidth: 220
-    implicitHeight: root.showCombo ? 34 : root.showEmptyInput ? 20 : 0
+    implicitHeight: root.showCombo ? accountCombo.implicitHeight
+                  : root.showEmptyInput ? emptyInputLabel.implicitHeight : 0
     visible: implicitHeight > 0
 
     Instantiator {
@@ -111,119 +114,40 @@ Item {
     onSelectionModeChanged: Qt.callLater(root.reconcileSelection)
     Component.onCompleted: Qt.callLater(root.reconcileSelection)
 
-    Text {
+    LogosText {
+        id: emptyInputLabel
+
         anchors.fill: parent
         visible: root.showEmptyInput
         text: root.emptyInputText
         color: root.secondaryTextColor
-        font.pixelSize: 11
+        font.pixelSize: Theme.typography.secondaryText
         verticalAlignment: Text.AlignVCenter
         horizontalAlignment: root.textAlignment
         Accessible.role: Accessible.StaticText
         Accessible.name: text
     }
 
-    ComboBox {
+    // The design system's combo box: its list is as wide as its widest entry
+    // (never past the window), and a sheet across the bottom on a phone.
+    LogosComboBox {
         id: accountCombo
 
         objectName: "programAccountComboBox"
         anchors.fill: parent
         visible: root.showCombo
         enabled: root.enabled && root.criteriaReady && root.choices.length > 0
-        model: root.choices
+        textRole: "label"
+        model: root.choices.map(function(choice) { return { "label": root.labelFor(choice) } })
         currentIndex: root.choiceIndex()
         displayText: root.displayLabel()
-        leftPadding: 10
-        rightPadding: 28
-        topPadding: 0
-        bottomPadding: 0
-        hoverEnabled: true
+        textColor: root.textColor
         activeFocusOnTab: true
-        focusPolicy: Qt.StrongFocus
         Accessible.name: root.accessibleName
 
-        contentItem: Text {
-            leftPadding: accountCombo.leftPadding
-            rightPadding: accountCombo.rightPadding
-            text: accountCombo.displayText
-            color: accountCombo.enabled ? root.textColor : root.secondaryTextColor
-            font.pixelSize: 11
-            verticalAlignment: Text.AlignVCenter
-            horizontalAlignment: root.textAlignment
-            elide: Text.ElideMiddle
-        }
-
-        indicator: Text {
-            x: accountCombo.width - width - 10
-            y: Math.round((accountCombo.height - height) / 2)
-            text: "\u25BE"
-            color: accountCombo.enabled ? root.secondaryTextColor : root.borderColor
-            font.pixelSize: 10
-        }
-
-        background: Rectangle {
-            radius: 7
-            color: !accountCombo.enabled
-                   ? root.backgroundColor
-                   : accountCombo.down || accountCombo.hovered
-                     ? root.hoverColor : root.backgroundColor
-            border.color: accountCombo.activeFocus ? root.focusColor : root.borderColor
-            border.width: 1
-        }
-
-        delegate: ItemDelegate {
-            id: optionDelegate
-
-            required property int index
-            required property var modelData
-
-            width: ListView.view ? ListView.view.width : accountCombo.width
-            height: 34
-            hoverEnabled: true
-            highlighted: accountCombo.highlightedIndex === optionDelegate.index
-
-            contentItem: Text {
-                leftPadding: 8
-                rightPadding: 8
-                text: root.labelFor(optionDelegate.modelData)
-                color: root.textColor
-                font.pixelSize: 11
-                verticalAlignment: Text.AlignVCenter
-                horizontalAlignment: root.textAlignment
-                elide: Text.ElideMiddle
-            }
-
-            background: Rectangle {
-                radius: 5
-                color: optionDelegate.highlighted || optionDelegate.hovered
-                       ? root.hoverColor : "transparent"
-            }
-        }
-
-        popup: Popup {
-            y: accountCombo.height + 4
-            width: accountCombo.width
-            implicitHeight: Math.min(contentItem.implicitHeight + topPadding + bottomPadding,
-                                     204)
-            padding: 4
-            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-            contentItem: ListView {
-                clip: true
-                implicitHeight: contentHeight
-                model: accountCombo.delegateModel
-                currentIndex: accountCombo.highlightedIndex
-                highlightMoveDuration: 0
-                ScrollIndicator.vertical: ScrollIndicator { }
-            }
-
-            background: Rectangle {
-                radius: 7
-                color: root.backgroundColor
-                border.color: root.borderColor
-                border.width: 1
-            }
-        }
+        // Ids are cut in the middle, so the balance after them stays.
+        Binding { target: accountCombo.contentLabel; property: "elide"; value: Text.ElideMiddle }
+        Binding { target: accountCombo.contentLabel; property: "horizontalAlignment"; value: root.textAlignment }
 
         onActivated: function(index) {
             const choice = root.choices[index]
