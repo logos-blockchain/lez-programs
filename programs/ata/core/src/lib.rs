@@ -1,6 +1,6 @@
 //! Associated holdings for fungible tokens and NFTs on LEZ's actor interface.
 //!
-//! Public PDA derivation is unchanged. Use deployed program account ids, not image ids.
+//! Use deployed program account ids, not image ids.
 //! Message tags are append-only within this protocol.
 
 use lee_core::account::AccountId;
@@ -10,7 +10,7 @@ mod message;
 pub use message::*;
 
 pub fn compute_ata_seed(
-    token_program_id: AccountId,
+    asset_program_id: AccountId,
     owner_id: AccountId,
     definition_id: AccountId,
 ) -> PdaSeed {
@@ -18,7 +18,7 @@ pub fn compute_ata_seed(
     let mut bytes = [0u8; 96];
     let (program_id_bytes, rest) = bytes.split_at_mut(32);
     let (owner_bytes, definition_bytes) = rest.split_at_mut(32);
-    program_id_bytes.copy_from_slice(&token_program_id.to_bytes());
+    program_id_bytes.copy_from_slice(&asset_program_id.to_bytes());
     owner_bytes.copy_from_slice(&owner_id.to_bytes());
     definition_bytes.copy_from_slice(&definition_id.to_bytes());
     PdaSeed::new(

@@ -9,9 +9,8 @@ The NFT program is separate from the fungible token program (`programs/token`,
 holdings that must be initialized before they receive, and the same `spel` workflow. This
 runbook repeats what you need and points to the token runbook for the general parts.
 
-**Verified against:** the NFT program on `refactor/lez-v0.4.x`, LEZ's actor model
-(`v0.4.0-rc3`), and the `spel` CLI from spel's `refactor/lez-v0.4.x`
-(`c90ca0b`), on a local sequencer. `scripts/e2e-token-nft.sh` runs the main flows.
+Targets LEZ v0.4.1 and `spel` v0.8.1. The `nft` e2e suite (`e2e/suites/nft.sh`, run by
+`e2e/run.sh`; see [`e2e/README.md`](../../e2e/README.md)) runs the main flows.
 
 > **A program is its address.** Every deploy gets a new address, and it is a different
 > program: NFT state lives on an account per program, so definitions and holdings created
@@ -80,6 +79,7 @@ The program has no configuration and no admin. Create one wallet account per rol
 wallet account new public --label art      # the definition
 wallet account new public --label alice    # the master
 wallet account new public --label bob
+wallet account new public --label carol
 wallet account new public --label dave
 ```
 
@@ -106,9 +106,10 @@ An NFT actor's state is one of:
 | `Copy` | `definition_id`, `owned` |
 
 A holding **holds nothing** when it is a `Copy` with `owned: false` or a `Master` with
-`print_balance: 0`. `initialize-holding` writes `Copy { owned: false }`; a transfer or burn
-leaves the sender's holding in that state. Every credit (print or transfer) needs a holding of
-the same definition that holds nothing, and fills it with what arrives: a copy or the master.
+`print_balance: 0`. `initialize-holding` writes `Copy { owned: false }`; a transfer, a copy's
+burn, or a master burning its whole `print_balance` leaves the holding in that state. Every
+credit (print or transfer) needs a holding of the same definition that holds nothing, and fills
+it with what arrives: a copy or the master.
 
 A holding belongs to one definition. An account has one NFT state per program, so a second
 NFT needs another account, and an account's NFT and token holdings are separate actors

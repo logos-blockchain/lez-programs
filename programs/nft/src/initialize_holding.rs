@@ -25,7 +25,7 @@ pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) ->
             SyncMessage::new(nft_actor(input, definition), &Internal::RequestHolding)
                 .with_grants([input.receiver]),
         ),
-        // Idempotent, so ATA `Create` can be repeated.
+        // Idempotent, so ATA `CreateNft` can be repeated.
         Some(NftState::Master(NftMaster { definition_id, .. }))
         | Some(NftState::Copy(NftCopy { definition_id, .. }))
             if definition_id == definition =>

@@ -42,7 +42,8 @@ What this means for capacity:
 
 LEZ v0.4 has no account or actor-state size cap, so capacity is purely this cost choice.
 
-Run it with:
+`programs/benchmark` is excluded from the workspace, so workspace builds and tests never compile
+it. Run it with:
 
 ```sh
 cargo test --release --manifest-path programs/benchmark/Cargo.toml -- --ignored --nocapture
@@ -53,16 +54,17 @@ cargo test --release --manifest-path programs/benchmark/Cargo.toml -- --ignored 
 > `OBSERVATIONS_CAPACITY` was reduced from 6396 to **2048** when `RecordTick` cost ~50.9M cycles at
 > 6396 under the pre-v0.2.5 runtime. On v0.2.5-rc2 the owned-account overhead was gone: `RecordTick`
 > cost ~1.0M cycles at 2048 (padded total; ~0.54M user cycles on v0.4 above) and ~2.4M at 6396. The
-> rest of this document is that diagnosis, and describes the old runtime only.
+> rest of this document is that diagnosis, and describes the old runtime only; its commands and
+> tests no longer exist. Run the current benchmark with the command above.
 
 At capacity 6396, `RecordTick` could not run on chain: a single call over a full-size observations
 buffer cost **~50.9M zkVM cycles**, over the **~33.5M (2²⁵)** public-execution limit, and the runtime
 aborted it. This document explains what a cycle is, why the limit exists, what the measurements
 actually show (the cause is **not** what it first looks like), and the fix.
 
-It was backed by the v0.2.5 version of `tests/twap_cycle_bench.rs` (in git history) and by two
-end-to-end tests in `tests/amm.rs` (`amm_twap_observations_accumulate_*`,
-`amm_twap_record_tick_sampling_guard_*`).
+It was backed by the v0.2.5 version of `tests/twap_cycle_bench.rs` and by two end-to-end tests
+in `tests/amm.rs` (`amm_twap_observations_accumulate_*`, `amm_twap_record_tick_sampling_guard_*`),
+all in git history.
 
 ---
 
@@ -256,27 +258,3 @@ or over the edge. Avoid this as the primary fix; it addresses the wrong cost.
 
 It's a platform-wide `nssa` constant; raising it inflates proving cost/time for every program and
 only defers the wall, since the cost still scales with account size.
-
-## 5. Reproducing
-
-```sh
-# Faithful cycle benchmark (synthetic inputs; reproduces the on-chain pass/fail at 2²⁵).
-# `programs/benchmark` is a standalone crate, excluded from the workspace, so run it by manifest:
-cargo test --manifest-path programs/benchmark/Cargo.toml -- --ignored --nocapture
-
-# The end-to-end TWAP tests through the real zkVM path:
-RISC0_DEV_MODE=1 cargo test -p integration_tests --test amm twap
-```
-
-The benchmark uses `risc0-zkvm` with the `prove` feature to run the guest with the session limit
-lifted and read the `user/paging/reserved/total` cycle split. It only *executes* the guest — it
-never proves. It lives in the workspace-excluded `programs/benchmark` crate so normal
-builds/tests/CI never compile it.
-
-## 6. Acceptance — met
-
-With `OBSERVATIONS_CAPACITY = 2048`:
-
-- `twap_cycle_bench` reports `RecordTick (owned, cap 2048)` at ~16.8M, under the 2²⁵ limit (and its
-  sweep still shows cap 6396 aborting, guarding against bumping capacity back up).
-- The two `tests/amm.rs` TWAP tests pass through the real zkVM path (no longer `#[ignore]`d).

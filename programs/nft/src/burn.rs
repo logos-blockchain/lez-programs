@@ -12,8 +12,8 @@ use program_revert::{require, revert, UnwrapOrRevert as _, INSUFFICIENT_BALANCE,
 
 use crate::{definition_state, nft_actor};
 
-/// At the holding: up to the print balance of a master (down to 0, as in v0.2.5), exactly 1
-/// of an owned copy.
+/// At the holding: up to the print balance of a master (down to 0), exactly 1 of an owned
+/// copy.
 pub(crate) fn burn(input: &ReceiveInput, amount: u128) -> Response {
     require!(
         INVALID_INPUT,
@@ -92,7 +92,7 @@ mod tests {
             );
         }
 
-        /// v0.2.5 behaviour: a master may burn its own unit too.
+        /// A master may burn its own unit too.
         #[test]
         fn a_master_burns_its_whole_balance() {
             let response = run(

@@ -1,8 +1,9 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 use lee_core::account::AccountId;
 
-/// Messages to an owner's ATA actor, `owner@ata`. Creation is open to anyone; spending
-/// needs the owner's authorization. Holdings are public PDAs, even for private owners.
+/// Messages to an ATA actor. `Create` and `CreateNft` name their owner and can be sent to any
+/// ATA actor; spending messages act on the receiver's own holdings, `owner@ata`, and need the
+/// owner's authorization. Holdings are public PDAs, even for private owners.
 ///
 /// The ATA forwards each message to the derived holding, authorized by the holding's seed;
 /// settlement is the asset program's own. A credit to a public recipient runs in the same
