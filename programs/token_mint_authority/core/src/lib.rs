@@ -117,12 +117,12 @@ pub fn compute_mint_authority_pda(faucet: AccountId, token_program_id: AccountId
 #[must_use]
 pub fn compute_mint_allowance_pda_seed(
     token_program_id: AccountId,
-    recipient: AccountId,
+    claimant: AccountId,
     definition: AccountId,
 ) -> PdaSeed {
     hash_seed(&[
         &token_program_id.to_bytes(),
-        &recipient.to_bytes(),
+        &claimant.to_bytes(),
         &definition.to_bytes(),
         MINT_ALLOWANCE_PDA_DOMAIN,
     ])
@@ -133,12 +133,12 @@ pub fn compute_mint_allowance_pda_seed(
 pub fn compute_mint_allowance_pda(
     faucet: AccountId,
     token_program_id: AccountId,
-    recipient: AccountId,
+    claimant: AccountId,
     definition: AccountId,
 ) -> AccountId {
     AccountId::for_public_pda(
         &faucet,
-        &compute_mint_allowance_pda_seed(token_program_id, recipient, definition),
+        &compute_mint_allowance_pda_seed(token_program_id, claimant, definition),
     )
 }
 

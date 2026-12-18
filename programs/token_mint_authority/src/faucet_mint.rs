@@ -1,4 +1,4 @@
-//! One grant, from the signed recipient through its allowance and destination holding.
+//! One grant, from the signed claimant through its allowance and destination holding.
 
 use lee_core::{
     account::{AccountId, Actor},

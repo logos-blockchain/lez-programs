@@ -1,6 +1,6 @@
 //! A permissionless, rate-limited faucet for the fungible token program.
 //!
-//! The recipient's actor first charges its allowance against the system clock. A separate
+//! The claimant's actor first charges its allowance against the system clock. A separate
 //! call to the destination's faucet actor mints the grant and verifies the credit locally.
 //! Both calls settle in the same transaction.
 
