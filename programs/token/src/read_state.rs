@@ -1,10 +1,13 @@
 //! `ReadState`: other programs can't read token state, so they ask.
 
 use lee_core::program::{ReceiveInput, Response, StateReply};
+use program_revert::{UnwrapOrRevert as _, INVALID_INPUT};
 
 /// At any token actor: reply with its state to the sender.
 pub(crate) fn read_state(input: &ReceiveInput) -> Response {
-    let reader = input.from.expect("ReadState needs a sender to reply to");
+    let reader = input
+        .from
+        .unwrap_or_revert(INVALID_INPUT, "ReadState needs a sender to reply to");
     Response::keep_state().send_sync(reader, &StateReply::from(input))
 }
 

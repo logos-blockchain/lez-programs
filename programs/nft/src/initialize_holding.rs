@@ -8,12 +8,14 @@ use lee_core::{
     program::{ReceiveInput, Response, SyncMessage},
 };
 use nft_core::{Internal, NftCopy, NftMaster, NftState};
+use program_revert::{require, revert, INVALID_INPUT};
 
 use crate::{definition_state, nft_actor};
 
 /// At the holding: ask `definition` to initialize it.
 pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "holding account must authorize its initialization"
     );
@@ -31,7 +33,7 @@ pub(crate) fn initialize_holding(input: &ReceiveInput, definition: AccountId) ->
             Response::keep_state()
         }
         Some(NftState::Master(_) | NftState::Copy(_) | NftState::Definition(_)) => {
-            panic!("account already holds another NFT state")
+            revert!(INVALID_INPUT, "account already holds another NFT state")
         }
     }
 }
@@ -53,12 +55,18 @@ pub(crate) fn request_holding(input: &ReceiveInput, from: Actor) -> Response {
 
 /// At the holding, from its definition: write a holding that holds nothing.
 pub(crate) fn init_holding(input: &ReceiveInput, from: Actor, definition: AccountId) -> Response {
-    assert!(input.pre_state.is_empty(), "holding account must be empty");
-    assert!(
+    require!(
+        INVALID_INPUT,
+        input.pre_state.is_empty(),
+        "holding account must be empty"
+    );
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "holding account must authorize its initialization"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         from.account_id == definition,
         "only the definition initializes its holdings"
     );

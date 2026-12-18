@@ -17,6 +17,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response},
 };
+use program_revert::{revert, UnwrapOrRevert as _, INVALID_INPUT};
 pub use stablecoin_core as core;
 use stablecoin_core::{
     compute_engine_pda, AdminAction, Engine, InitializeArgs, Internal, Message, Position,
@@ -44,10 +45,9 @@ mod withdraw_collateral;
 /// from stablecoin actors, the oracle's reply from the configured oracle, then a [`Message`]
 /// from anyone else.
 ///
-/// # Panics
-/// - `"internal stablecoin message must decode"` when a stablecoin actor sends bytes that are not
-///   an [`Internal`].
-/// - `"stablecoin message must decode"` when anyone else sends bytes that are not a [`Message`].
+/// # Failures
+/// A malformed public or internal message reverts. A configured token or price oracle can
+/// point back to this program and deliver its protocol's message to the internal router.
 pub fn handle_message(input: &ReceiveInput) -> Response {
     if input.from == Some(clock_core::clock_actor()) {
         return clock::on_reply(input);
@@ -63,8 +63,8 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
 
 /// An [`Internal`] message from a stablecoin actor.
 fn handle_internal(input: &ReceiveInput) -> Response {
-    let message: Internal =
-        borsh::from_slice(&input.message).expect("internal stablecoin message must decode");
+    let message: Internal = borsh::from_slice(&input.message)
+        .unwrap_or_revert(INVALID_INPUT, "internal stablecoin message must decode");
     match message {
         Internal::InitializeEngine(args) => {
             initialize::initialize_engine(input, sender(input), args)
@@ -136,8 +136,8 @@ fn handle_internal(input: &ReceiveInput) -> Response {
 
 /// A [`Message`] from anyone else.
 fn handle_public(input: &ReceiveInput) -> Response {
-    let message: Message =
-        borsh::from_slice(&input.message).expect("stablecoin message must decode");
+    let message: Message = borsh::from_slice(&input.message)
+        .unwrap_or_revert(INVALID_INPUT, "stablecoin message must decode");
     match message {
         Message::Initialize {
             initial_admin_account_id,
@@ -314,23 +314,27 @@ fn engine_actor(input: &ReceiveInput) -> Actor {
 
 /// The receiver's engine state.
 ///
-/// # Panics
+/// # Failures
 /// - `"this actor is not the engine"` when the receiver holds no engine state.
 fn engine_state(input: &ReceiveInput) -> Engine {
     match StablecoinState::decode(&input.pre_state) {
         Some(StablecoinState::Engine(engine)) => engine,
-        Some(StablecoinState::Position(_)) | None => panic!("this actor is not the engine"),
+        Some(StablecoinState::Position(_)) | None => {
+            revert!(INVALID_INPUT, "this actor is not the engine")
+        }
     }
 }
 
 /// The receiver's position state.
 ///
-/// # Panics
+/// # Failures
 /// - `"this account has no position"` when the receiver holds no position state.
 fn position_state(input: &ReceiveInput) -> Position {
     match StablecoinState::decode(&input.pre_state) {
         Some(StablecoinState::Position(position)) => position,
-        Some(StablecoinState::Engine(_)) | None => panic!("this account has no position"),
+        Some(StablecoinState::Engine(_)) | None => {
+            revert!(INVALID_INPUT, "this account has no position")
+        }
     }
 }
 

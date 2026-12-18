@@ -4,6 +4,7 @@ use lee_core::{
     account::AccountId,
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, INVALID_INPUT};
 use token_core::{
     event::{NewDefinition, TokenEvent as _},
     Internal, TokenDefinition, TokenState, MAX_NAME_LEN,
@@ -19,21 +20,25 @@ pub(crate) fn new_definition(
     mint_authority: Option<AccountId>,
     holding: AccountId,
 ) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.pre_state.is_empty(),
         "definition account must be empty"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "definition account must authorize its creation"
     );
-    assert!(
+    require!(
+        INVALID_INPUT,
         !name.is_empty() && name.len() <= MAX_NAME_LEN,
         "token name must be 1 to {MAX_NAME_LEN} bytes"
     );
     assert_not_zero(mint_authority);
     let definition = input.receiver.account_id;
-    assert!(
+    require!(
+        INVALID_INPUT,
         holding != definition,
         "the initial holding must be another account than the definition"
     );

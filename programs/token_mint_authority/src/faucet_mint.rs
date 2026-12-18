@@ -4,6 +4,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, StateReply, SyncMessage},
 };
+use program_revert::{require, require_eq, revert, UnwrapOrRevert as _, ARITHMETIC, INVALID_INPUT};
 use token_core::{Message as TokenMessage, TokenState};
 use token_mint_authority_core::{
     compute_mint_allowance_pda_seed, compute_mint_authority_pda_seed, FaucetState, Internal,
@@ -16,12 +17,14 @@ pub(crate) fn request(
     definition: AccountId,
     to: AccountId,
 ) -> Response {
-    assert!(
+    require!(
+        INVALID_INPUT,
         input.is_authorized(),
         "recipient must authorize faucet mint"
     );
     let faucet = input.receiver.program_account_id;
-    assert!(
+    require!(
+        INVALID_INPUT,
         token_program_id != faucet && token_program_id != clock_core::clock_account_id(),
         "token program must be distinct from the faucet and clock"
     );
@@ -61,7 +64,8 @@ pub(crate) fn claim(input: &ReceiveInput, state: Option<FaucetState>) -> Respons
         panic!("faucet requires a clock timestamp");
     };
     if let Some(previous) = idle_timestamp(state) {
-        assert!(
+        require!(
+            INVALID_INPUT,
             now.saturating_sub(previous) >= MINT_COOLDOWN_MS,
             "FaucetMint cooldown has not elapsed"
         );
@@ -76,7 +80,7 @@ fn idle_timestamp(state: Option<FaucetState>) -> Option<u64> {
         None => None,
         Some(FaucetState::Allowance { last_mint_ms }) => Some(last_mint_ms),
         Some(FaucetState::ReadingHolding { .. } | FaucetState::VerifyingCredit { .. }) => {
-            panic!("faucet mint already in progress")
+            revert!(INVALID_INPUT, "faucet mint already in progress")
         }
     }
 }
@@ -114,18 +118,24 @@ fn holding_balance(
     definition: AccountId,
 ) -> u128 {
     let holding_actor = Actor::new(input.receiver.account_id, token_program_id);
-    assert_eq!(
+    require_eq!(
+        INVALID_INPUT,
         input.from,
         Some(holding_actor),
         "unexpected holding state sender"
     );
-    let reply: StateReply =
-        borsh::from_slice(&input.message).expect("holding state reply must decode");
-    let Some(TokenState::Holding(holding)) = TokenState::decode(&reply.state) else {
-        panic!("destination must be an initialized token holding");
+    let reply: StateReply = borsh::from_slice(&input.message)
+        .unwrap_or_revert(INVALID_INPUT, "holding state reply must decode");
+    let Ok(TokenState::Holding(holding)) = borsh::from_slice::<TokenState>(&reply.state) else {
+        revert!(
+            INVALID_INPUT,
+            "destination must be an initialized token holding"
+        );
     };
-    assert_eq!(
-        holding.definition_id, definition,
+    require_eq!(
+        INVALID_INPUT,
+        holding.definition_id,
+        definition,
         "destination holds another token"
     );
     holding.balance
@@ -140,7 +150,7 @@ pub(crate) fn mint(
 ) -> Response {
     let expected_balance = holding_balance(input, token_program_id, definition)
         .checked_add(FAUCET_MINT_AMOUNT)
-        .expect("destination balance overflow");
+        .unwrap_or_revert(ARITHMETIC, "destination balance overflow");
     let seed = compute_mint_authority_pda_seed(token_program_id);
     let authority = AccountId::for_public_pda(&input.receiver.program_account_id, &seed);
     // Preserve the address supplied by the claimant when the holding is private.
@@ -174,7 +184,8 @@ pub(crate) fn verify(
     expected_balance: u128,
     last_mint_ms: Option<u64>,
 ) -> Response {
-    assert_eq!(
+    require_eq!(
+        INVALID_INPUT,
         holding_balance(input, token_program_id, definition),
         expected_balance,
         "faucet credit did not settle"

@@ -3,6 +3,7 @@ use amm_core::{
     swap_exact_in_amounts, swap_exact_out_amounts, Message, Pending,
 };
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, require_eq, UnwrapOrRevert as _, ARITHMETIC, INVALID_INPUT};
 use token_core::Message as TokenMessage;
 
 use crate::{
@@ -20,8 +21,10 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
     let a_to_b = if token_in == pool.definition_token_a_id {
         true
     } else {
-        assert_eq!(
-            token_in, pool.definition_token_b_id,
+        require_eq!(
+            INVALID_INPUT,
+            token_in,
+            pool.definition_token_b_id,
             "input token is not part of the pool"
         );
         false
@@ -43,7 +46,8 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
             pool.definition_token_a_id,
         )
     };
-    assert!(
+    require!(
+        INVALID_INPUT,
         reserve_in != 0 && reserve_out != 0,
         "reserves must be nonzero"
     );
@@ -58,7 +62,7 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         } => {
             let (effective, out) =
                 swap_exact_in_amounts(swap_amount_in, reserve_in, reserve_out, pool.swap_fee_bps);
-            assert!(out >= min_amount_out, "output below minimum");
+            require!(INVALID_INPUT, out >= min_amount_out, "output below minimum");
             (
                 user_input_holding,
                 user_output_holding,
@@ -80,8 +84,12 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
                 reserve_out,
                 pool.swap_fee_bps,
             )
-            .expect("unfulfillable exact output");
-            assert!(amount_in <= max_amount_in, "input exceeds maximum");
+            .unwrap_or_revert(INVALID_INPUT, "unfulfillable exact output");
+            require!(
+                INVALID_INPUT,
+                amount_in <= max_amount_in,
+                "input exceeds maximum"
+            );
             (
                 user_input_holding,
                 user_output_holding,
@@ -100,7 +108,8 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         | Message::WithdrawProtocolFees { .. }
         | Message::ReadState => unreachable!("swap continuation"),
     };
-    assert!(
+    require!(
+        INVALID_INPUT,
         effective != 0 && amount_out != 0,
         "swap amounts must be nonzero"
     );
@@ -111,7 +120,9 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
     let net = amount_in
         .checked_sub(protocol_fee)
         .expect("protocol fee is part of input");
-    let new_in = reserve_in.checked_add(net).expect("input reserve overflow");
+    let new_in = reserve_in
+        .checked_add(net)
+        .unwrap_or_revert(ARITHMETIC, "input reserve overflow");
     let new_out = reserve_out
         .checked_sub(amount_out)
         .expect("output reserve underflow");

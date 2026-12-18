@@ -4,6 +4,7 @@
 //! the actor protocol. This replaces the pre-0.4 account-list instruction interface.
 
 use lee_core::{account::AccountId, program::PdaSeed};
+use program_revert::{require, revert, UnwrapOrRevert as _, ARITHMETIC, INVALID_INPUT};
 
 pub mod event;
 mod message;
@@ -42,7 +43,8 @@ pub fn is_supported_fee_tier(fees: u128) -> bool {
 }
 
 pub fn assert_supported_fee_tier(fees: u128) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         is_supported_fee_tier(fees),
         "Fee tier must be one of 1, 5, 30, or 100 basis points"
     );
@@ -53,7 +55,8 @@ pub fn assert_supported_fee_tier(fees: u128) {
 /// longer restricted to the fixed tiers. A fee at or above 100% would leave a trade with zero
 /// effective input (the fee multiplier saturates to 0), so it is rejected.
 pub fn assert_valid_swap_fee_bps(swap_fee_bps: u128) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         swap_fee_bps < FEE_BPS_DENOMINATOR,
         "Swap fee must be below FEE_BPS_DENOMINATOR (100%) basis points"
     );
@@ -63,7 +66,8 @@ pub fn assert_valid_swap_fee_bps(swap_fee_bps: u128) {
 /// and including `FEE_BPS_DENOMINATOR` (100% of the swap fee → all fees to the protocol, none to
 /// LPs) is valid. `0` disables protocol fees.
 pub fn assert_valid_protocol_fee_bps(protocol_fee_bps: u128) {
-    assert!(
+    require!(
+        INVALID_INPUT,
         protocol_fee_bps <= FEE_BPS_DENOMINATOR,
         "Protocol fee must be at most FEE_BPS_DENOMINATOR (100% of the swap fee) basis points"
     );
@@ -85,13 +89,13 @@ pub fn protocol_fee_amount(swap_fee: u128, protocol_fee_bps: u128) -> u128 {
 /// oracle consumes exactly this representation (it converts the `Q64.64` price to a tick), so the
 /// AMM owns the reserves → price mapping and the oracle stays agnostic to how the price is formed.
 ///
-/// # Panics
-/// Panics if `reserve_base` is zero.
+/// Reverts if `reserve_base` is zero (panics on native targets).
 #[must_use]
 pub fn spot_price_q64_64(reserve_base: u128, reserve_quote: u128) -> u128 {
     use alloy_primitives::U256;
 
-    assert!(
+    require!(
+        INVALID_INPUT,
         reserve_base != 0,
         "spot_price_q64_64: reserve_base must be non-zero"
     );
@@ -109,35 +113,41 @@ pub fn spot_price_q64_64(reserve_base: u128, reserve_quote: u128) -> u128 {
 /// `floor(a * b / c)` computed in U256 so the `a * b` product can't overflow u128.
 /// (Storage stays u128; only the intermediate widens.)
 ///
-/// # Panics
-/// Panics if `c` is zero, or if the result exceeds u128.
+/// Reverts if `c` is zero or the result exceeds `u128` (panics on native targets).
 #[must_use]
 pub fn mul_div_floor(a: u128, b: u128, c: u128) -> u128 {
     use alloy_primitives::U256;
-    assert!(c != 0, "mul_div_floor: divisor must be non-zero");
+    require!(
+        INVALID_INPUT,
+        c != 0,
+        "mul_div_floor: divisor must be non-zero"
+    );
     let product = U256::from(a)
         .checked_mul(U256::from(b))
         .expect("u128 * u128 always fits in U256");
     let result = product
         .checked_div(U256::from(c))
         .expect("mul_div_floor: divisor is non-zero after the assertion above");
-    u128::try_from(result).expect("mul_div_floor result exceeds u128")
+    u128::try_from(result).unwrap_or_revert(ARITHMETIC, "mul_div_floor result exceeds u128")
 }
 
 /// `ceil(a * b / c)` computed in U256 so the `a * b` product can't overflow u128.
 /// (Storage stays u128; only the intermediate widens.)
 ///
-/// # Panics
-/// Panics if `c` is zero, or if the result exceeds u128.
+/// Reverts if `c` is zero or the result exceeds `u128` (panics on native targets).
 #[must_use]
 pub fn mul_div_ceil(a: u128, b: u128, c: u128) -> u128 {
     use alloy_primitives::U256;
-    assert!(c != 0, "mul_div_ceil: divisor must be non-zero");
+    require!(
+        INVALID_INPUT,
+        c != 0,
+        "mul_div_ceil: divisor must be non-zero"
+    );
     let product = U256::from(a)
         .checked_mul(U256::from(b))
         .expect("u128 * u128 always fits in U256");
     let result = product.div_ceil(U256::from(c));
-    u128::try_from(result).expect("mul_div_ceil result exceeds u128")
+    u128::try_from(result).unwrap_or_revert(ARITHMETIC, "mul_div_ceil result exceeds u128")
 }
 
 /// Adverse price impact of a swap in basis points: how far `amount_out` falls
@@ -328,7 +338,7 @@ pub fn compute_pool_pda_seed(
     {
         std::cmp::Ordering::Less => (definition_token_b_id, definition_token_a_id),
         std::cmp::Ordering::Greater => (definition_token_a_id, definition_token_b_id),
-        std::cmp::Ordering::Equal => panic!("Definitions match"),
+        std::cmp::Ordering::Equal => revert!(INVALID_INPUT, "Definitions match"),
     };
 
     let mut bytes = Vec::with_capacity(96);

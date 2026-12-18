@@ -6,7 +6,7 @@
 //! binding from public execution) and applied when its recipient receives it.
 
 use integration_tests::{
-    account, deploy, key,
+    account, assert_refused, deploy, key,
     private::{Pending, PrivateAccount, PrivateCall},
     submit,
 };
@@ -15,6 +15,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::TransactionEvent,
 };
+use program_revert::INVALID_INPUT;
 use token_core::{Message, TokenHolding, TokenState};
 
 struct Chain {
@@ -126,14 +127,6 @@ fn holding(definition: AccountId, balance: u128) -> Vec<u8> {
         balance,
     })
     .encode()
-}
-
-/// Panics unless `result` failed with an error mentioning `reason`.
-fn assert_fails(result: &Result<(), LeeError>, reason: &str) {
-    assert!(
-        matches!(result, Err(error) if format!("{error:?}").contains(reason)),
-        "expected a failure mentioning {reason:?}, got {result:?}"
-    );
 }
 
 /// Pays `amount` from `payer`'s public holding to `holder`'s private one, which then holds
@@ -395,8 +388,9 @@ fn private_holding_needs_its_authorization_key_to_spend() {
     .witnessed(&alice)
     .seal(&bob);
 
-    assert_fails(
+    assert_refused(
         &chain.send(call),
+        INVALID_INPUT,
         "sender holding must authorize the transfer",
     );
 }
@@ -426,8 +420,9 @@ fn credit_to_a_private_account_without_a_holding_waits_for_it() {
     );
 
     let pending = chain.pending_for(&dave);
-    assert_fails(
+    assert_refused(
         &chain.send(pending.receive(&chain.state, &dave)),
+        INVALID_INPUT,
         "recipient has no token holding",
     );
 

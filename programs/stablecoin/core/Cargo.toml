@@ -10,6 +10,7 @@ workspace = true
 idl = ["dep:spel-attrs"]
 
 [dependencies]
+program-revert = { path = "../../common/revert" }
 # Not `workspace = true`: that would inherit the `host` feature into the guest build.
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 borsh = { version = "1.5", features = ["derive"] }

@@ -2,8 +2,8 @@
 //!
 //! The engine parks [`Pending::OraclePrice`] (the clock time is already known), asks the oracle
 //! with `ReadPrice`, and applies the price when the reply arrives. `UpdateRedemptionRate` is
-//! strict (`hard`: an unusable price is a panic); `RefreshGlobals` is best-effort (an unusable
-//! price leaves the redemption state untouched).
+//! strict (`hard`: an unusable price reverts the transaction); `RefreshGlobals` is best-effort (an
+//! unusable price leaves the redemption state untouched).
 
 use std::num::NonZeroU128;
 
@@ -11,6 +11,7 @@ use lee_core::{
     account::Actor,
     program::{ReceiveInput, Response, SyncMessage},
 };
+use program_revert::{require, revert, UnwrapOrRevert as _, INVALID_INPUT};
 use stablecoin_core::{
     event::{RedemptionRateUpdated, StablecoinEvent as _},
     math::{inverse_oracle_price_to_fixed_point, oracle_price_to_fixed_point},
@@ -29,7 +30,7 @@ use crate::{
 /// oracle that swallows `ReadPrice` fails the whole transaction instead of leaving the engine
 /// waiting forever. Callers attach other messages (the surplus mint) before these.
 ///
-/// # Panics
+/// # Failures
 /// - `"the engine is already waiting for a reply"` when another operation is parked.
 pub(crate) fn request_price(
     input: &ReceiveInput,
@@ -54,7 +55,7 @@ pub(crate) fn request_price(
 /// the engine's own [`Internal::AssertOracleReplied`] self-check (see [`request_price`]): an
 /// oracle that does not reply fails the transaction.
 ///
-/// # Panics
+/// # Failures
 /// - `"the engine is already waiting for a reply"` when another operation is parked.
 pub(crate) fn read_price(
     input: &ReceiveInput,
@@ -70,13 +71,14 @@ pub(crate) fn read_price(
 
 /// At the engine, from the engine itself: the oracle must have replied by now.
 ///
-/// # Panics
+/// # Failures
 /// - `"only the engine may send this"` when the sender is anyone else.
 /// - `"this actor is not the engine"` when the receiver holds no engine state.
 /// - `"the market price oracle did not reply"` when the price read is still parked.
 pub(crate) fn assert_replied(input: &ReceiveInput) -> Response {
     checks::assert_from_engine(input);
-    assert!(
+    require!(
+        INVALID_INPUT,
         engine_state(input).pending.is_none(),
         "the market price oracle did not reply"
     );
@@ -85,7 +87,7 @@ pub(crate) fn assert_replied(input: &ReceiveInput) -> Response {
 
 /// At the engine, from the configured oracle: apply the price it replied with.
 ///
-/// # Panics
+/// # Failures
 /// - `"the engine is not waiting for the oracle"` when no price read is parked.
 /// - `"market price oracle reply must decode"` when the bytes are not a `PriceReply`.
 /// - For a `hard` read, in this order: `"Market price oracle does not quote the stablecoin in
@@ -94,12 +96,12 @@ pub(crate) fn assert_replied(input: &ReceiveInput) -> Response {
 pub(crate) fn on_reply(input: &ReceiveInput) -> Response {
     let mut engine = engine_state(input);
     let Some(Pending::OraclePrice { now, hard }) = engine.pending.take() else {
-        panic!("the engine is not waiting for the oracle");
+        revert!(INVALID_INPUT, "the engine is not waiting for the oracle");
     };
-    let reply: PriceReply =
-        borsh::from_slice(&input.message).expect("market price oracle reply must decode");
+    let reply: PriceReply = borsh::from_slice(&input.message)
+        .unwrap_or_revert(INVALID_INPUT, "market price oracle reply must decode");
     match market_price(&engine.parameters, &reply.price, now) {
-        Err(reason) => assert!(!hard, "{reason}"),
+        Err(reason) => require!(INVALID_INPUT, !hard, "{reason}"),
         Ok(price) => {
             engine.redemption =
                 advance_redemption_price(&engine.parameters, &engine.redemption, price, now);

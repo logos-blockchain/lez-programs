@@ -93,11 +93,17 @@ pub fn account(signer: &TestSigner) -> AccountId {
     signer.account_id()
 }
 
-/// Panics unless `result` is a guest refusal whose message contains `reason`.
-pub fn assert_refused<T: std::fmt::Debug>(result: &Result<T, LeeError>, reason: &str) {
+/// Checks the guest exit code and that the executor metered the rejected call.
+#[track_caller]
+pub fn assert_refused<T: std::fmt::Debug>(
+    result: &Result<T, LeeError>,
+    expected_code: std::num::NonZeroU8,
+    reason: &str,
+) {
     assert!(
-        matches!(result, Err(LeeError::ProgramExecutionFailed(message)) if message.contains(reason)),
-        "expected a refusal with {reason:?}, got {result:?}"
+        matches!(result, Err(LeeError::ProgramExitedWithCode { code, cycles })
+            if *code == u32::from(expected_code.get()) && *cycles > 0),
+        "expected a metered exit with code {expected_code} for {reason:?}, got {result:?}"
     );
 }
 

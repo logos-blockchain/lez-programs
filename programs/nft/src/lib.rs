@@ -24,6 +24,7 @@ use lee_core::{
 };
 pub use nft_core as core;
 use nft_core::{Internal, Message, NftDefinition, NftState};
+use program_revert::{require, revert, UnwrapOrRevert as _, INVALID_INPUT};
 
 mod burn;
 mod initialize_holding;
@@ -56,7 +57,8 @@ pub fn handle_message(input: &ReceiveInput) -> Response {
             Internal::DecreaseSupply { amount } => burn::decrease_supply(input, from, amount),
         }
     } else {
-        let message: Message = borsh::from_slice(&input.message).expect("nft message must decode");
+        let message: Message = borsh::from_slice(&input.message)
+            .unwrap_or_revert(INVALID_INPUT, "nft message must decode");
         match message {
             Message::NewDefinition {
                 name,
@@ -84,21 +86,32 @@ fn definition_state(input: &ReceiveInput) -> NftDefinition {
     match NftState::decode(&input.pre_state) {
         Some(NftState::Definition(definition)) => definition,
         Some(NftState::Master(_) | NftState::Copy(_)) | None => {
-            panic!("receiver is not an NFT definition")
+            revert!(INVALID_INPUT, "receiver is not an NFT definition")
         }
     }
 }
 
-/// Panics unless the receiver is a holding of `definition` that holds nothing. Shared by the
-/// two credits, `Receive` and `ReceivePrint`: either value lands only on such a holding, so
+/// Rejects the call unless the receiver is a holding of `definition` that holds nothing. Shared by
+/// the two credits, `Receive` and `ReceivePrint`: either value lands only on such a holding, so
 /// nobody can occupy an account's NFT actor with an NFT its owner didn't choose.
 fn assert_holds_nothing_of(input: &ReceiveInput, definition: AccountId) {
     let (definition_id, holds_nothing) = match NftState::decode(&input.pre_state) {
         Some(NftState::Master(master)) => (master.definition_id, master.print_balance == 0),
         Some(NftState::Copy(copy)) => (copy.definition_id, !copy.owned),
-        None => panic!("recipient has no NFT holding; initialize it first"),
-        Some(NftState::Definition(_)) => panic!("recipient is an NFT definition"),
+        None => revert!(
+            INVALID_INPUT,
+            "recipient has no NFT holding; initialize it first"
+        ),
+        Some(NftState::Definition(_)) => revert!(INVALID_INPUT, "recipient is an NFT definition"),
     };
-    assert!(definition_id == definition, "recipient holds another NFT");
-    assert!(holds_nothing, "recipient already holds an NFT");
+    require!(
+        INVALID_INPUT,
+        definition_id == definition,
+        "recipient holds another NFT"
+    );
+    require!(
+        INVALID_INPUT,
+        holds_nothing,
+        "recipient already holds an NFT"
+    );
 }

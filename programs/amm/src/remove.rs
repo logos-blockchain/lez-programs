@@ -2,6 +2,7 @@ use amm_core::{
     compute_vault_pda_seed, event::Event, mul_div_floor, Message, Pending, MINIMUM_LIQUIDITY,
 };
 use lee_core::program::{ReceiveInput, Response};
+use program_revert::{require, INVALID_INPUT};
 use token_core::Message as TokenMessage;
 
 use crate::{
@@ -28,7 +29,8 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
     };
     // Token Burn burns the holding's own definition. Check it belongs to this pool.
     reads::holding(lp, pool.liquidity_pool_id);
-    assert!(
+    require!(
+        INVALID_INPUT,
         liquidity != 0 && min_a != 0 && min_b != 0,
         "withdrawal amounts must be nonzero"
     );
@@ -36,13 +38,15 @@ pub(crate) fn execute(input: &ReceiveInput, pending: &Pending) -> Response {
         .liquidity_pool_supply
         .checked_sub(MINIMUM_LIQUIDITY)
         .expect("minimum liquidity is locked");
-    assert!(
+    require!(
+        INVALID_INPUT,
         liquidity <= unlocked,
         "cannot remove locked minimum liquidity"
     );
     let amount_a = mul_div_floor(pool.reserve_a, liquidity, pool.liquidity_pool_supply);
     let amount_b = mul_div_floor(pool.reserve_b, liquidity, pool.liquidity_pool_supply);
-    assert!(
+    require!(
+        INVALID_INPUT,
         amount_a >= min_a && amount_b >= min_b,
         "withdrawal below minimum"
     );

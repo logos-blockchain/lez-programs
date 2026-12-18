@@ -13,6 +13,7 @@ use nft_core::{
     event::{self, NftEvent},
     Message, MetadataStandard, NftCopy, NftDefinition, NftMaster, NftMetadata, NftState, NftValue,
 };
+use program_revert::{INSUFFICIENT_BALANCE, INVALID_INPUT};
 
 struct Chain {
     state: V03State,
@@ -267,7 +268,7 @@ fn nft_creating_an_nft_on_an_existing_master_fails() {
 
     let result = chain.create_in(chain.nft, &other, &alice, 10);
 
-    assert_refused(&result, "master account must be empty");
+    assert_refused(&result, INVALID_INPUT, "master account must be empty");
     assert_eq!(chain.nft_state(account(&other)), None);
     assert_eq!(chain.nft_state(account(&alice)), master(account(&art), 100));
 }
@@ -304,7 +305,7 @@ fn nft_initializing_against_a_non_definition_fails_and_writes_nothing() {
     // Alice's account holds the master, not a definition.
     let result = chain.initialize(&bob, account(&alice));
 
-    assert_refused(&result, "receiver is not an NFT definition");
+    assert_refused(&result, INVALID_INPUT, "receiver is not an NFT definition");
     assert_eq!(chain.nft_state(account(&bob)), None);
 }
 
@@ -351,7 +352,11 @@ fn nft_a_print_to_an_uninitialized_account_fails_and_prints_nothing() {
         },
     );
 
-    assert_refused(&result, "recipient has no NFT holding; initialize it first");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "recipient has no NFT holding; initialize it first",
+    );
     assert_eq!(chain.nft_state(account(&alice)), master(account(&art), 100));
     assert_eq!(chain.nft_state(account(&carol)), None);
 }
@@ -365,7 +370,7 @@ fn nft_a_print_to_a_holding_with_a_copy_fails() {
 
     let result = chain.print(&alice, account(&bob));
 
-    assert_refused(&result, "recipient already holds an NFT");
+    assert_refused(&result, INVALID_INPUT, "recipient already holds an NFT");
     assert_eq!(chain.nft_state(account(&alice)), master(account(&art), 99));
 }
 
@@ -382,7 +387,7 @@ fn nft_a_print_needs_the_master_signature() {
         &Message::PrintNft { to: account(&bob) },
     );
 
-    assert_refused(&result, "master must authorize the print");
+    assert_refused(&result, INVALID_INPUT, "master must authorize the print");
     assert_eq!(chain.nft_state(account(&bob)), copy(account(&art), false));
 }
 
@@ -394,7 +399,7 @@ fn nft_a_master_keeps_its_own_unit() {
 
     let result = chain.print(&alice, account(&bob));
 
-    assert_refused(&result, "insufficient print balance");
+    assert_refused(&result, INSUFFICIENT_BALANCE, "insufficient print balance");
 }
 
 #[test]
@@ -469,7 +474,11 @@ fn nft_a_transfer_to_an_uninitialized_account_fails_and_moves_nothing() {
         },
     );
 
-    assert_refused(&result, "recipient has no NFT holding; initialize it first");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "recipient has no NFT holding; initialize it first",
+    );
     assert_eq!(chain.nft_state(account(&alice)), master(account(&art), 100));
     assert_eq!(chain.nft_state(account(&carol)), None);
 }
@@ -486,7 +495,7 @@ fn nft_a_transfer_to_a_holding_with_a_copy_rolls_back() {
 
     let result = chain.transfer(&bob, account(&carol));
 
-    assert_refused(&result, "recipient already holds an NFT");
+    assert_refused(&result, INVALID_INPUT, "recipient already holds an NFT");
     assert_eq!(chain.nft_state(account(&bob)), copy(account(&art), true));
     assert_eq!(chain.nft_state(account(&carol)), copy(account(&art), true));
 }
@@ -501,7 +510,7 @@ fn nft_a_transfer_of_another_nft_fails() {
 
     let result = chain.transfer(&mallory, account(&bob));
 
-    assert_refused(&result, "recipient holds another NFT");
+    assert_refused(&result, INVALID_INPUT, "recipient holds another NFT");
     assert_eq!(chain.nft_state(account(&bob)), copy(account(&art), false));
     assert_eq!(
         chain.nft_state(account(&mallory)),
@@ -522,7 +531,11 @@ fn nft_a_transfer_needs_the_sender_signature() {
         &Message::Transfer { to: account(&bob) },
     );
 
-    assert_refused(&result, "sender holding must authorize the transfer");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "sender holding must authorize the transfer",
+    );
     assert_eq!(chain.nft_state(account(&alice)), master(account(&art), 100));
 }
 
@@ -591,7 +604,7 @@ fn nft_a_definition_of_another_deployment_is_not_a_definition() {
 
     let result = chain.initialize(&bob, account(&art));
 
-    assert_refused(&result, "receiver is not an NFT definition");
+    assert_refused(&result, INVALID_INPUT, "receiver is not an NFT definition");
     assert_eq!(chain.nft_state(account(&bob)), None);
 }
 
@@ -607,7 +620,11 @@ fn nft_a_holding_of_another_deployment_cannot_receive() {
 
     let result = chain.print(&alice, account(&bob));
 
-    assert_refused(&result, "recipient has no NFT holding; initialize it first");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "recipient has no NFT holding; initialize it first",
+    );
     assert_eq!(chain.nft_state(account(&alice)), master(account(&art), 100));
     assert_eq!(
         chain.nft_state_in(copy_program, account(&bob)),
@@ -623,5 +640,9 @@ fn nft_read_state_as_a_root_call_fails() {
 
     let result = chain.submit(account(&art), &[account(&art)], &[], &Message::ReadState);
 
-    assert_refused(&result, "ReadState needs a sender to reply to");
+    assert_refused(
+        &result,
+        INVALID_INPUT,
+        "ReadState needs a sender to reply to",
+    );
 }
