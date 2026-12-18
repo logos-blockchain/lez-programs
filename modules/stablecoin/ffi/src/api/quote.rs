@@ -669,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn quote_uses_raw_elapsed_for_controller_after_clamped_price_projection() {
+    fn quote_reports_raw_elapsed_and_clamps_the_controller_window() {
         let oracle_id = id(5);
         let elapsed = MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS + 123;
         let mut params = parameters(oracle_id);
@@ -695,7 +695,8 @@ mod tests {
             quoted["nextControllerIntegralTerm"],
             expected.controller_integral_term.to_string()
         );
-        assert_ne!(
+        // Error 1 at Ki = 1.0 adds 1 per millisecond, for the window only.
+        assert_eq!(
             quoted["nextControllerIntegralTerm"],
             MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS.to_string()
         );

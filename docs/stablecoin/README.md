@@ -705,8 +705,10 @@ current_redemption_price = clamp(state.redemption_price_at_last_update
 market_price = normalize(oracle.price, oracle.base_asset, oracle.quote_asset)  // §4.8
 error: i256 = (current_redemption_price as i256) - (market_price as i256)
 
-// 3. Update integral state (clamped for anti-windup).
-integral_delta = (params.controller_integral_gain as i256) * error * (dt as i256) / FIXED_POINT_ONE
+// 3. Update integral state (clamped for anti-windup). The integral accrues over
+//    the same window the price projection compounds over (§5.3).
+integral_dt = min(dt, MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS)
+integral_delta = (params.controller_integral_gain as i256) * error * (integral_dt as i256) / FIXED_POINT_ONE
 new_integral = state.controller_integral_term + integral_delta
 new_integral = clamp(new_integral, -INTEGRAL_CLAMP, INTEGRAL_CLAMP)
 
@@ -759,7 +761,7 @@ flowchart LR
     Oracle -->|"collateral per stablecoin, fixed point (§4.8)"| Err
 
     Err --> P[proportional_term<br/>= Kp × error / FIXED_POINT_ONE]
-    Err --> IDelta[integral_delta<br/>= Ki × error × Δt / FIXED_POINT_ONE]
+    Err --> IDelta["integral_delta<br/>= Ki × error × min(Δt, window) / FIXED_POINT_ONE"]
 
     StateOld -->|prev integral| IClamp
     IDelta --> IClamp[new_integral<br/>clamp ±INTEGRAL_CLAMP]
