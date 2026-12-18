@@ -1,4 +1,5 @@
-//! Stateless oracle client contracts. Wallet and network I/O belong to the host.
+//! The TWAP oracle's client contracts for `oracle_module`: addresses, decoding and transaction
+//! plans. Wallet and network I/O belong to the host.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod account;
@@ -6,12 +7,11 @@ mod ffi;
 
 pub mod api;
 
-#[cfg(test)]
-mod tests;
-
-pub use account::{decode_account, AccountRead, WalletAccount};
+pub use account::{AccountRead, ActorStateEntry, WalletAccount};
 pub use api::{
-    create_current_tick_account, create_oracle_price_account, create_price_observations,
-    feed_addresses, program_info, publish_price, record_tick, update_current_tick, validate_clock,
-    FeedAddressesRequest, OracleApiError, OracleResult, ProgramInfoRequest, TransactionPlan,
+    create_current_tick_account_plan, create_price_accounts_plan, feed_addresses, feed_state,
+    program_id, publish_price_plan, record_tick_plan, update_current_tick_plan,
+    CreateCurrentTickAccountPlanRequest, CreatePriceAccountsPlanRequest, FeedAddressesRequest,
+    FeedStateRequest, OracleApiError, OracleResponse, OracleResult, ProgramIdRequest,
+    PublishPricePlanRequest, RecordTickPlanRequest, UpdateCurrentTickPlanRequest,
 };

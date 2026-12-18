@@ -23,10 +23,8 @@ members = [
     "modules/token/ffi",
     "modules/nft/ffi",
     "modules/stablecoin/ffi",
-    # Not yet ported to LEZ's actor model.
-    # Each returns to the workspace with its port:
     "modules/amm/ffi",
-    # "modules/oracle/ffi",
+    "modules/oracle/ffi",
     "programs/amm/core",
     "programs/amm",
     "programs/amm/methods",
