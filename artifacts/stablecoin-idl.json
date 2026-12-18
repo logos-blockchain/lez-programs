@@ -721,12 +721,12 @@
         {
           "name": "controller_proportional_gain",
           "type": "i128",
-          "docs": "PI controller `Kp`. Signed."
+          "docs": "PI controller `Kp`. Non-negative (spec §8); signed for the controller math."
         },
         {
           "name": "controller_integral_gain",
           "type": "i128",
-          "docs": "PI controller `Ki`. Signed."
+          "docs": "PI controller `Ki`. Non-negative (spec §8); signed for the controller math."
         },
         {
           "name": "minimum_collateralization_ratio",
@@ -736,7 +736,7 @@
         {
           "name": "minimum_milliseconds_between_rate_updates",
           "type": "u64",
-          "docs": "Minimum milliseconds between successful `UpdateRedemptionRate` calls."
+          "docs": "Minimum milliseconds between controller ticks (`UpdateRedemptionRate`, or\n`RefreshGlobals` consulting the oracle), measured from `last_updated_at`."
         },
         {
           "name": "maximum_oracle_price_age_milliseconds",
@@ -777,12 +777,12 @@
         {
           "name": "controller_integral_term",
           "type": "i128",
-          "docs": "Persisted PI integral state, signed. Clamped against windup on every\n`update_redemption_rate` (anti-windup bounds live in code constants in\nv1; see spec §8)."
+          "docs": "Persisted PI integral state, signed. Clamped against windup on every\ncontroller tick (`UpdateRedemptionRate`, or `RefreshGlobals` consulting\nthe oracle) and zeroed by `ResetRedemptionRateController`; the bound is\n`INTEGRAL_CLAMP` (spec §8)."
         },
         {
           "name": "last_updated_at",
           "type": "u64",
-          "docs": "Unix milliseconds of the last `update_redemption_rate` call (or of\n`initialize_program`, for the initial state)."
+          "docs": "Unix milliseconds of the last re-anchor: a controller tick\n(`UpdateRedemptionRate` / `RefreshGlobals`), `ResetRedemptionRateController`\nor `Initialize`."
         }
       ]
     },

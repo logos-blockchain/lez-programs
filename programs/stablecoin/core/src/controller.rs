@@ -20,7 +20,7 @@ use crate::math::{FIXED_POINT_ONE, MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS};
 /// express and keep the rate pinned long after the market turned.
 ///
 /// This is a HARD clamp — v1's deliberate divergence from RAI's leaky
-/// integrator. Placeholder pending the §15 simulation tuning pass.
+/// integrator. Placeholder pending controller tuning (spec §16).
 pub const INTEGRAL_CLAMP: i128 = RATE_DELTA_CLAMP;
 
 /// Rate-adjustment clamp (rate-explosion guard), per spec §8:
@@ -33,7 +33,7 @@ pub const INTEGRAL_CLAMP: i128 = RATE_DELTA_CLAMP;
 /// [`crate::math::MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS`] window. Together with
 /// [`MAXIMUM_REDEMPTION_PRICE`] that keeps every `u128` projection in range.
 ///
-/// Placeholder pending the §15 simulation tuning pass.
+/// Placeholder pending controller tuning (spec §16).
 pub const RATE_DELTA_CLAMP: i128 = (FIXED_POINT_ONE / 100_000_000_000) as i128;
 
 /// Lowest redemption price the controller will steer toward, per spec §8:

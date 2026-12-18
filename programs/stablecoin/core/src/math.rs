@@ -236,12 +236,11 @@ pub fn compute_current_redemption_price(
 /// `per_millisecond_rate^milliseconds_elapsed` in `U512`, saturating instead of
 /// panicking.
 ///
-/// [`compound_rate`] works in `u128`, so a rate at the top of a permitted band —
-/// the stability fee's, or the redemption rate's under its old, looser clamp —
-/// overflows it well inside the [`MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS`]
-/// window. Values that are only ever *compared* — the §6.2
-/// collateralization check — do not need to fit `u128`, so this variant keeps
-/// the factor in `U512` and saturates at the ceiling.
+/// [`compound_rate`] works in `u128`. The §8 rate bounds keep a full
+/// [`MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS`] window inside it, but values that
+/// are only ever *compared* — the §6.2 collateralization check — do not need to
+/// fit `u128`, so this variant keeps the factor in `U512` and saturates at the
+/// ceiling. That also covers states written under older bounds.
 ///
 /// Saturating only ever understates the factor, which would otherwise risk
 /// waving a position through. It cannot: the smallest value this function can
@@ -328,8 +327,8 @@ fn project_forward_wide(
 }
 
 /// [`compute_current_accumulated_rate`] widened to `U512`, for the read-side
-/// §6.2 check. A stability fee at its permitted upper bound overflows the
-/// `u128` projection well inside the compounding window.
+/// §6.2 check, which only compares the value. It also covers states written
+/// under older bounds.
 #[must_use]
 pub fn compute_current_accumulated_rate_wide(
     accumulated_rate_at_last_accrual: u128,
@@ -729,9 +728,9 @@ mod tests {
         }
     }
 
-    /// Regression for the review finding: the controller's maximum rate projects
-    /// a 1.0 anchor past `u128` in 2_700_000 ms. The narrow projection panics
-    /// there; the wide one returns the value the §6.2 check needs.
+    /// A rate of `1 + 10^-5` per ms projects a 1.0 anchor past `u128` in
+    /// 2_700_000 ms. The narrow projection panics there; the wide one returns
+    /// the value the §6.2 check needs.
     #[test]
     fn wide_redemption_price_projects_past_u128_without_panicking() {
         let rate = FIXED_POINT_ONE + FIXED_POINT_ONE / 100_000;
