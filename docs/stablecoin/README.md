@@ -2,7 +2,7 @@
 
 **RFP:** [RFP-013 Reflexive Stablecoin Protocol](https://github.com/logos-co/rfp/blob/master/RFPs/RFP-013-reflexive-stablecoin-protocol.md)
 
-**Verified against:** the stablecoin program on `refactor/lez-v0.4.x`, LEZ
+**Verified against:** the stablecoin program on `main`, LEZ
 `v0.4.1` (LEZ's actor model). The end-to-end tests in
 `programs/integration_tests/tests/stablecoin.rs` run every conversation below through the
 real guests.
@@ -510,9 +510,11 @@ lists the messages, the state types and the events.
 pub const FIXED_POINT_ONE: u128 = 10u128.pow(27);
 ```
 
-The 27-decimal choice matches MakerDAO / RAI's `RAY` precision. Representable
-compounding intervals still depend on the rate and anchor; the permitted
-parameter extremes can overflow or project a decaying price to zero (§5.2–§5.3).
+The 27-decimal choice matches MakerDAO / RAI's `RAY` precision. What stays
+representable depends on the rate, the anchor and the elapsed window: the §8
+bounds and the window clamp keep each projection inside `u128` and away from
+zero, though the stored fee accumulator reaches `u128::MAX` after about 38 years
+at the maximum fee (§5.2–§5.3).
 
 - All multiplications of fixed-point values use `u256` (`i256` for signed) intermediates to avoid overflow; results are reduced back to `u128` / `i128` after dividing by `FIXED_POINT_ONE`. The §6.2 collateralization check is the exception: it compares in `u512` and never reduces (§6.2).
 - Minting rounds the normalized-debt increment up; repayment rounds the decrement down (§6.3).
@@ -572,8 +574,8 @@ fn current_redemption_price(state: RedemptionPriceState, now: u64) -> u128 {
 
 Where `mul_div(a, b, c) = (a * b) / c` computed via u256 to avoid intermediate overflow.
 
-**Wide variants for the §6.2 check.** Both projections above return `u128` and so
-panic at the rate ceilings §8 permits (§5.2). The collateralization check only ever
+**Wide variants for the §6.2 check.** Both projections above return `u128` and panic
+on overflow; the §8 bounds keep them in range (§5.2). The collateralization check only ever
 *compares* these values, so it consumes `current_accumulated_rate_wide` and
 `current_redemption_price_wide` instead: identical `dt` clamp and compounding, but
 computed in `u512` with **saturating** multiplication rather than panicking. Saturating
@@ -1772,22 +1774,17 @@ addressed, authorized and composed:
    execution. And the integration harness has no private-transaction helpers yet. Note also
    that a position on a private owner account can be run by nobody but its owner: no one else
    can send it a message, which matters for any future liquidation (§14).
-2. **The module still targets v0.2.5.** `modules/stablecoin` still builds v0.2.5
-   transactions (account lists, nonces, three global accounts).
-   `scripts/deploy-stablecoin.sh` and the stablecoin section of
-   [`docs/testnet-runbook.md`](../testnet-runbook.md) deploy and initialize this program,
-   with a key-owned TWAP oracle price source.
-3. **Setup does not validate the collateral definition or the oracle pair** (§10.1, §10.11). A
+2. **Setup does not validate the collateral definition or the oracle pair** (§10.1, §10.11). A
    collateral id that is not a token definition surfaces as a failing `OpenPosition`; a real
    definition of the wrong token is silently accepted as the collateral; a wrong pair surfaces
    as unusable prices. Only the oracle program id is checked against the zero id; the oracle
    account, the token program, the collateral definition, the admin and the freeze authority
    are not.
-4. **Tokens sent straight to a vault are ignored and stranded.** Only `DepositCollateral` and
+3. **Tokens sent straight to a vault are ignored and stranded.** Only `DepositCollateral` and
    `OpenPosition` count collateral; nothing reconciles or recovers a donation.
-5. **A zero deposit emits no event,** and neither does a zero withdrawal; nor does
+4. **A zero deposit emits no event,** and neither does a zero withdrawal; nor does
    `ResetRedemptionRateController`.
-6. **Measured cost.** Charged cycles per transaction, measured through the real guests
+5. **Measured cost.** Charged cycles per transaction, measured through the real guests
    (`programs/integration_tests/tests/stablecoin_cycles.rs`, run with `--ignored`). Each "6 days"
    line follows a 6-day gap since the last anchor move, close to the worst-case compounding (the
    window clamp is 7 days).
@@ -1808,24 +1805,24 @@ addressed, authorized and composed:
    Every transaction is far below the wallet's default `gas_limit` of 2,000,000 and the
    10,000,000 cap, so clients need not raise the default. The heaviest is `RepayDebt`
    (289,199); the two oracle reads include the `AssertOracleReplied` self-check. Measured on LEZ
-   `v0.4.0-rc6` and risc0 3.1.
-7. **Two-step admin / freeze rotation.** `SetAdmin` / `SetFreezeAuthority` rotate in one step.
+   `v0.4.0-rc6` and risc0 3.1; counts on `v0.4.1` may differ.
+6. **Two-step admin / freeze rotation.** `SetAdmin` / `SetFreezeAuthority` rotate in one step.
    A pending-plus-accept pair would protect against a mistyped id.
-8. **Promote `INTEGRAL_CLAMP` and `RATE_DELTA_CLAMP` to admin-tunable.** Constants in v1 to keep
+7. **Promote `INTEGRAL_CLAMP` and `RATE_DELTA_CLAMP` to admin-tunable.** Constants in v1 to keep
    the surface small. Promotion needs a new engine layout (a new `StablecoinState` variant,
    §4.9) and new setters.
-9. **Leaky integrator (RAI parity).** v1 uses a hard `INTEGRAL_CLAMP` for anti-windup (§6.4);
+8. **Leaky integrator (RAI parity).** v1 uses a hard `INTEGRAL_CLAMP` for anti-windup (§6.4);
     RAI uses a per-second integral leak that exponentially decays stale deviation. Switching is
     deferred to the controller-tuning pass.
-10. **Controller tuning.** The §8 bounds and gains are v1 estimates to be locked against
+9. **Controller tuning.** The §8 bounds and gains are v1 estimates to be locked against
     simulation. With `INTEGRAL_CLAMP = RATE_DELTA_CLAMP` (`10^16`), the maximum `Ki`
     (`FIXED_POINT_ONE`) swings the integral from one bound to the other within an hour on an
     error of about `5.6 × 10^9` raw units (`≈ 5.6 × 10^-18` of `FIXED_POINT_ONE`). At the gain cap
     the controller is therefore effectively bang-bang. That is acceptable under the §8 rate
     clamp, but useful `Ki` values sit many orders of magnitude below the cap.
-11. **Liquidation and spending the surplus.** Tracked under RFP-014. Accrued fees are minted into
+10. **Liquidation and spending the surplus.** Tracked under RFP-014. Accrued fees are minted into
     the surplus holding (§6.6) and stay there.
-12. **The oracle's code runs in a keeper's transaction.** A price-reading poke executes the
+11. **The oracle's code runs in a keeper's transaction.** A price-reading poke executes the
     configured oracle program inside the keeper's transaction. On LEZ `v0.4` a signature
     grants only the root call and the engine attaches no grant to `ReadPrice`, so the oracle's
     code cannot act with the keeper's authorization (§9.5). It can still make the poke fail.

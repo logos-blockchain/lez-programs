@@ -17,10 +17,12 @@ pub struct RedemptionPriceState {
     /// decay; above means growth.
     pub redemption_rate_per_millisecond: u128,
     /// Persisted PI integral state, signed. Clamped against windup on every
-    /// `update_redemption_rate` (anti-windup bounds live in code constants in
-    /// v1; see spec §8).
+    /// controller tick (`UpdateRedemptionRate`, or `RefreshGlobals` consulting
+    /// the oracle) and zeroed by `ResetRedemptionRateController`; the bound is
+    /// `INTEGRAL_CLAMP` (spec §8).
     pub controller_integral_term: i128,
-    /// Unix milliseconds of the last `update_redemption_rate` call (or of
-    /// `initialize_program`, for the initial state).
+    /// Unix milliseconds of the last re-anchor: a controller tick
+    /// (`UpdateRedemptionRate` / `RefreshGlobals`), `ResetRedemptionRateController`
+    /// or `Initialize`.
     pub last_updated_at: u64,
 }

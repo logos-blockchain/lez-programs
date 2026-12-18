@@ -5,7 +5,8 @@
 //!
 //! State and messages outlive code (state stays on accounts, async messages in mailboxes),
 //! and Borsh encodes an enum variant as a leading tag byte. Every enum here is therefore
-//! append-only: a changed layout is a new variant, never an edit of an existing one.
+//! append-only: a changed layout is a new variant, never an edit of an existing one. `Internal`
+//! and `Pending` are the exception: neither outlives a transaction (spec §4.9).
 
 #[expect(
     clippy::arithmetic_side_effects,
