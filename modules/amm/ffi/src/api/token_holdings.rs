@@ -8,8 +8,8 @@
 //!
 //! Thin stopgap: token holdings are wallet/token-program data, not AMM data. This
 //! lives here only because `amm_ffi` is the one place wired to decode `TokenHolding`
-//! (via `token_core`); it should move to a dedicated token-program logos module once
-//! one exists.
+//! (via `token_core`); it belongs in `token_module` (which already lists wallet
+//! holdings via `walletTokenAccounts`).
 
 use serde_json::{json, Value};
 

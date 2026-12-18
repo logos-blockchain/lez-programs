@@ -54,7 +54,7 @@ reports, which is often just an error code.
 
 | Method | Arguments | Result payload |
 | --- | --- | --- |
-| `programInfo` | none | Token Program ID in base58 and hex, plus the binary's `imageIdHex` when one is configured |
+| `programInfo` | none | Token Program ID in base58 and hex, `networkFingerprint` (the program ID hex), plus the binary's `imageIdHex` when one is configured |
 | `inspectDefinition` | definition ID | decoded definition: name, supply, mint authority |
 | `inspectHolding` | holding ID | decoded holding: definition, balance |
 | `walletTokenAccounts` | none | every wallet account with token state that decodes |
@@ -143,7 +143,16 @@ another token. Without that check, the chain refuses a never-used recipient
 before the Token Program even runs.
 
 `lez_core` returns nothing for an account the sequencer doesn't know, and also
-when a read fails. The module treats both as an account without state.
+when a read fails, so the module can't tell the two apart. What that means depends
+on the method:
+
+- `inspectDefinition` and `inspectHolding` fail with `account_read_failed`.
+- `walletTokenAccounts` skips the account.
+- Operation checks treat it as an account without state: a creation or
+  initialization target counts as fresh, a recipient as `recipient_not_initialized`,
+  a sender as `invalid_holding_data`.
+
+A transport failure or a malformed account reply is `backend_error` everywhere.
 
 ## Build and test
 
@@ -161,7 +170,7 @@ nix build path:.#token-module -L
 
 `tests/e2e/token-module.sh` drives the module and `lez_core` through a headless
 `logoscore` daemon against a real sequencer, one of the e2e suites (`e2e/README.md`).
-It builds `logosctl` and both modules through nix; CI runs it as `E2E → token (module)`:
+It builds `logosctl` and both modules through nix; CI runs it as `E2E → logoscore → token_module`:
 
 ```bash
 LEZ_DIR=<logos-execution-zone checkout> make e2e SUITES=token-module
