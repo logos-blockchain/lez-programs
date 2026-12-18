@@ -4,14 +4,23 @@ description: Get the program ID (Image ID) for a LEZ program. Use when the user 
 
 # program-id
 
-The program ID is the RISC Zero Image ID derived from the compiled guest ELF binary.
+A program has two ids; find out which one the user needs:
 
-The program name corresponds to a top-level workspace directory. If none is specified, discover
-available programs by looking for `<name>/methods/guest/Cargo.toml` and ask the user to pick one.
+- **Program id (address)**: the header account the program was deployed to. Calls (`spel --program`),
+  PDAs and config files use it. It comes from a deployment, not from the binary: `spel deploy` prints
+  it, and `DEPLOYMENTS.md` records each network's. Every fresh deploy gets a new one.
+- **ImageID**: the RISC Zero hash of the compiled guest. It identifies the code only.
 
-## Steps
+The program name is a directory under `programs/` with a guest at
+`programs/<name>/methods/guest/Cargo.toml` (the Makefile's `GUEST_PROGRAMS`). If none is specified,
+list those and ask the user to pick one.
 
-1. **Check if the binary exists** at `<name>/methods/guest/target/riscv32im-risc0-zkvm-elf/docker/<name>.bin`.
-2. **If missing, build it first** using `cargo risczero build --manifest-path <name>/methods/guest/Cargo.toml`.
-   - Docker must be running for this step. Fail fast if not.
-3. **Inspect the binary** with `spel-cli inspect <path-to-binary>` and report the program ID to the user.
+## Steps (ImageID)
+
+1. **Check if the binary exists** at `target/guest/<name>.bin`.
+2. **If missing, build it** with `make build-programs PROGRAMS=<name>`.
+   - Docker (with BuildKit) must be running for this step. Fail fast if not.
+3. **Print the ImageID** with `spel program-id target/guest/<name>.bin` and report it to the user.
+
+To check that a deployed program runs this binary:
+`spel program-info <program-id> --verify target/guest/<name>.bin`.
