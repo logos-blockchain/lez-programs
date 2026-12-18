@@ -90,9 +90,9 @@ pub(crate) fn assert_replied(input: &ReceiveInput) -> Response {
 /// # Failures
 /// - `"the engine is not waiting for the oracle"` when no price read is parked.
 /// - `"market price oracle reply must decode"` when the bytes are not a `PriceReply`.
-/// - For a `hard` read, in this order: `"Market price oracle does not quote the stablecoin in
-///   collateral"`, `"Market price oracle observation is dated in the future"`, `"Market price
-///   oracle observation is stale"`, `"Market price oracle reports zero price"`.
+/// - For a `hard` read, in this order: `"Market price oracle does not price the
+///   stablecoin/collateral pair"`, `"Market price oracle observation is dated in the future"`,
+///   `"Market price oracle observation is stale"`, `"Market price oracle reports zero price"`.
 pub(crate) fn on_reply(input: &ReceiveInput) -> Response {
     let mut engine = engine_state(input);
     let Some(Pending::OraclePrice { now, hard }) = engine.pending.take() else {
