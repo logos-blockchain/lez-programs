@@ -210,10 +210,6 @@ test("amm liquidity: add to the A/B pool", async (app) => {
     { timeout: 20000, interval: 500, description: "active-pool quote" },
   );
 
-  // 4. Pick the funding account for each side (add mode shows the selectors).
-  await selectAccount(app, "newPositionAccountSelectorA");
-  await selectAccount(app, "newPositionAccountSelectorB");
-
   // 5. The CTA must be DISABLED when no deposit amounts are entered — even though the pool is
   //    active. canConfirm gates on the entered amounts (+ holdings), not on any quote-side
   //    flag. resetPairDraft() clears the amount fields (the live app window persists across
@@ -236,6 +232,12 @@ test("amm liquidity: add to the A/B pool", async (app) => {
     { timeout: 20000, interval: 500, description: "CTA disabled, pool re-resolved" },
   );
   console.log("    CTA correctly disabled with no amounts entered  ✓");
+
+  // 5b. Pick the funding account for each side now, after the re-resolve: the selectors are
+  //     reloaded while the pool resolves, which drops a pick, and only a token with a single
+  //     holding is picked again on its own.
+  await selectAccount(app, "newPositionAccountSelectorA");
+  await selectAccount(app, "newPositionAccountSelectorB");
 
   // 6. Enter a deposit for token A; token B ratio-fills. Then wait for a submittable quote.
   await evaluate(app, formId, `finishActiveAmount("A", "${DEPOSIT_A}")`);
