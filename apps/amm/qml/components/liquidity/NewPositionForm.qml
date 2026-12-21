@@ -484,10 +484,11 @@ AmmActionCard {
             }
 
             // LP destination — grouped with the LP figures above. Same Input-mode account
-            // selector as the token funding rows: preselects the wallet's existing LP holding
-            // for this pool (consolidating rather than fragmenting), or shows "New LP account"
-            // when there's none (create-pool, or a pool you don't hold) so NewPositionFlow
-            // mints a fresh one.
+            // selector as the token funding rows, listing the wallet's LP holdings for the
+            // active pool: it selects the holding when exactly one matches, and lets the user
+            // pick when several do. With none selected (no match: a new pool, or one you don't
+            // hold; or no pick among several) it shows "New LP account" and NewPositionFlow
+            // mints into a new account.
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
@@ -1304,8 +1305,8 @@ AmmActionCard {
             // is display token A's holding, so it aligns with tokenA the same way.
             "holdingAId": String(root.displayIsCanonical ? root.selectedHoldingAId : root.selectedHoldingBId),
             "holdingBId": String(root.displayIsCanonical ? root.selectedHoldingBId : root.selectedHoldingAId),
-            // LP-token destination: an existing LP holding, or a fresh account when createLpNew.
-            // The submit flow (NewPositionFlow) only calls createAccountPublic() when createLpNew.
+            // LP-token destination: the selected LP holding, or a new account when none is
+            // selected (NewPositionFlow then calls createAccountPublic()).
             "lpHoldingId": String(lpSelector.selectedAccountId || ""),
             "createLpNew": lpSelector.createNewSelected,
             "lpDefinitionId": root.lpDefinitionId,

@@ -36,9 +36,9 @@ account can hold a Token and an NFT definition: each is its own row.
 Display decimals shown for bundled examples are UI inference; the Token
 Program does not store a decimal field.
 
-The backend also exposes the remaining operations for future Manage actions
-and Basecamp consumers: token `initializeHolding`, `transfer`, `burn`, `mint`
-and authority changes, and NFT `initializeNftHolding`, `transferNft`,
+The backend also exposes the remaining operations for future Inspect-tab
+actions and Basecamp consumers: token `initializeHolding`, `transfer`, `burn`,
+`mint` and authority changes, and NFT `initializeNftHolding`, `transferNft`,
 `printNft` and `burnNft`. A transfer or print recipient must be an initialized
 holding (`recipient_not_initialized`): initialize it first. A refusal in the
 wallet's simulation comes back as `transaction_refused` with a `reason`, which
@@ -55,14 +55,16 @@ session behavior and the `Logos.Wallet` control come from
 `apps/shared/wallet`.
 
 **Onboarding is non-invasive.** The app opens straight to the first screen; the
-navbar shows **Connect** (opens a password-only modal) or **Connected** + the
-account selector. There is no path picking — the wallet uses LEZ's canonical
-home, `~/.lee/wallet/` (override with `LEE_WALLET_HOME_DIR`, the same var LEZ
-honors), and its config (`wallet_config.json`) self-initializes.
+navbar shows **Connect** or **Connected** + the account selector. **Connect**
+adopts a shared wallet another app already opened, or opens an unencrypted
+storage, without asking for a password. Only encrypted storage asks for its
+password, in the **Unlock wallet** dialog. There is no path picking — the
+wallet uses LEZ's canonical home, `~/.lee/wallet/` (override with
+`LEE_WALLET_HOME_DIR`, the same var LEZ honors), and its config (`wallet_config.json`) self-initializes.
 
 Account/keystore sharing follows the runtime:
 
-- **Standalone** (`nix run .`): own core-module instance, but the canonical
+- **Standalone** (`nix run .#token-ui`): own core-module instance, but the canonical
   `~/.lee/wallet` keystore is shared with the LEZ wallet UI and any other LEZ
   app on the machine. A previously-created wallet auto-opens on launch.
 - **Inside Basecamp**: the core wallet module is a single shared instance, so on

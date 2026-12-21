@@ -28,9 +28,9 @@ Popup {
     // The balance of the single LP holding being burned from, and the accounts the
     // submit names. A burn names one LP account, so this is the withdrawal's ceiling.
     property string lpBalance: "0"
-    // The position's total LP across every holding. Each add mints into a fresh LP
-    // account, so a wallet that added twice holds two for one pool and the total can
-    // exceed what a single withdrawal reaches.
+    // The position's total LP across every holding. An add can mint into a new LP
+    // account, so a wallet may hold several for one pool and the total can exceed
+    // what a single withdrawal reaches.
     property string lpBalanceTotal: "0"
     property string lpHoldingId: ""
     // Every LP holding for this pool the burn can draw on (a split position spans
@@ -445,8 +445,8 @@ Popup {
         }
 
         // ── Source account ───────────────────────────────────────────────────
-        // A withdrawal draws on one LP account. When the position spans several
-        // (each add minted a fresh one), pick which to draw down; the percentage
+        // A withdrawal draws on one LP account. When the position spans several,
+        // pick which to draw down; the percentage
         // and the preview above track the selected account's balance.
         RowLayout {
             Layout.fillWidth: true

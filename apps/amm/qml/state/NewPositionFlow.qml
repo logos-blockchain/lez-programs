@@ -245,22 +245,24 @@ QtObject {
         }
 
         // Route by pool state: creation (price is set only on the missing-pool
-        // path) goes through createPool; the active-pool branch through addLiquidity. Both
-        // mint a fresh LP holding then submit via the lean module ops (hex ids,
-        // caller-provided accounts). Quoting for both branches is now on the lean ops
-        // (createPoolQuote / addLiquidityQuote), routed by resolvePool in requestQuoteNow.
+        // path) goes through createPool, minting into a new, empty account; the active-pool
+        // branch goes through addLiquidity, minting into the selected LP holding or, with none
+        // selected, a new account. Both submit via the module ops (hex ids, caller-provided
+        // accounts). Quoting goes through createPoolQuote / addLiquidityQuote, routed by
+        // resolvePool in requestQuoteNow.
         if (snapshot.request.price !== undefined)
             root.createPool(snapshot)
         else
             root.addLiquidity(snapshot)
     }
 
-    // Create a pool via the new createPool op. A new pool has no pre-existing LP
-    // holding, so the caller provides a fresh account: create one, then submit. No
-    // confirmation poll yet (transactionStatus is pending an upstream dependency).
+    // Create a pool via the createPool op, minting the initial LP into a new account. The
+    // LP account must be empty: the token program initializes the holding there and refuses
+    // one that already holds state. The form offers no LP holdings here (they come from an
+    // active pool's quote), so this creates the account. No confirmation poll yet
+    // (transactionStatus is pending an upstream dependency).
     function createPool(snapshot) {
-        // If the user picked an existing LP holding, mint straight into it; otherwise create a
-        // fresh account first. Create-pool has no existing LP, so it always takes the fresh path.
+        // A passed-in account is used as is; the token program accepts it only while empty.
         if (!snapshot.createLpNew && String(snapshot.lpHoldingId || "").length > 0) {
             root.submitCreatePool(snapshot, String(snapshot.lpHoldingId))
             return
@@ -312,8 +314,8 @@ QtObject {
     }
 
     // Add liquidity to an existing pool via the addLiquidity op. The minted LP goes to the
-    // holding the user chose (createLpNew=false), consolidating an existing position — or to a
-    // fresh account when they opt to create one. The module confirms initialization
+    // holding selected under "Receive LP into", consolidating an existing position, or to a
+    // new account when none is selected. The module confirms initialization
     // before it submits the deposit. Retries reuse the new LP account.
     function addLiquidity(snapshot) {
         if (!snapshot.createLpNew && String(snapshot.lpHoldingId || "").length > 0) {

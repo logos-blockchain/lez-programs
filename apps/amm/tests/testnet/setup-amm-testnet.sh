@@ -2,7 +2,7 @@
 #
 # setup-amm-testnet.sh
 # --------------------
-# Deploy the token/amm/twap/token-mint-authority programs, mint four fungible
+# Deploy the token/amm/twap/token-mint-authority/nft programs, mint four fungible
 # tokens, initialize the AMM, and create the A/B pool — from scratch — against a
 # LEZ v0.4.1 sequencer, then deploy and initialize the stablecoin
 # (scripts/deploy-stablecoin.sh; DEPLOY_STABLECOIN=0 skips it). This is the
@@ -23,14 +23,15 @@
 # Token D is created ON-CHAIN but deliberately LEFT OUT of the written token config
 # (amm-tokens.json) — it is the "custom" token the custom-token.mjs test pastes by
 # id to confirm the liquidity view resolves and adds an unlisted token. Its id is
-# written to custom-token.json for that test to read.
+# written to custom-token-manifest.json for that test to read.
 #
 # DETERMINISTIC TEST WALLET: by default the script bootstraps an ISOLATED wallet
 # (git-ignored, under this folder) by restoring it from a fixed BIP-39 mnemonic
 # and creating its accounts in a fixed order. The wallet's BIP-32 key tree makes
 # those account ids reproducible across machines, so the whole team gets the
-# same token/holding ids — and the script auto-writes apps/amm/amm-tokens.json
-# from them for the UI. It never touches your personal ~/.lee/wallet.
+# same token/holding ids — and the script auto-writes
+# apps/amm/tests/testnet/amm-tokens.json from them for the UI. It never touches
+# your personal ~/.lee/wallet.
 #
 # Program IDs and all AMM PDAs (config, pool, vaults, LP, tick) are DERIVED at
 # runtime from the deployed binaries + the token definition accounts, so this

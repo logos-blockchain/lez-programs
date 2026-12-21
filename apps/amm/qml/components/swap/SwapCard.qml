@@ -179,8 +179,7 @@ Rectangle {
 
     function requestQuoteIn() {
         root.quoteInError = ""
-        // Only the exact-input (Sell) direction is server-quoted; the Buy
-        // direction is still a local preview (see DummySwapState).
+        // Exact-input quote, for the Sell side; requestQuoteOut handles the Buy side.
         if (root.backend && root.editingSide === "sell" && root.sellToken && root.buyToken
             && root.parsedSellInput > 0) {
             // Invalidate the previous quote up front: while a re-quote is pending
