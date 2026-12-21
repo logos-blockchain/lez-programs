@@ -705,8 +705,10 @@ current_redemption_price = clamp(state.redemption_price_at_last_update
 market_price = normalize(oracle.price, oracle.base_asset, oracle.quote_asset)  // §4.8
 error: i256 = (current_redemption_price as i256) - (market_price as i256)
 
-// 3. Update integral state (clamped for anti-windup).
-integral_delta = (params.controller_integral_gain as i256) * error * (dt as i256) / FIXED_POINT_ONE
+// 3. Update integral state (clamped for anti-windup). The integral accrues over
+//    the same window the price projection compounds over (§5.3).
+integral_dt = min(dt, MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS)
+integral_delta = (params.controller_integral_gain as i256) * error * (integral_dt as i256) / FIXED_POINT_ONE
 new_integral = state.controller_integral_term + integral_delta
 new_integral = clamp(new_integral, -INTEGRAL_CLAMP, INTEGRAL_CLAMP)
 
@@ -743,7 +745,7 @@ The signs work out so that **positive gains drive the system toward stability** 
 It works from the gap, `error = redemption_price − market_price` (positive ⇒ coin trading below target, i.e. too cheap), and combines two reactions:
 
 - **Proportional** — `Kp × error`, where `Kp` (`controller_proportional_gain`) is a fixed dial the operator sets for how strongly to react to the gap *right now*.
-- **Integral** — a running memory (`controller_integral_term`, which **starts at `0` at launch**) that each update grows by `Ki × error × Δt`, where `Ki` (`controller_integral_gain`) is the dial for how strongly a gap that *won't go away* feeds in. The memory is what corrects small-but-persistent deviations that the proportional term alone would miss.
+- **Integral** — a running memory (`controller_integral_term`, which **starts at `0` at launch**) that each update grows by `Ki × error × min(Δt, window)` (the window being `MAXIMUM_COMPOUNDING_WINDOW_MILLISECONDS`), where `Ki` (`controller_integral_gain`) is the dial for how strongly a gap that *won't go away* feeds in. The memory is what corrects small-but-persistent deviations that the proportional term alone would miss.
 
 Their sum is the rate adjustment, added to `1.0`. Because there is **no negation**, the adjustment carries the same sign as `error`: too cheap ⇒ rate above `1.0` ⇒ redemption price goes up ⇒ holding the coin becomes more rewarding and minting tightens ⇒ market pulled **up** toward the target. Too expensive ⇒ the mirror image. As the market reaches the target, `error → 0`, the rate returns to `1.0`, and the price holds.
 
@@ -759,7 +761,7 @@ flowchart LR
     Oracle -->|"collateral per stablecoin, fixed point (§4.8)"| Err
 
     Err --> P[proportional_term<br/>= Kp × error / FIXED_POINT_ONE]
-    Err --> IDelta[integral_delta<br/>= Ki × error × Δt / FIXED_POINT_ONE]
+    Err --> IDelta["integral_delta<br/>= Ki × error × min(Δt, window) / FIXED_POINT_ONE"]
 
     StateOld -->|prev integral| IClamp
     IDelta --> IClamp[new_integral<br/>clamp ±INTEGRAL_CLAMP]
