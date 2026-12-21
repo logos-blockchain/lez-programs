@@ -602,7 +602,9 @@ async function reviewAndSubmit(flow, app) {
   await shot("definition-submitted");
 }
 
-async function readBack(flow, app, definitionHex) {
+// Waits for the definition with `holdingHex` listed under it: a read still in progress can
+// show the definition before its holding.
+async function readBack(flow, app, definitionHex, holdingHex) {
   const { shot, phase } = flow;
   await selectTab(app, "tokenInspectTab", "tokenManagePage");
   await app.waitFor(
@@ -620,6 +622,8 @@ async function readBack(flow, app, definitionHex) {
       record = await networkDefinition(app, definitionHex);
       if (!record)
         throw new Error(`definition ${definitionHex} not read from the chain yet`);
+      if (!(record.holdings || []).some((item) => sameAccount(item.id, holdingHex)))
+        throw new Error(`holding ${holdingHex} not read from the chain yet`);
     },
     { timeout: 60000, interval: 1200, description: "created definition read back from the chain" },
   );
@@ -667,7 +671,7 @@ async function createFungibleAndVerify(app, authorityMode) {
   };
 
   await reviewAndSubmit(flow, app);
-  const record = await readBack(flow, app, definitionHex);
+  const record = await readBack(flow, app, definitionHex, expected.holdingHex);
   verifyFungibleRecord(record, expected);
   console.log(`    ${authorityMode}: app read back ${definitionHex}: ${record.name}, supply ${record.rawSupply}`);
 
@@ -706,7 +710,7 @@ async function createNftAndVerify(app) {
   };
 
   await reviewAndSubmit(flow, app);
-  const record = await readBack(flow, app, definitionHex);
+  const record = await readBack(flow, app, definitionHex, expected.holdingHex);
   verifyNftRecord(record, expected);
   console.log(`    nft: app read back ${definitionHex}: ${record.name}, ${record.printableCopies} printable`);
 
