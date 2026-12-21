@@ -131,8 +131,9 @@ spel --idl <IDL> --program <PROGRAM_ID> --fee-payer "$PAYER" send \
 - **`--root`** is the actor the transaction's message goes to.
 - **`--actor`** declares another actor the message reaches. LEZ loads only declared actors:
   a message to an undeclared one fails the transaction, and so does a token credit to an
-  undeclared public holding. Declaring an actor that isn't reached is harmless. Each step
-  below lists the full set and passes `--no-auto-actors`, so spel adds nothing of its own.
+  undeclared public holding. Declaring an actor that isn't reached is harmless. The token
+  steps let spel declare the actors named in the message's account fields; the other steps
+  list the full set and pass `--no-auto-actors`, so spel adds nothing of its own.
 - **`--signer`** signs with that account's key. The signature authorizes every declared
   actor on that account, and only on the root call: a handler passes authority on only as
   explicit grants.

@@ -44,9 +44,8 @@ check-lez-core-version:
 fmt:
 	cargo +nightly fmt --all
 
-# IDLs of the programs ported to the actor model, generated from their core crates, which mark
-# their message enum, state types and event trait. The others keep their v1 IDLs in artifacts/
-# until their ports. `make idl PROGRAM=<name>` generates only that one.
+# Program IDLs, generated from their core crates, which mark their message enum, state types
+# and event trait. `make idl PROGRAM=<name>` generates only that one.
 IDL_PROGRAMS := token nft twap_oracle token_mint_authority ata amm stablecoin
 
 idl:
@@ -76,7 +75,7 @@ release:
 	git tag -a "$$VERSION" -m "$$VERSION" && \
 	echo "Tagged $$VERSION. Push with: git push origin $$(git rev-parse --abbrev-ref HEAD) $$VERSION"
 
-# Build and run the Logos module test suites (amm, token, stablecoin, oracle).
+# Build and run the Logos module test suites (amm, token, nft, stablecoin, oracle).
 # Building each *-module-tests package runs its tests; -L prints their output.
 .PHONY: test-modules
 test-modules:
