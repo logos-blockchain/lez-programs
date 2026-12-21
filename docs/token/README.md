@@ -7,9 +7,10 @@ alone; the only order is "create a definition before you use it".
 The token program is fungible only. NFTs are a separate program, `programs/nft`, with its own
 IDL and runbook ([`docs/nft/README.md`](../nft/README.md)).
 
-**Verified against:** the token program on `refactor/lez-v0.4.x`, LEZ's actor model
-(`v0.4.0-rc3`), and the `spel` CLI from spel's `refactor/lez-v0.4.x`
-(`c90ca0b`), on a local sequencer. `scripts/e2e-token-nft.sh` runs the same flows.
+Targets LEZ v0.4.1 and `spel` v0.8.1. The `token` e2e suite (`e2e/suites/token.sh`, run by
+`e2e/run.sh`; see [`e2e/README.md`](../../e2e/README.md)) covers the main flows, minting with
+the definition as its own authority (7a). A separate mint authority (7b) and rotating or
+renouncing it (8) are outside the suite.
 
 > **A program is its address.** Every deploy gets a new address, and it is a different
 > program: token state lives on an account per program, so definitions and holdings created

@@ -321,7 +321,7 @@ with (step 6), where they become the pool's token A and token B.
 |---|---|---|
 | amm | `cargo run -q -p amm_program --example amm_pdas -- <amm> <owner> [<twap> <def_a> <def_b>]` | config; + pool, vault_a/b, pool_definition_lp, lp_lock_holding, current_tick_account, protocol_fee_a/b |
 | twap_oracle | `cargo run -q -p twap_oracle_program --example twap_oracle_pdas -- <twap> <price_source> <source_program \| key> [<window>]` | current_tick_account; + price_observations, oracle_price_account (with a window) |
-| ata | `cargo run -q -p ata_program --example ata_pdas -- <ata> <token> <owner> <definition>` | the ATA address |
+| ata | `cargo run -q -p ata_program --example ata_pdas -- <ata> <asset> <owner> <definition>` | the ATA address |
 | token_mint_authority | `cargo run -q -p token_mint_authority_program --example mint_authority -- <faucet> <token>` | the faucet's mint authority, as `base58:` and `hex:` lines |
 | token_mint_authority | `cargo run -q -p token_mint_authority_program --example faucet_allowance -- <faucet> <token> <claimant> <definition>` | the claimant's allowance, as `base58:` and `hex:` lines |
 | stablecoin | `cargo run -q -p stablecoin_program --example stablecoin_pdas -- <stablecoin> [<owner>]` | engine, stablecoin_definition, surplus_holding; + that owner's position_vault |
