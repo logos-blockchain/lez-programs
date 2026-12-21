@@ -196,9 +196,8 @@
           # Basecamp rejects `prefer :/qt/qml/...` with "Invalid null URL", and
           # keeping the module at the root (never under qml/) avoids leaking
           # qml/NavBar.qml et al. into Basecamp's shared import path where it
-          # would collide with other plugins' identically-named types. Standalone
-          # reaches this root module via QML_IMPORT_PATH (see the amm-ui app
-          # wrapper). Keep in sync with tokenAppOutputs / apps/amm/flake.nix.
+          # would collide with other plugins' identically-named types. Keep in
+          # sync with tokenAppOutputs / apps/amm/flake.nix.
           walletQmlInstallDir="$out/lib/Logos/Wallet"
           mkdir -p "$walletQmlInstallDir"
           cp -r "$walletQmlDir/." "$walletQmlInstallDir/"
@@ -247,9 +246,7 @@
           #      root means only the root is shared — putting it under qml/ would
           #      also leak qml/NavBar.qml et al. into that shared namespace and
           #      collide with other plugins' identically-named types (e.g. amm's
-          #      NavBar). Standalone reaches this root module via QML_IMPORT_PATH
-          #      (see the token-ui app wrapper), not a qml/ stub. Keep in sync
-          #      with apps/amm.
+          #      NavBar). Keep in sync with apps/amm.
           walletQmlInstallDir="$out/lib/Logos/Wallet"
           mkdir -p "$walletQmlInstallDir"
           cp -r "$walletQmlDir/." "$walletQmlInstallDir/"
@@ -446,21 +443,16 @@
       # plugin-dir it loads at runtime, so dlopen fails with "Failed to load UI
       # plugin". Adding the crate's store lib dir to DYLD's fallback search path
       # lets the loader find it (the store path stays in the closure).
-      # Also prepend the AMM UI module's `lib` dir to QML_IMPORT_PATH so the
-      # standalone shell resolves `import Logos.Wallet` from the plugin ROOT
-      # (staged there, never under qml/, by the appOutputs postInstall — see the
-      # wrapTokenQmlImportPath rationale). logos-standalone-app appends any
-      # pre-existing QML_IMPORT_PATH to what it sets.
+      # No QML_IMPORT_PATH: the app runs in Basecamp's dev launcher, which finds
+      # Logos.Wallet in the plugin tree and refuses imports from other paths.
       wrapWithDyld = system: app:
         let
           pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
           ammFfi = crateOutputs.packages.${system}.amm_ffi;
-          moduleDir = appPkgs.${system}.default;
         in
         app // {
           program = "${pkgs.writeShellScript "run-amm-ui" ''
             export DYLD_FALLBACK_LIBRARY_PATH="${ammFfi}/lib''${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
-            export QML_IMPORT_PATH="${moduleDir}/lib''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
             exec ${app.program} "$@"
           ''}";
         };
@@ -496,32 +488,10 @@
         // (if attrs ? ui-tests then { amm-ui-tests = wrapAmmUiTests system attrs.ui-tests; } else { })
       ) appApps;
 
-      # Prepend the token UI module's `lib` dir to QML_IMPORT_PATH before the
-      # standalone shell runs. The shared Logos.Wallet module is staged at the
-      # plugin ROOT (lib/Logos/Wallet), NOT under the view dir (lib/qml) — see
-      # the tokenAppOutputs postInstall for why (Basecamp shared-import-path
-      # collisions). But the standalone shell only searches the view dir for
-      # unqualified imports, so `import Logos.Wallet` from lib/qml/Main.qml would
-      # not resolve without help. logos-standalone-app appends any pre-existing
-      # QML_IMPORT_PATH to the paths it sets, so exporting lib here makes the
-      # root module resolvable with no qml/ stub. tokenAppPkgs.<sys>.default is
-      # the module derivation whose /lib is the plugin dir the app loads.
-      wrapTokenQmlImportPath = system: app:
-        let
-          pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
-          moduleDir = tokenAppPkgs.${system}.default;
-        in
-        app // {
-          program = "${pkgs.writeShellScript "run-token-ui" ''
-            export QML_IMPORT_PATH="${moduleDir}/lib''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
-            exec ${app.program} "$@"
-          ''}";
-        };
-
       renamedTokenApps = builtins.mapAttrs (
         system: attrs:
         (builtins.removeAttrs attrs [ "default" "ui-tests" ])
-        // (if attrs ? default then { token-ui = wrapTokenQmlImportPath system attrs.default; } else { })
+        // (if attrs ? default then { token-ui = attrs.default; } else { })
         // (if attrs ? ui-tests then { token-ui-tests = attrs.ui-tests; } else { })
       ) tokenAppApps;
 
