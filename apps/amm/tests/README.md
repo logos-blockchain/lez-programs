@@ -49,7 +49,10 @@ creates a seeded pool, and writes the test token config.
 ## Full isolated run
 
 From the **repo root**, with `wallet` / `spel` / `cargo` / `nix` on `PATH`, a
-local sequencer running, and the guest binaries built (`make build-programs`):
+local sequencer running, and the guest binaries built (`make build-programs`). Start
+from a fresh chain (`make clean-sequencer && make run-sequencer-standalone` in the LEZ
+checkout): the setup deploys to fixed header labels. On a fresh chain, run the setup
+with `FORCE_BOOTSTRAP=1` so it restores the test wallet again.
 
 ```bash
 # 0. Once: build the JS test framework (symlinked where swap.mjs expects it)
@@ -58,16 +61,24 @@ nix build .#test-framework -o apps/amm/result-mcp
 # 1. Bootstrap the isolated wallet + deploy programs + create the pool.
 #    Writes apps/amm/tests/testnet/{.wallet, amm-tokens.json, amm-pools.json, ...}
 #    and prints the launch command for step 2. Nothing else is touched.
-TEST_SEQUENCER_ADDR=http://127.0.0.1:3040 apps/amm/tests/testnet/setup-amm-testnet.sh
+FORCE_BOOTSTRAP=1 TEST_SEQUENCER_ADDR=http://127.0.0.1:3040 \
+  apps/amm/tests/testnet/setup-amm-testnet.sh 2>&1 | tee /tmp/amm-setup.log
+
+# The AMM program and config ids from the launch command the setup prints:
+eval "$(grep -oE 'AMM_(PROGRAM|CONFIG)_ID=[1-9A-HJ-NP-Za-km-z]+' /tmp/amm-setup.log \
+  | tail -2 | sed 's/^/export /')"
 
 # 2. Terminal 1 — launch the UI against ONLY the isolated wallet + test tokens.
+#    A new terminal doesn't have the ids: run the `eval` above in it first.
 #    CUSTOM_TOKEN_CONFIG (where the app persists tokens added by id) defaults to the
 #    per-user store; set it to an isolated path so custom-token.mjs controls the store
 #    (it clears this file before + after running). Required for custom-token.mjs to
 #    avoid touching your real custom-token store.
+#    `nix run .#amm-ui` opens the app in Basecamp's standalone mode (Basecamp's dev
+#    launcher hosting only this app and its backend module), not a separate shell.
 LEE_WALLET_HOME_DIR=$(pwd)/apps/amm/tests/testnet/.wallet \
-  AMM_PROGRAM_ID=<deployed-amm-program-id> \
-  AMM_CONFIG_ID=<amm-config-id> \
+  AMM_PROGRAM_ID=$AMM_PROGRAM_ID \
+  AMM_CONFIG_ID=$AMM_CONFIG_ID \
   TOKENS_CONFIG=$(pwd)/apps/amm/tests/testnet/amm-tokens.json \
   AMM_POOLS_CONFIG=$(pwd)/apps/amm/tests/testnet/amm-pools.json \
   CUSTOM_TOKEN_CONFIG=$(pwd)/apps/amm/tests/testnet/custom-tokens.json \
@@ -93,8 +104,8 @@ stops if `custom-token-manifest.json` or `faucet.json` there can't be opened.
 
 ```bash
 LEE_WALLET_HOME_DIR=$(pwd)/apps/amm/tests/testnet/.wallet \
-  AMM_PROGRAM_ID=<deployed-amm-program-id> \
-  AMM_CONFIG_ID=<amm-config-id> \
+  AMM_PROGRAM_ID=$AMM_PROGRAM_ID \
+  AMM_CONFIG_ID=$AMM_CONFIG_ID \
   TOKENS_CONFIG=$(pwd)/apps/amm/tests/testnet/amm-tokens.json \
   AMM_POOLS_CONFIG=$(pwd)/apps/amm/tests/testnet/amm-pools.json \
   CUSTOM_TOKEN_CONFIG=$(pwd)/apps/amm/tests/testnet/custom-tokens.json \

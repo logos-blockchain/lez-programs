@@ -64,7 +64,8 @@ wallet uses LEZ's canonical home, `~/.lee/wallet/` (override with
 
 Account/keystore sharing follows the runtime:
 
-- **Standalone** (`nix run .#token-ui`): own core-module instance, but the canonical
+- **Standalone** (`nix run .#token-ui`, Basecamp's standalone mode: its dev launcher
+  hosting only this app): own core-module instance, but the canonical
   `~/.lee/wallet` keystore is shared with the LEZ wallet UI and any other LEZ
   app on the machine. A previously-created wallet auto-opens on launch.
 - **Inside Basecamp**: the core wallet module is a single shared instance, so on
