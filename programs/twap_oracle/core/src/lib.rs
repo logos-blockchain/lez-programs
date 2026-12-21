@@ -6,7 +6,8 @@
 //!
 //! State and messages outlive code (state stays on accounts, async messages in mailboxes),
 //! and Borsh encodes an enum variant as a leading tag byte. Every enum here is therefore
-//! append-only: a changed layout is a new variant, never an edit of an existing one.
+//! append-only: a changed layout is a new variant, never an edit of an existing one. `Internal`
+//! and `Pending` are the exception: neither outlives a transaction.
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use lee_core::{
@@ -23,7 +24,7 @@ pub use price::{price_to_tick, tick_to_oracle_price, PRICE_FRACTIONAL_BITS};
 
 /// Maximum tick delta injected into the accumulator per observation.
 ///
-/// Matches the Uniswap v4 truncated oracle hook reference value (~2.39× price move per block).
+/// Matches the Uniswap v4 truncated oracle hook reference value (~2.49× price move per block).
 /// An attacker who moves the pool by more than this in one block still only injects
 /// `MAX_TICK_DELTA` ticks into the cumulative — they must sustain the manipulation across
 /// many blocks while arbitrage erodes their position.

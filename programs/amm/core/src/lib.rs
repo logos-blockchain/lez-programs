@@ -24,10 +24,10 @@ pub const FEE_TIER_BPS_5: u128 = 5;
 pub const FEE_TIER_BPS_30: u128 = 30;
 pub const FEE_TIER_BPS_100: u128 = 100;
 
-/// The supported fee tiers (raw bps), ascending — the canonical list for off-chain callers
-/// (the module/UI) to enumerate without hardcoding. The guest's check stays `is_supported_fee_tier`
-/// below (its `match` is unchanged, so this addition does not affect the program ImageID — the
-/// const is unused on-chain); `fee_tiers_list_matches_the_check` locks the two together.
+/// The fee tiers (raw bps), ascending — presets for off-chain callers (the module/UI) to offer.
+/// The program does not enforce them: it accepts any `swap_fee_bps` below
+/// `FEE_BPS_DENOMINATOR` (`assert_valid_swap_fee_bps`). `fee_tiers_list_matches_the_check` keeps
+/// this list and `is_supported_fee_tier` in step.
 pub const SUPPORTED_FEE_TIERS: [u128; 4] = [
     FEE_TIER_BPS_1,
     FEE_TIER_BPS_5,
@@ -202,8 +202,8 @@ pub fn price_impact_bps(
 /// Returns `(effective_amount_in, amount_out)`; both are `0` when the fee-adjusted
 /// input rounds to zero. Saturating: an out-of-range fee, or the impossible
 /// `reserve_in + effective` overflow (would need a reserve near `u128::MAX`),
-/// degrades to `0` output rather than panicking. Callers validate the fee tier and
-/// enforce their own nonzero / min-out checks.
+/// degrades to `0` output rather than panicking. Callers validate the fee
+/// (`fee_bps < FEE_BPS_DENOMINATOR`) and enforce their own nonzero / min-out checks.
 #[must_use]
 pub fn swap_exact_in_amounts(
     amount_in: u128,
@@ -255,7 +255,7 @@ pub fn swap_exact_out_amounts(
     let effective_in_min = mul_div_ceil(reserve_in, amount_out, denominator);
     let fee_multiplier = FEE_BPS_DENOMINATOR.checked_sub(fee_bps)?;
     if fee_multiplier == 0 {
-        return None; // fee_bps == FEE_DENOM (impossible for a supported tier)
+        return None; // fee_bps == FEE_DENOM (the config check keeps fees below it)
     }
     let required_in = mul_div_ceil(effective_in_min, FEE_BPS_DENOMINATOR, fee_multiplier);
     Some((effective_in_min, required_in))
@@ -383,8 +383,8 @@ pub fn compute_vault_pda_seed(pool_id: AccountId, definition_token_id: AccountId
 
 /// Account id of the instance-wide protocol-fee holding for `(config_id, token_definition_id)`.
 /// Protocol fees for a token accumulate here across every pool in the namespace; the holding is an
-/// AMM-owned PDA created lazily on the first protocol-fee transfer (like a vault) and spent under
-/// this seed by `WithdrawProtocolFees`.
+/// AMM-owned PDA initialized, like the vaults, when a pool with that token is created, and spent
+/// under this seed by `WithdrawProtocolFees`.
 #[must_use]
 pub fn compute_protocol_fee_pda(
     amm_program_id: AccountId,
@@ -467,7 +467,7 @@ mod tests {
 
     #[test]
     fn fee_tiers_list_matches_the_check() {
-        // The enumerated list must agree with the guest's `is_supported_fee_tier` match: every
+        // The enumerated list must agree with the `is_supported_fee_tier` match: every
         // listed tier is accepted, and nothing adjacent to them is (guards a drifted list).
         for tier in SUPPORTED_FEE_TIERS {
             assert!(

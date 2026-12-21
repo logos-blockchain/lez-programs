@@ -4,11 +4,11 @@
 //!   cargo run -q -p amm_program --example amm_pdas -- <amm_account_id> <owner>
 //! [<twap_account_id> <defA> <defB>]
 //!
-//! Since LEZ v0.2.5 a program is addressed by the account id of its deployed `ProgramHeader`,
-//! not by its ImageID, so every argument is a base58 account id. AMM instances are namespaced
+//! A program is addressed by the account id of its deployed `ProgramHeader`, not by its
+//! ImageID, so every argument is a base58 account id. AMM instances are namespaced
 //! by `(owner, nonce)`; this prints the owner's default instance (all-zero nonce). With
 //! `<amm_account_id> <owner>` it prints the instance's config PDA; with all args it also prints
-//! the pool/vault/LP/lock/oracle and protocol-fee-holding PDAs.
+//! the pool/vault/LP/lock PDAs, the pool's TWAP current-tick actor and the protocol-fee holdings.
 
 use std::str::FromStr;
 
@@ -56,7 +56,7 @@ fn main() {
         );
         let current_tick = PriceSource::program(Actor::new(pool, amm)).current_tick_account_id();
         println!("current_tick_account {current_tick}");
-        println!("oracle_actor         {:?}", Actor::new(current_tick, twap));
+        println!("current_tick_actor   {:?}", Actor::new(current_tick, twap));
         // Protocol-fee holdings are per (config, token definition) — the input token's holding is
         // the one a swap credits and `WithdrawProtocolFees` drains.
         println!(
