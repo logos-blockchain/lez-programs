@@ -96,6 +96,7 @@ LEE_WALLET_HOME_DIR=$(pwd)/apps/amm/tests/testnet/.wallet \
   AMM_PROGRAM_ID=<deployed-amm-program-id> \
   AMM_CONFIG_ID=<amm-config-id> \
   TOKENS_CONFIG=$(pwd)/apps/amm/tests/testnet/amm-tokens.json \
+  AMM_POOLS_CONFIG=$(pwd)/apps/amm/tests/testnet/amm-pools.json \
   CUSTOM_TOKEN_CONFIG=$(pwd)/apps/amm/tests/testnet/custom-tokens.json \
   nix run .#amm-ui-tests
 ```
