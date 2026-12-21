@@ -30,6 +30,7 @@ suite, `<program>-module`, drives a Logos core module and `lez_core` through a h
 | `token_mint_authority-private` | faucet claims by private claimants |
 | `token-module` | `token_module`: create, initialize, transfer, burn, mint, the mint authority (also minting into its own holding), revocation; refusals before sending and in simulation |
 | `nft-module` | `nft_module`: create, initialize, print, transfer, burn; refusals before sending and in simulation |
+| `oracle-module` | `oracle_module`: a key creates its feed, opens a window and moves its price; anyone records and publishes, the source paying for its own record; refusals before sending |
 
 ## Versions
 
@@ -47,7 +48,7 @@ Needs Docker (for the guests), `jq`, `openssl` and `cargo` (and nix, for the mod
 e2e/build-tools.sh lez <LEZ checkout>     # its sequencer and wallet
 e2e/build-tools.sh spel <spel checkout>   # then put <spel checkout>/target/release on PATH
 
-make build-programs PROGRAMS="token nft token_mint_authority"
+make build-programs PROGRAMS="token nft token_mint_authority twap_oracle"
 LEZ_DIR=<LEZ checkout> make e2e                      # every suite
 LEZ_DIR=<LEZ checkout> make e2e SUITES="token nft"   # some
 ```

@@ -1,53 +1,61 @@
-#include <logos_clib_mock.h>
+#include "mock_oracle_ffi.h"
 
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
+#include <vector>
 
 extern "C" {
 #include "oracle_ffi.h"
 }
 
-// Inspect the actual C++ -> Rust wire requests, not just the call count.
-std::string oracleLastProgramRequest;
-std::string oracleLastFeedRequest;
-std::string oracleLastPlanRequest;
-
+namespace oracle_test::ffi {
 namespace {
-char* response(const char* function) {
-    LOGOS_CMOCK_RECORD(function);
-    const char* value = LOGOS_CMOCK_RETURN_STRING(function);
-    if (value == nullptr) return nullptr;
-    const auto size = std::strlen(value) + 1;
-    auto* copy = static_cast<char*>(std::malloc(size));
-    if (copy != nullptr) std::memcpy(copy, value, size);
-    return copy;
+using json = nlohmann::json;
+
+std::map<std::string, std::string> replies;
+std::map<std::string, std::vector<json>> requests;
+
+char* copy(const std::string& value) {
+    auto* result = static_cast<char*>(std::malloc(value.size() + 1));
+    if (result != nullptr) std::memcpy(result, value.c_str(), value.size() + 1);
+    return result;
 }
 }  // namespace
 
-extern "C" char* oracle_program_info(const char* request) {
-    oracleLastProgramRequest = request;
-    return response("oracle_program_info");
+void reset() {
+    replies.clear();
+    requests.clear();
 }
-extern "C" char* oracle_feed_addresses(const char* request) {
-    oracleLastFeedRequest = request;
-    return response("oracle_feed_addresses");
+void success(const std::string& name, const json& value) {
+    replies[name] = json{{"ok", true}, {"value", value}}.dump();
 }
-// One mock per planner; each records its last request for wire assertions.
-#define ORACLE_PLAN_MOCK(name)                          \
-    extern "C" char* name(const char* request) {        \
-        oracleLastPlanRequest = request;                \
-        return response(#name);                         \
-    }
-ORACLE_PLAN_MOCK(oracle_create_current_tick_account_plan)
-ORACLE_PLAN_MOCK(oracle_create_price_observations_plan)
-ORACLE_PLAN_MOCK(oracle_create_oracle_price_account_plan)
-ORACLE_PLAN_MOCK(oracle_update_current_tick_plan)
-ORACLE_PLAN_MOCK(oracle_record_tick_plan)
-ORACLE_PLAN_MOCK(oracle_publish_price_plan)
-#undef ORACLE_PLAN_MOCK
+void failure(const std::string& name, const std::string& error) {
+    replies[name] = json{{"ok", false}, {"error", error}}.dump();
+}
+int calls(const std::string& name) { return static_cast<int>(requests[name].size()); }
+json lastRequest(const std::string& name) {
+    const auto it = requests.find(name);
+    return it == requests.end() || it->second.empty() ? json() : it->second.back();
+}
 
-extern "C" void oracle_free(char* value) {
-    LOGOS_CMOCK_RECORD("oracle_free");
-    std::free(value);
+char* invoke(const char* name, const char* request_json) {
+    requests[name].push_back(json::parse(request_json));
+    const auto reply = replies.find(name);
+    return reply == replies.end() ? nullptr : copy(reply->second);
 }
+}  // namespace oracle_test::ffi
+
+#define ORACLE_MOCK(name) \
+    extern "C" char* name(const char* request) { return oracle_test::ffi::invoke(#name, request); }
+ORACLE_MOCK(oracle_program_id)
+ORACLE_MOCK(oracle_feed_addresses)
+ORACLE_MOCK(oracle_feed_state)
+ORACLE_MOCK(oracle_create_current_tick_account_plan)
+ORACLE_MOCK(oracle_create_price_accounts_plan)
+ORACLE_MOCK(oracle_update_current_tick_plan)
+ORACLE_MOCK(oracle_record_tick_plan)
+ORACLE_MOCK(oracle_publish_price_plan)
+
+extern "C" void oracle_free(char* value) { std::free(value); }

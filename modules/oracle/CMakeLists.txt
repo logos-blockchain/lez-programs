@@ -17,8 +17,12 @@ logos_module(
     SOURCES
         src/oracle_module_impl.h
         src/oracle_module_impl.cpp
-        src/oracle_module_support.h
-        src/oracle_module_support.cpp
+        src/oracle_account_read.h
+        src/oracle_account_read.cpp
+        src/oracle_program_binary.h
+        src/oracle_program_binary.cpp
+        src/oracle_transaction.h
+        src/oracle_transaction.cpp
     EXTERNAL_LIBS
         oracle_ffi
 )
