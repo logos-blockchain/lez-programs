@@ -34,13 +34,8 @@ pub(crate) fn parse_hex_32(value: &str, label: &str) -> Result<[u8; 32], String>
     Ok(bytes)
 }
 
-/// Parses a program's account id -- the id of its deployed `ProgramHeader` account.
-///
-/// The wire format is unchanged: 64 lowercase hex characters, the same 32 bytes
-/// callers already pass. Before LEZ v0.2.5 those bytes were reassembled into a
-/// `ProgramId` (`[u32; 8]`, the ImageID); they are now an `AccountId` directly.
-/// `From<ProgramId> for AccountId` expands the words little-endian, so a program
-/// deployed at the image-id bijection address has the same hex as before.
+/// Parses a program's account id -- the id of its deployed `ProgramHeader` account,
+/// as 64 lowercase hex characters.
 pub(crate) fn parse_program_id(value: &str) -> Result<AccountId, String> {
     Ok(AccountId::new(parse_hex_32(value, "program id")?))
 }

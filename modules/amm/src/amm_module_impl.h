@@ -38,17 +38,19 @@ public:
     /// vaultAId, vaultBId, lpDefinitionId, reserveA, reserveB, liquiditySupply, feeBps }`
     /// The A/B fields follow the caller's order. The LP token definition supplies liquiditySupply.
     /// Otherwise `{ status:"error", error:<code> }`: `no_program_bin` (AMM_PROGRAM_ID
-    /// unset/unreadable/bad), `amm_not_initialized` (config undecodable), `bad_config`
-    /// (bad ids / internal decode failure), `lp_supply_unavailable` (LP definition unreadable),
-    /// `same_token_pair`, or `no_pool` for the
+    /// unset/unreadable/bad), `bad_config` (no config id set, bad ids, internal decode
+    /// failure), `config_read_failed` (config account unreadable), `amm_not_initialized`
+    /// (config undecodable), `same_token_pair`, `pool_read_failed` (pool account unreadable),
+    /// `lp_supply_unavailable` (LP definition unreadable), or `no_pool` for the
     /// ordinary "no pool / no liquidity yet" state (still carries `poolId`).
     LogosMap resolvePoolAccount(const std::string& def_a_hex, const std::string& def_b_hex);
 
     /// Decodes the singleton AMM config account. On success: `{ status:"ok", error:"",
-    /// configId, ammProgramId, authority, tokenProgramId, twapOracleProgramId }` (ids
-    /// base58). `{ status:"error", error:"config_missing" }` when AMM_PROGRAM_ID is
-    /// unset/unreadable; `config_unavailable` when the config isn't on-chain yet; or
-    /// `backend_error` when the backend FFI call fails.
+    /// configId, ammProgramId, authority, tokenProgramId, twapOracleProgramId, swapFeeBps,
+    /// protocolFeeBps }` (ids base58). `{ status:"error", error:"config_missing" }` when
+    /// AMM_PROGRAM_ID is unset/unreadable; `config_unavailable` when the config isn't
+    /// on-chain yet; or `backend_error` when no config id is set or the backend FFI call
+    /// fails.
     LogosMap configAccount();
 
     /// Sets the AMM program id every op derives from (base58 or hex; empty clears
@@ -229,8 +231,8 @@ public:
     /// `{ tokenAId, tokenBId, holdingAId, holdingBId, lpHoldingId, lpAmount, minAmountA,
     /// minAmountB, deadlineMs }` (ids hex or base58, normalized to hex; amounts/deadline a
     /// JSON integer or decimal string). `lpHoldingId` is the existing holding burned; the token
-    /// a/b holdings receive the withdrawal (no fresh account, unlike add/create). `minAmount*Raw`
-    /// are the caller's slippage floors on the tokens withdrawn. On success:
+    /// a/b holdings receive the withdrawal (no fresh account, unlike add/create). `minAmountA` /
+    /// `minAmountB` are the caller's slippage floors on the tokens withdrawn. On success:
     /// `{ status:"ok", error:"", transactionId:<hex tx hash> }`. On failure:
     /// `{ status:"error", error:<code> }` — `config_missing`, `backend_error`,
     /// `invalid_account_id`, `bad_amount`, `wallet_submission_failed`, or a plan code (e.g.
@@ -253,15 +255,13 @@ public:
     /// account, every token, including zero-balance holdings. Narrowing to a
     /// specific token is the selector's job. `wallet_open` gates the wallet read;
     /// an empty list on a closed wallet, unset AMM_PROGRAM_ID, or a decode failure.
-    /// (Thin stopgap — token-holding listing is wallet/token data; see
-    /// token_holdings.rs.)
+    /// (Thin stopgap — token-holding listing is wallet/token data that belongs in
+    /// token_module; see token_holdings.rs.)
     LogosList tokenHoldings(bool wallet_open);
 
-    /// Lists the AMM's supported fee tiers as raw basis points, ascending:
-    /// `[1, 5, 30, 100]`. Pure and input-free — the list is `amm_core`'s
-    /// `SUPPORTED_FEE_TIERS` (the same set the guest enforces), so the UI's fee
-    /// selector never hardcodes or drifts from the program. The app formats the
-    /// labels and decides selectability.
+    /// Legacy: lists `amm_core`'s `SUPPORTED_FEE_TIERS` as raw basis points, ascending:
+    /// `[1, 5, 30, 100]`. Pure and input-free. These are presets only: the program does
+    /// not enforce them (the swap fee is instance-wide, any value below 10000 bps).
     LogosList feeTiers();
 
     /// Resolves an app-provided set of token ids into liquidity selector rows.
