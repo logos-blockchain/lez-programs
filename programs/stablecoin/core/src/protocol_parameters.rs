@@ -54,13 +54,14 @@ pub struct ProtocolParameters {
     /// Per-millisecond stability fee multiplier in fixed-point, stored as
     /// `(1 + r_per_millisecond) * FIXED_POINT_ONE`.
     pub stability_fee_per_millisecond: u128,
-    /// PI controller `Kp`. Signed.
+    /// PI controller `Kp`. Non-negative (spec §8); signed for the controller math.
     pub controller_proportional_gain: i128,
-    /// PI controller `Ki`. Signed.
+    /// PI controller `Ki`. Non-negative (spec §8); signed for the controller math.
     pub controller_integral_gain: i128,
     /// Minimum collateralization ratio in fixed-point (`1.5 * FIXED_POINT_ONE` = 150%).
     pub minimum_collateralization_ratio: u128,
-    /// Minimum milliseconds between successful `UpdateRedemptionRate` calls.
+    /// Minimum milliseconds between controller ticks (`UpdateRedemptionRate`, or
+    /// `RefreshGlobals` consulting the oracle), measured from `last_updated_at`.
     pub minimum_milliseconds_between_rate_updates: u64,
     /// Reject oracle observations older than this.
     pub maximum_oracle_price_age_milliseconds: u64,
