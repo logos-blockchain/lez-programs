@@ -683,8 +683,11 @@ If an upload failed between segments, the retry allocates new segments
 for the same header. Already uploaded segments may have incurred fees.
 
 After verification, `deployment.json` contains the channel, program ids,
-ImageIDs and actor bindings. Source `deployment.env` for the corresponding
-shell variables. The addresses in these files are public. The original
+ImageIDs and actor bindings. The runner keeps verified binary snapshots in
+that directory, with a null path for adopted programs with no local build.
+Source `deployment.env` for the corresponding shell variables, including
+`STABLECOIN_ADMIN_ID`, `FREEZE_AUTHORITY_ID` and `ORACLE_PRICE_ACCOUNT_ID`.
+The addresses in these files are public. The original
 wallet configuration and credentials stay outside the deployment directory.
 
 To adopt an existing price actor, supply all three deployed program ids

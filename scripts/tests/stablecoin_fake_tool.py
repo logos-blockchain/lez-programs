@@ -67,6 +67,8 @@ elif tool == "spel" and args[0] == "program-id":
     print(image(args[1]))
 elif tool == "spel" and args[0] == "program-info":
     assert arg("--format") == "json"
+    if "--verify" in args:
+        assert image(arg("--verify")) == programs[args[1]]
     print(json.dumps({"address": args[1], "image_id": programs[args[1]]}))
 elif tool == "spel" and args[0] == "inspect":
     print(json.dumps({"clock": "state"} if args[1].startswith("4Bdc") else

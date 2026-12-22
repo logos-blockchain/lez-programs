@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ADMIN, SOURCE, COLLATERAL, HOLDING, OTHER = (ch * 43 for ch in "ABCHX")
-TOKEN, TWAP, COIN = (ch * 43 for ch in "567")
+TOKEN = "5" * 43
 CHANNEL = "01" * 32
 
 
@@ -108,9 +108,15 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(manifest["programs"]["TOKEN"]["image"], "a" * 64)
         env = (self.directory / "deployment.env").read_text()
         self.assertIn(f"export TOKEN_PROGRAM_ID={TOKEN}", env)
-        self.assertIn(f"export STABLECOIN_ADMIN={ADMIN}", env)
+        self.assertIn(f"export STABLECOIN_ADMIN_ID={ADMIN}", env)
         self.assertIn(manifest["stablecoinProgramId"], json.loads(self.storage.read_text()))
         self.storage.write_text("[]")
+        params = initial["actors"][manifest["engine"] + "@" + manifest["stablecoinProgramId"]]
+        params["Engine"]["parameters"]["admin_account_id"] = OTHER
+        self.ledger.write_text(json.dumps(initial))
+        self.run_script()
+        env = (self.directory / "deployment.env").read_text()
+        self.assertIn(f"export STABLECOIN_ADMIN_ID={OTHER}", env)
         sourced = dict(shlex.split(line)[1].split("=", 1) for line in env.splitlines())
         self.run_script(**sourced)
         self.assertEqual(self.state(), initial)
@@ -156,6 +162,14 @@ class DeploymentTests(unittest.TestCase):
                 self.assertFalse(self.progress.exists())
                 self.assertFalse(self.state()["tx"])
 
+    def test_explicit_binary_mismatch_is_rejected_before_adoption(self):
+        state = self.state()
+        state["programs"][TOKEN] = "b" * 64
+        self.ledger.write_text(json.dumps(state))
+        self.run_script("ImageID differs", TOKEN_PROGRAM_ID=TOKEN, **self.options)
+        self.assertFalse(self.progress.exists())
+        self.assertFalse(self.state()["tx"])
+
     def test_unowned_header_blocks_other_transactions(self):
         state = self.state()
         state["programs"][OTHER] = "c" * 64
@@ -170,6 +184,9 @@ class DeploymentTests(unittest.TestCase):
         self.run_script()
         self.assertEqual(self.state()["tx"].count("deploy"), 3)
         self.assertEqual(self.state()["tx"].count("new-definition"), 1)
+        binary = Path(json.loads(self.manifest.read_text())["tokenBin"])
+        Path(self.env["TOKEN_BIN"]).write_text("e" * 64)
+        self.assertEqual(binary.read_text(), "a" * 64)
 
     def test_unconfirmed_header_retains_key_and_checks_image_on_retry(self):
         self.run_script("failed", REFUSE_DEPLOY="yes", **self.options)

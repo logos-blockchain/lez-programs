@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -213,8 +214,19 @@ def prepare(env, progress):
                 )
                 if not json.loads(states):
                     env[prefix + "_PENDING_HEADER"] = env.pop(key)
-        if not env.get(key) and not env.get(prefix + "_BIN"):
+        binary = env.get(prefix + "_BIN")
+        if not env.get(key) and not binary:
             build.append(guest)
+            env[prefix + "_BIN"] = str(ROOT / "target/guest" / (guest + ".bin"))
+        elif env.get(key) and binary:
+            image = subprocess.check_output(
+                ["spel", "program-id", binary, "--format", "hex"], cwd=ROOT, env=env, text=True
+            ).strip()
+            if not re.fullmatch("[0-9a-fA-F]{64}", image):
+                raise DeploymentError(f"Invalid local {guest} ImageID")
+            if program and image != program["image"]:
+                raise DeploymentError(f"{guest} ImageID differs from this deployment")
+            env[prefix + "_IMAGE_ID"] = image
     if not env.get("COLLATERAL_HOLDING") and not env.get("TOKEN_PROGRAM_ID"):
         raise DeploymentError("Existing collateral requires TOKEN_PROGRAM_ID")
     if env.get("MARKET_PRICE_ORACLE_ID") and not all(env.get(k + "_PROGRAM_ID") for k in PROGRAMS):
@@ -237,13 +249,29 @@ def deploy(env, channel, directory):
         env["STABLECOIN_MANIFEST_OUT"] = str(manifest)
         subprocess.run([ROOT / "scripts/deploy-stablecoin.sh"], cwd=ROOT, env=env, check=True)
         data = json.loads(manifest.read_text())
-    progress = json.loads(checkpoint.read_text())
-    data.update(channelId=channel, programs=progress["programs"])
+        progress = json.loads(checkpoint.read_text())
+        data.update(channelId=channel, programs=progress["programs"])
+        # Keep verified binaries outside the shared guest build directory. A
+        # reused header with no local build must not advertise an unrelated file.
+        for prefix, field in (("TOKEN", "tokenBin"), ("TWAP", "twapOracleBin"),
+                              ("STABLECOIN", "stablecoinBin")):
+            image = data["programs"][prefix]["image"]
+            filename = f"{PROGRAMS[prefix]}-{image}.bin"
+            snapshot = directory / filename
+            binary = env.get(prefix + "_BIN")
+            if binary:
+                staged = Path(run) / filename
+                shutil.copyfile(ROOT / binary, staged)
+                subprocess.run(["spel", "program-info", data["programs"][prefix]["id"],
+                                "--verify", staged, "--format", "json"],
+                               env=env, check=True, stdout=subprocess.DEVNULL)
+                staged.replace(snapshot)
+            data[field] = str(snapshot) if snapshot.exists() else None
     exports = {
         "TOKEN_PROGRAM_ID": "tokenProgramId",
         "TWAP_PROGRAM_ID": "twapOracleProgramId",
         "STABLECOIN_PROGRAM_ID": "stablecoinProgramId",
-        "STABLECOIN_ADMIN": "admin",
+        "STABLECOIN_ADMIN_ID": "admin",
         "FREEZE_AUTHORITY_ID": "freezeAuthority",
         "STABLECOIN_DEFINITION_ID": "stablecoinDefinition",
         "STABLECOIN_ENGINE_ID": "engine",
