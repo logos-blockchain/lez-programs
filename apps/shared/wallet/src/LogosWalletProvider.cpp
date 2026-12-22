@@ -140,8 +140,6 @@ WalletAccountRead parsePublicAccount(const QString& accountId,
 {
     WalletAccountRead read;
     read.accountId = accountId;
-    if (!isHex(accountId, 64))
-        return read;
 
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(payload.toUtf8(), &parseError);

@@ -167,6 +167,7 @@ private slots:
     void retriesRejectedResponses_data();
     void retriesRejectedResponses();
     void supersedesEndpointReply();
+    void rechecksIdentityOnReconnectToSameEndpoint();
     void abortsReplyWhenReachabilityIsLost();
     void retriesTransportFailureAfterEndpointChanges();
     void extractsCheckpointBlockHash();
@@ -270,6 +271,26 @@ void SequencerIdentityProbeTest::supersedesEndpointReply()
     first.respondHeld(200, jsonRpcResult(OTHER_IDENTITY));
     QTest::qWait(50);
     QCOMPARE(probe.snapshot().status, QStringLiteral("ready"));
+}
+
+void SequencerIdentityProbeTest::rechecksIdentityOnReconnectToSameEndpoint()
+{
+    RpcServer server;
+    QVERIFY(server.isListening());
+    server.enqueueResponse(200, jsonRpcResult(IDENTITY));
+    server.enqueueResponse(200, jsonRpcResult(OTHER_IDENTITY));
+    SequencerIdentityProbe probe;
+    QVERIFY(probe.configure(networkConfiguration(), requestFor(server.endpoint())));
+    probe.setSequencerAvailable(true);
+    probe.setReachable(true);
+    QTRY_COMPARE(probe.snapshot().status, QStringLiteral("ready"));
+
+    probe.setSequencerAvailable(false);
+    QVERIFY(probe.snapshot().fingerprint.isEmpty());
+    probe.setSequencerAvailable(true);
+    QTRY_COMPARE(probe.snapshot().status, QStringLiteral("network_mismatch"));
+    QVERIFY(probe.snapshot().fingerprint.isEmpty());
+    QCOMPARE(server.requestCount(), 2);
 }
 
 void SequencerIdentityProbeTest::abortsReplyWhenReachabilityIsLost()

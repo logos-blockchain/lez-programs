@@ -224,7 +224,7 @@ Item {
                 alias: account.alias || "",
                 address: account.address || "",
                 displayAddress: account.displayAddress || account.address || "",
-                balance: account.balance || "0",
+                balance: account.balance ?? "0",
                 isPublic: account.isPublic === true,
                 kind: account.kind || (account.isPublic === false ? "private" : "user"),
                 section: account.section || "accounts",
@@ -760,6 +760,39 @@ Item {
             mouseClick(list.itemAtIndex(1))
             compare(fixture.backend.primaryAccountCalls, 0)
             compare(fixture.control.selectedAddress, userAddress)
+        }
+
+        function test_nativeAccountBalance_data() {
+            return [
+                { tag: "public", balance: "0", expected: "0", kind: "user" },
+                { tag: "private", balance: "1200", expected: "1200", kind: "private" },
+                { tag: "advanced", balance: "7", expected: "7", kind: "token_holding" },
+                { tag: "unavailable", balance: "", expected: "Unavailable", kind: "unknown" }
+            ]
+        }
+
+        function test_nativeAccountBalance(data) {
+            const advanced = data.kind === "token_holding" || data.kind === "unknown"
+            const fixture = createControl({ isWalletOpen: true }, [{
+                name: "Savings", address: "a".repeat(64),
+                balance: data.balance, isPublic: data.kind !== "private",
+                kind: data.kind, section: advanced ? "advanced" : "accounts",
+                canBePrimary: !advanced
+            }])
+            mouseClick(findChild(fixture.control, "walletAccountButton"))
+            mouseClick(findChild(fixture.control, "walletAccountsButton"))
+            if (advanced) {
+                const toggle = findChild(fixture.control, "walletAdvancedAccountsButton")
+                waitForRendering(toggle)
+                mouseClick(toggle)
+            }
+            const list = findChild(fixture.control, "walletAccountList")
+            tryVerify(function() { return list.itemAtIndex(0) !== null })
+            const row = findChild(list.itemAtIndex(0), "walletAccountDelegate")
+            const label = findChild(row, "walletNativeBalance")
+            tryCompare(label, "visible", true)
+            compare(label.text, "Native balance: " + data.expected)
+            compare(row.Accessible.name, "Savings, " + label.text)
         }
 
         function test_advancedShowsProgramAndDecodedData() {

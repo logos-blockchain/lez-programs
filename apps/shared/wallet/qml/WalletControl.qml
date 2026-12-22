@@ -966,6 +966,7 @@ Item {
                     ScrollBar.vertical: LogosScrollBar { }
                     delegate: Item {
                         id: accountWrapper
+                        required property string balance
                         required property string name
                         required property string alias
                         required property string address
@@ -989,6 +990,7 @@ Item {
                             id: accountDelegate
                             width: parent.width
                             name: accountWrapper.name
+                            balance: accountWrapper.balance
                             alias: accountWrapper.alias
                             address: accountWrapper.address
                             displayAddress: accountWrapper.displayAddress

@@ -144,6 +144,7 @@ private:
     void migrateLegacyData();
     QStringList knownTokenIds() const;
     void resetPortfolioPrograms();
+    void syncPortfolioNetwork(const WalletUiState& previous, const WalletUiState& state);
     bool resolveProgramIds();
     QVariantList portfolioDefinitions(const QStringList& tokenIds);
     void configureNetworkIdentity();

@@ -132,6 +132,7 @@ private slots:
     void exposesPerAccountDecodeFailure_data();
     void exposesPerAccountDecodeFailure();
     void keepsUnlistedHoldingVisibleWithoutAddingAnAsset();
+    void presentsActorsWithoutARegistry();
     void exposesUnreadPublicAccountWithoutZeroBalance();
     void exposesUnresolvedDefinitions();
 };
@@ -334,6 +335,27 @@ void WalletPortfolioServiceTest::keepsUnlistedHoldingVisibleWithoutAddingAnAsset
     QVERIFY(!presentation->hiddenFromAccounts);
     QCOMPARE(QJsonDocument::fromJson(presentation->decodedData.toUtf8()).object(),
              unlisted.value.toObject());
+}
+
+void WalletPortfolioServiceTest::presentsActorsWithoutARegistry()
+{
+    int decodeCalls = 0;
+    WalletPortfolioService service(decoder(&decodeCalls));
+    service.registerProgram(AMM_PROGRAM_ID, QStringLiteral("AMM"), QByteArrayLiteral("amm-idl"));
+    WalletPortfolioRequest input = request();
+    input.tokenDefinitionIds.clear();
+    input.tokens.clear();
+
+    const WalletPortfolioResult result = service.refresh(input);
+
+    QCOMPARE(result.status, QStringLiteral("ready"));
+    QVERIFY(result.error.isEmpty());
+    QVERIFY(result.assets.isEmpty());
+    QCOMPARE(result.presentations.size(), 3);
+    QCOMPARE(result.presentations.at(0).accountType, QStringLiteral("TokenDefinition"));
+    QCOMPARE(result.presentations.at(1).accountType, QStringLiteral("TokenHolding"));
+    QVERIFY(!result.presentations.at(1).hiddenFromAccounts);
+    QCOMPARE(result.presentations.at(2).accountType, QStringLiteral("PoolDefinition"));
 }
 
 void WalletPortfolioServiceTest::exposesUnreadPublicAccountWithoutZeroBalance()

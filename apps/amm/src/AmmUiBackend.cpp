@@ -229,14 +229,12 @@ QString AmmUiBackend::getBalance(QString accountIdHex, bool isPublic)
 void AmmUiBackend::syncWalletState()
 {
     const WalletUiState& state = m_walletController->state();
-    const bool endpointChanged = m_lastWalletState.sequencerAddress != state.sequencerAddress;
-    const bool statusChanged = m_lastWalletState.syncStatus != state.syncStatus;
+    const WalletUiState previous = std::exchange(m_lastWalletState, state);
 
     setWalletStateReady(state.readyForReads());
-    if (SwapConfirmation::walletContextChanged(m_lastWalletState, state)) {
+    if (SwapConfirmation::walletContextChanged(previous, state)) {
         setSwapContextRevision(swapContextRevision() + 1);
     }
-    m_lastWalletState = state;
 
     setIsWalletOpen(state.isWalletOpen);
     setWalletExists(state.walletExists);
@@ -258,16 +256,11 @@ void AmmUiBackend::syncWalletState()
     setPrimaryAccountAddress(state.primaryAccountAddress);
     setPrimaryAccountName(state.primaryAccountName);
 
-    if (endpointChanged)
-        resetPortfolioPrograms();
-    m_networkProbe->setEndpoint(QUrl(state.sequencerAddress));
-    m_networkProbe->setSequencerAvailable(!state.sequencerAddress.isEmpty());
-    m_networkProbe->setReachable(state.sequencerReachable);
-    m_networkProbe->start();
+    syncPortfolioNetwork(previous, state);
 
     // A successful sync emits snapshotChanged after stateChanged. Failed or
     // pending syncs must clear the presentation without waiting for a snapshot.
-    if (statusChanged && state.syncStatus != QStringLiteral("ready"))
+    if (previous.syncStatus != state.syncStatus && state.syncStatus != QStringLiteral("ready"))
         refreshPortfolio();
 }
 
@@ -325,12 +318,6 @@ void AmmUiBackend::configureNetworkIdentity()
         request.identityFromResult = SequencerIdentityProbe::checkpointBlockHash;
     }
     m_networkProbe->configure(settings->context, std::move(request));
-}
-
-void AmmUiBackend::resetPortfolioPrograms()
-{
-    m_tokenProgramIdCache.clear();
-    m_portfolio = std::make_unique<WalletPortfolioService>();
 }
 
 bool AmmUiBackend::resolveProgramIds()
@@ -398,14 +385,15 @@ void AmmUiBackend::refreshPortfolio()
         return;
     }
     const QStringList tokenIds = knownTokenIds();
-    if (tokenIds.isEmpty() || !resolveProgramIds()) {
+    if (!resolveProgramIds()) {
         clearPortfolio(QStringLiteral("blocked"), QStringLiteral("config_missing"));
         return;
     }
 
     WalletPortfolioRequest request(m_walletController->snapshot());
     request.tokenDefinitionIds = tokenIds;
-    request.tokens = portfolioDefinitions(tokenIds);
+    if (!tokenIds.isEmpty())
+        request.tokens = portfolioDefinitions(tokenIds);
     request.tokenProgramId = m_tokenProgramIdCache;
     request.tokenIdl = m_tokenIdl;
     setAssetStatus(QStringLiteral("loading"));
@@ -419,6 +407,25 @@ void AmmUiBackend::applyPortfolio(WalletPortfolioResult result)
     setAssets(std::move(result.assets));
     setAssetStatus(result.status);
     setAssetError(result.error);
+}
+
+void AmmUiBackend::resetPortfolioPrograms()
+{
+    m_tokenProgramIdCache.clear();
+    m_portfolio = std::make_unique<WalletPortfolioService>();
+}
+
+void AmmUiBackend::syncPortfolioNetwork(const WalletUiState& previous, const WalletUiState& state)
+{
+    // A restarted devnet can reuse the URL while serving another channel.
+    if (previous.sequencerAddress != state.sequencerAddress
+        || (previous.isWalletOpen && !state.isWalletOpen))
+        resetPortfolioPrograms();
+    m_networkProbe->setEndpoint(QUrl(state.sequencerAddress));
+    m_networkProbe->setSequencerAvailable(
+        state.isWalletOpen && !state.initialSync && !state.sequencerAddress.isEmpty());
+    m_networkProbe->setReachable(state.sequencerReachable);
+    m_networkProbe->start();
 }
 
 QVariantMap AmmUiBackend::configAccount()

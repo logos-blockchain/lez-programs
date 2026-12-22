@@ -133,7 +133,7 @@ WalletPortfolioResult WalletPortfolioService::refresh(
 {
     if (request.walletFailure != WalletFailure::None)
         return failureResult(QStringLiteral("error"), walletFailureCode(request.walletFailure));
-    if (request.tokenProgramId.isEmpty() || request.tokenDefinitionIds.isEmpty()) {
+    if (request.tokenProgramId.isEmpty()) {
         return failureResult(
             QStringLiteral("blocked"), QStringLiteral("network_context_missing"));
     }
@@ -350,7 +350,7 @@ WalletPortfolioResult WalletPortfolioService::refresh(
     }
     result.assets.append(available);
 
-    if (tokens.isEmpty()) {
+    if (tokens.isEmpty() && !missingIds.isEmpty()) {
         result.status = QStringLiteral("error");
         result.error = QStringLiteral("definitions_unavailable");
     } else if (!missingIds.isEmpty() || tokenHoldingFailure || unreadPublicAccount) {

@@ -9,6 +9,7 @@ ItemDelegate {
     id: root
 
     required property string name
+    required property string balance
     required property string alias
     required property string address
     required property string displayAddress
@@ -28,10 +29,11 @@ ItemDelegate {
     rightPadding: Theme.spacing.small
     topPadding: Theme.spacing.small
     bottomPadding: Theme.spacing.small
+    objectName: "walletAccountDelegate"
     enabled: root.section !== "hidden"
     Accessible.name: root.isPrimary
-        ? qsTr("%1, primary account").arg(root.name)
-        : root.name
+        ? qsTr("%1, primary account, %2").arg(root.name).arg(nativeBalance.text)
+        : qsTr("%1, %2").arg(root.name).arg(nativeBalance.text)
 
     function kindLabel() {
         if (root.kind === "user")
@@ -87,6 +89,15 @@ ItemDelegate {
                 color: Theme.palette.textSecondary
                 font.pixelSize: Theme.typography.secondaryText
             }
+        }
+
+        LogosText {
+            id: nativeBalance
+            objectName: "walletNativeBalance"
+            Layout.fillWidth: true
+            text: qsTr("Native balance: %1").arg(root.balance || qsTr("Unavailable"))
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
         }
 
         LogosText {

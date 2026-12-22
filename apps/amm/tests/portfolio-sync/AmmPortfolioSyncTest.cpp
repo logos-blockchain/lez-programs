@@ -54,10 +54,16 @@ WalletDecodeResult WalletIdlDecoder::decode(const QByteArray&,
 struct ReadyNetworkProbe {
     struct Snapshot { QString status = QStringLiteral("ready"); } result;
     const Snapshot& snapshot() const { return result; }
+    void setEndpoint(const QUrl& url) { endpoint = url; }
+    void setSequencerAvailable(bool enabled) { available = enabled; }
+    void setReachable(bool) {}
+    void start() {}
+    QUrl endpoint;
+    bool available = false;
 };
 
 // Only QtRO properties, the registry and the network probe are represented here.
-// Both portfolio methods below are extracted verbatim from AmmUiBackend.cpp.
+// The portfolio methods below are extracted verbatim from AmmUiBackend.cpp.
 class AmmUiBackend : public QObject {
 public:
     explicit AmmUiBackend(FakeWalletProvider& provider)
@@ -75,8 +81,10 @@ public:
                 this, &AmmUiBackend::refreshPortfolio);
     }
     void refreshPortfolio();
+    void resetPortfolioPrograms();
+    void syncPortfolioNetwork(const WalletUiState& previous, const WalletUiState& state);
     void applyPortfolio(WalletPortfolioResult result);
-    QStringList knownTokenIds() const { return { DEFINITION }; }
+    QStringList knownTokenIds() const { return configuredTokenIds; }
     bool resolveProgramIds() { ++resolveProgramCalls; return true; }
     QVariantList portfolioDefinitions(const QStringList& tokenIds)
     {
@@ -98,6 +106,7 @@ public:
     std::unique_ptr<WalletController> m_walletController;
     std::unique_ptr<WalletPortfolioService> m_portfolio;
     std::unique_ptr<ReadyNetworkProbe> m_networkProbe;
+    QStringList configuredTokenIds{ DEFINITION };
     QStringList lastTokenIds;
     QString m_tokenProgramIdCache = PROGRAM;
     QByteArray m_tokenIdl = QByteArrayLiteral("fixture-token-idl");
@@ -113,6 +122,44 @@ public:
 class AmmPortfolioSyncTest : public QObject {
     Q_OBJECT
 private slots:
+    void sameEndpointReconnectInvalidatesNetworkAndPrograms()
+    {
+        FakeWalletProvider provider;
+        AmmUiBackend backend(provider);
+        WalletUiState open;
+        open.isWalletOpen = true;
+        open.sequencerAddress = QStringLiteral("http://127.0.0.1:3040");
+        WalletUiState closed = open;
+        closed.isWalletOpen = false;
+        backend.syncPortfolioNetwork(closed, open);
+        QVERIFY(backend.m_networkProbe->available);
+        backend.syncPortfolioNetwork(open, closed);
+        QVERIFY(!backend.m_networkProbe->available);
+        QVERIFY(backend.m_tokenProgramIdCache.isEmpty());
+        QCOMPARE(backend.m_networkProbe->endpoint, QUrl(open.sequencerAddress));
+        backend.syncPortfolioNetwork(closed, open);
+        QVERIFY(backend.m_networkProbe->available);
+    }
+
+    void emptyRegistryStillDecodesUnlistedHoldings()
+    {
+        QTemporaryDir settings;
+        QVERIFY(settings.isValid());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settings.path());
+        qputenv("LEE_WALLET_HOME_DIR", settings.path().toLocal8Bit());
+        FakeWalletProvider provider;
+        provider.connectResult.snapshot = snapshot(QStringLiteral("25"));
+        AmmUiBackend backend(provider);
+        backend.configuredTokenIds.clear();
+        QVERIFY(backend.m_walletController->open());
+        QCOMPARE(backend.resolveTokenCalls, 0);
+        QVERIFY(backend.assets.isEmpty());
+        const auto* model = backend.m_walletController->accountModel();
+        const auto index = model->index(model->indexOf(HOLDING));
+        QCOMPARE(model->data(index, WalletAccountModel::AccountTypeRole).toString(),
+                 QStringLiteral("TokenHolding"));
+    }
+
     void failedSyncCannotPublishCachedBalances()
     {
         QTemporaryDir settings;
