@@ -15,10 +15,10 @@ ledger = Path(os.environ["LEDGER"])
 chain = json.loads(ledger.read_text())
 programs = chain["programs"]
 actors = chain["actors"]
-definition = "S" * 32
-engine = "E" * 32
-surplus = "U" * 32
-price = "P" * 32
+definition = "S" * 43
+engine = "E" * 43
+surplus = "U" * 43
+price = "P" * 43
 
 
 def arg(name):
@@ -39,11 +39,11 @@ def image(path):
 if tool == "wallet" and args == ["account", "list"]:
     for address in wallet:
         print(f"m/1 Public/{address} [label]")
-    print(f"Private/{'X' * 32}")
+    print(f"Private/{'X' * 43}")
 elif tool == "wallet" and args[:2] == ["account", "id"]:
     print(wallet[int(arg("--account-id"))])
 elif tool == "wallet" and args == ["account", "new", "public"]:
-    address = "123456789abcdefghijkmnopqrstuvwxyz"[len(wallet)] * 32
+    address = "123456789abcdefghijkmnopqrstuvwxyz"[len(wallet)] * 43
     wallet.append(address)
     temporary = home / ".storage"
     temporary.write_text(json.dumps(wallet))
@@ -61,7 +61,7 @@ elif tool == "wallet" and args[:2] == ["program-loader", "deploy"]:
 elif tool == "cargo" and arg("--example") == "stablecoin_pdas":
     print(f"engine {engine}\nstablecoin_definition {definition}\nsurplus_holding {surplus}")
 elif tool == "cargo" and arg("--example") == "twap_oracle_pdas":
-    print(f"current_tick_account {args[-3]}\nprice_observations {'V' * 32}\noracle_price_account {price}")
+    print(f"current_tick_account {args[-3]}\nprice_observations {'V' * 43}\noracle_price_account {price}")
 elif tool == "spel" and args[0] == "program-id":
     assert arg("--format") == "hex"
     print(image(args[1]))

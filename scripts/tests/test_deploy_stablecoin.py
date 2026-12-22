@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -11,8 +12,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ADMIN, SOURCE, COLLATERAL, HOLDING, OTHER = (ch * 32 for ch in "ABCHX")
-TOKEN, TWAP, COIN = (ch * 32 for ch in "567")
+ADMIN, SOURCE, COLLATERAL, HOLDING, OTHER = (ch * 43 for ch in "ABCHX")
+TOKEN, TWAP, COIN = (ch * 43 for ch in "567")
 CHANNEL = "01" * 32
 
 
@@ -110,7 +111,34 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn(f"export STABLECOIN_ADMIN={ADMIN}", env)
         self.assertIn(manifest["stablecoinProgramId"], json.loads(self.storage.read_text()))
         self.storage.write_text("[]")
-        self.run_script()
+        sourced = dict(shlex.split(line)[1].split("=", 1) for line in env.splitlines())
+        self.run_script(**sourced)
+        self.assertEqual(self.state(), initial)
+
+    def test_invalid_collateral_bindings_do_not_poison_checkpoint(self):
+        state = self.state()
+        state["programs"] = {HOLDING: "c" * 64, TOKEN: "a" * 64, SOURCE: "c" * 64}
+        state["actors"][f"{HOLDING}@{TOKEN}"] = {"Holding": {"definition_id": OTHER}}
+        state["actors"][f"{SOURCE}@{TOKEN}"] = {"Holding": {"definition_id": OTHER}}
+        self.ledger.write_text(json.dumps(state))
+        for message, options in (
+            ("must differ", {"COLLATERAL_HOLDING": COLLATERAL}),
+            ("holding must be empty", {"TOKEN_PROGRAM_ID": TOKEN}),
+            ("header must not double", {"STABLECOIN_PROGRAM_ID": HOLDING}),
+            ("initial holding must be empty", {"STABLECOIN_PROGRAM_ID": SOURCE, "TOKEN_PROGRAM_ID": TOKEN}),
+            ("zero collateral mint authority", {"COLLATERAL_MINT_AUTHORITY": "1" * 32}),
+            ("32-byte base58", {"STABLECOIN_ADMIN": "A" * 32}),
+        ):
+            with self.subTest(options=options):
+                self.run_script(message, **(self.options | options))
+                self.assertFalse(self.progress.exists())
+                self.assertFalse(self.state()["tx"])
+
+    def test_label_and_leading_zeros_resume_with_the_same_command(self):
+        options = self.options | {"STABLECOIN_ADMIN": "0", "STABLECOIN_MINIMUM_DEBT_AMOUNT": "010"}
+        self.run_script(**options)
+        initial = self.state()
+        self.run_script(**options)
         self.assertEqual(self.state(), initial)
 
     def test_wrong_channel_and_changed_input_leave_checkpoint_unchanged(self):

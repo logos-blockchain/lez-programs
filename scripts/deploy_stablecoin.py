@@ -145,13 +145,33 @@ def connected_wallet(env):
         yield channel
 
 
+def public_id(name, value, env):
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    if not re.fullmatch(f"[{alphabet}]{{32,44}}", value):
+        value = subprocess.check_output(
+            ["wallet", "account", "id", "--account-id", value], env=env, text=True
+        ).strip()
+    # Reject a truncated admin, authority or program id before locking any inputs.
+    if re.fullmatch(f"[{alphabet}]{{32,44}}", value):
+        number = 0
+        for char in value:
+            number = number * 58 + alphabet.index(char)
+        zeros = len(value) - len(value.lstrip("1"))
+        if zeros + (number.bit_length() + 7) // 8 == 32:
+            return value
+    raise DeploymentError(f"{name} must be a 32-byte base58 id or wallet label")
+
+
 def prepare(env, progress):
-    for name in ACCOUNTS:
-        value = env.get(name)
-        if value and not re.fullmatch("[1-9A-HJ-NP-Za-km-z]{32,44}", value):
-            env[name] = subprocess.check_output(
-                ["wallet", "account", "id", "--account-id", value], env=env, text=True
-            ).strip()
+    for name in ACCOUNTS | {prefix + "_PROGRAM_ID" for prefix in PROGRAMS}:
+        if env.get(name):
+            env[name] = public_id(name, env[name], env)
+    for name, (minimum, maximum) in NUMBERS.items():
+        if name in env:
+            value = env[name]
+            if not re.fullmatch("[0-9]+", value) or not minimum <= int(value) <= maximum:
+                raise DeploymentError(f"{name} must be an integer in [{minimum}, {maximum}]")
+            env[name] = str(int(value))
     saved = progress.get("inputs", {})
     for name in ACCOUNTS | NAMES | NUMBERS.keys():
         if name in saved:
@@ -159,12 +179,6 @@ def prepare(env, progress):
                 raise DeploymentError(f"{name} differs from this deployment")
             if saved[name]:
                 env[name] = saved[name]
-    for name, (minimum, maximum) in NUMBERS.items():
-        if name in env:
-            value = env[name]
-            if not re.fullmatch("[0-9]+", value) or not minimum <= int(value) <= maximum:
-                raise DeploymentError(f"{name} must be an integer in [{minimum}, {maximum}]")
-            env[name] = str(int(value))
     for name in NAMES:
         if name in env and not 1 <= len(env[name].encode()) <= 64:
             raise DeploymentError(f"{name} must be 1 to 64 bytes")
@@ -203,7 +217,7 @@ def prepare(env, progress):
             build.append(guest)
     if not env.get("COLLATERAL_HOLDING") and not env.get("TOKEN_PROGRAM_ID"):
         raise DeploymentError("Existing collateral requires TOKEN_PROGRAM_ID")
-    if env.get("MARKET_PRICE_ORACLE_ID") and build:
+    if env.get("MARKET_PRICE_ORACLE_ID") and not all(env.get(k + "_PROGRAM_ID") for k in PROGRAMS):
         raise DeploymentError("Existing oracle requires all three deployed program IDs")
     if build:
         subprocess.run(["make", "build-programs", "PROGRAMS=" + " ".join(build)],
@@ -230,13 +244,13 @@ def deploy(env, channel, directory):
         "TWAP_PROGRAM_ID": "twapOracleProgramId",
         "STABLECOIN_PROGRAM_ID": "stablecoinProgramId",
         "STABLECOIN_ADMIN": "admin",
-        "STABLECOIN_FREEZE_AUTHORITY": "freezeAuthority",
+        "FREEZE_AUTHORITY_ID": "freezeAuthority",
         "STABLECOIN_DEFINITION_ID": "stablecoinDefinition",
         "STABLECOIN_ENGINE_ID": "engine",
         "SURPLUS_HOLDING_ID": "surplusHolding",
         "COLLATERAL_DEFINITION": "collateralDefinition",
         "COLLATERAL_HOLDING": "collateralHolding",
-        "MARKET_PRICE_ORACLE_ID": "marketPriceOracle",
+        "ORACLE_PRICE_ACCOUNT_ID": "marketPriceOracle",
     }
     lines = [f"export {key}={shlex.quote(data[field])}" for key, field in exports.items()]
     atomic_write(directory / "deployment.env", "\n".join(lines) + "\n")

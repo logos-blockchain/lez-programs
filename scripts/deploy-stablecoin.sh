@@ -478,6 +478,12 @@ if [ -n "$STABLECOIN_PID" ]; then
   derive_stablecoin
   engine_state="$(variant "$STABLECOIN_IDL" "$STABLECOIN_PID" "$ENGINE")"
   if [ -z "$engine_state" ]; then
+    [ "$STABLECOIN_PID" != "$COLLATERAL_DEF" ] && [ "$STABLECOIN_PID" != "$COLLATERAL_HOLDING_ID" ] \
+      || die "the stablecoin header must not double as a collateral token account"
+    if [ -n "$TOKEN_PID" ]; then
+      header_state="$(variant "$TOKEN_IDL" "$TOKEN_PID" "$STABLECOIN_PID")"
+      [ -z "$header_state" ] || die "the stablecoin header's initial holding must be empty"
+    fi
     require_signer STABLECOIN_PROGRAM_ID "$STABLECOIN_PID"
     require_signer FEE_PAYER "$FEE_PAYER_ID"
   else
@@ -492,6 +498,12 @@ if [ -n "$TOKEN_PID" ]; then
 fi
 if [ -z "$collateral_state" ]; then
   [ -z "$engine_state" ] && [ -n "$COLLATERAL_HOLDING_ID" ] || die "no token definition at COLLATERAL_DEFINITION=$COLLATERAL_DEF"
+  [ "$COLLATERAL_DEF" != "$COLLATERAL_HOLDING_ID" ] || die "collateral definition and holding must differ"
+  [ "$COLLATERAL_MINT_AUTHORITY_ID" != 11111111111111111111111111111111 ] || die "zero collateral mint authority"
+  if [ -n "$TOKEN_PID" ]; then
+    holding_state="$(variant "$TOKEN_IDL" "$TOKEN_PID" "$COLLATERAL_HOLDING_ID")"
+    [ -z "$holding_state" ] || die "collateral holding must be empty"
+  fi
   require_signer COLLATERAL_DEFINITION "$COLLATERAL_DEF"
   require_signer COLLATERAL_HOLDING "$COLLATERAL_HOLDING_ID"
   require_signer FEE_PAYER "$FEE_PAYER_ID"
