@@ -43,6 +43,13 @@ jobs:
             scripts/ci-plan.py --all
           fi
 
+  deployment:
+    name: Checks → deployment scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: make test-deploy-scripts
+
   fmt-rs:
     name: Checks → Rust style
     runs-on: ubuntu-latest

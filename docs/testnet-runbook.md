@@ -636,7 +636,65 @@ spel --idl artifacts/token-idl.json --program "$TOKEN" inspect "$CLAIMANT@$TOKEN
 [`docs/stablecoin/README.md`](stablecoin/README.md) is the program's spec; its §9.5 lists the
 root, the declared actors and the signers of every stablecoin message.
 
-**One command:** `scripts/deploy-stablecoin.sh` deploys and initializes the stablecoin with
+**Resumable deployment**
+
+Run `make setup-workspace-tools` to build the pinned wallet and SPEL. The setup
+scripts put this checkout's `target/debug` first on `PATH`. Run
+`source scripts/workspace-env.sh` to use the same tools interactively.
+The standalone runner needs Python 3.9 or later, jq, Cargo and a configured
+wallet. Use account labels or public account ids from that wallet.
+
+For a local smoke test, create the four accounts below in the wallet once.
+Use an existing funded account for `FEE_PAYER`. Choose both debt limits in raw
+atomic units for your deployment. The example limits are test fixtures.
+
+```bash
+for label in stablecoin-admin stablecoin-oracle-source collateral-def collateral-holding; do
+  wallet account new public --label "$label"
+done
+export FEE_PAYER="$PAYER"
+STABLECOIN_ADMIN=stablecoin-admin STABLECOIN_ORACLE_SOURCE=stablecoin-oracle-source \
+  COLLATERAL_DEFINITION=collateral-def COLLATERAL_HOLDING=collateral-holding \
+  STABLECOIN_MINIMUM_DEBT_AMOUNT=10 STABLECOIN_DEBT_CEILING=1000000 \
+  make deploy-stablecoin
+```
+
+`make deploy-stablecoin` runs
+`apps/stablecoin/tests/testnet/setup-stablecoin-testnet.sh`. It uses the
+sequencer in the wallet configuration. Set `SEQUENCER_ADDR` to override it
+for one invocation. The runner leaves the saved connection unchanged and
+registers new headers and segments in the selected wallet. Keep its keys.
+The source and payer sign new transactions. The admin signs only when
+also serving as the payer or another signer.
+
+The runner builds missing programs through `make build-programs` (Docker
+and BuildKit). Set `TOKEN_BIN`, `TWAP_BIN` or `STABLECOIN_BIN` to use a
+specific guest instead. Set the program ids below to reuse existing headers.
+A deployed header identifies an instance. Its ImageID identifies the code.
+The runner checks the deployed ImageID after each upload and again on resume.
+
+By default, each channel gets a directory at
+`target/deployments/stablecoin/<channel-id>/`. Set `DEPLOYMENT_DIR` for
+a separate instance. Keep the hidden `.progress.json` checkpoint. Retry
+`make deploy-stablecoin` with the same wallet, endpoint, payer and directory
+after an interruption. The checkpoint restores the selected accounts,
+settings and program ids. The runner rechecks actor state before sending.
+If an upload failed between segments, the retry allocates new segments
+for the same header. Already uploaded segments may have incurred fees.
+
+After verification, `deployment.json` contains the channel, program ids,
+ImageIDs and actor bindings. Source `deployment.env` for the corresponding
+shell variables. The addresses in these files are public. The original
+wallet configuration and credentials stay outside the deployment directory.
+
+To adopt an existing price actor, supply all three deployed program ids
+and `MARKET_PRICE_ORACLE_ID` in place of `STABLECOIN_ORACLE_SOURCE`. The
+runner verifies the price and the stablecoin/collateral pair under the
+selected TWAP program. A key-driven price needs a keeper after seeding.
+
+**Direct invocation**
+
+`scripts/deploy-stablecoin.sh` deploys and initializes the stablecoin with
 the key-owned oracle of 15.2 (15.1–15.4 in that variant; options in its header):
 
 ```bash
@@ -661,7 +719,11 @@ STABLECOIN_ADMIN=<ADMIN> STABLECOIN_ORACLE_SOURCE=<ORACLE_SOURCE> \
 - Writes every id, both debt limits and the oracle's accounts (schema version 3) to
   `target/stablecoin-deployment.json`.
 
-The isolated AMM test setup (`apps/amm/tests/testnet/setup-amm-testnet.sh`) runs it with
+The isolated AMM test setup (`apps/amm/tests/testnet/setup-amm-testnet.sh`)
+passes its deployed headers and creates separate collateral with the faucet
+PDA as mint authority. Set `DEPLOY_STABLECOIN=0` to skip that step. To
+mint more collateral, follow §14 with the `collateralDefinition` in
+`apps/amm/tests/testnet/stablecoin.json`. The setup runs with
 explicit smoke-test fixtures of 10 and 1,000,000 raw atomic units, respectively.
 Override its `STABLECOIN_MINIMUM_DEBT_AMOUNT` and `STABLECOIN_DEBT_CEILING` for
 other test scenarios; these fixture amounts are not production recommendations.
