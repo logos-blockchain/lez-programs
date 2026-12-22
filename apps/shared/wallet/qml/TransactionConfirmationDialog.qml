@@ -14,12 +14,20 @@ LogosDialog {
     property string cancelText: qsTr("Cancel")
     property string confirmText: qsTr("Confirm")
     property bool busy: false
+    property string busyText: qsTr("Submitting…")
+    property bool activityBusy: false
+    property string activityText: qsTr("Updating…")
+    property bool showInlineBusyIndicator: true
+    property bool confirmEnabled: true
+    property bool closeWhenSettled: true
+    readonly property bool actionPending: root.busy || root.activityBusy
     property var snapshot: ({})
     property Component summary: null
     property bool confirmationPending: false
 
     signal canceled
     signal confirmed(var snapshot)
+    signal summaryEdited(var snapshot)
 
     title: qsTr("Confirm transaction")
     preferredWidth: 420
@@ -42,6 +50,20 @@ LogosDialog {
         root.open()
     }
 
+    function updateSnapshot(nextSnapshot) {
+        root.snapshot = root.cloneSnapshot(nextSnapshot)
+    }
+
+    Connections {
+        target: summaryLoader.item
+        ignoreUnknownSignals: true
+
+        function onSnapshotEdited(snapshot) {
+            root.updateSnapshot(snapshot)
+            root.summaryEdited(root.snapshot)
+        }
+    }
+
     function cancel() {
         if (root.busy)
             return
@@ -51,13 +73,14 @@ LogosDialog {
     }
 
     function confirm() {
-        if (root.busy)
+        if (root.actionPending || !root.confirmEnabled)
             return
         root.confirmationPending = true
         root.confirmed(root.snapshot)
         if (!root.busy) {
             root.confirmationPending = false
-            root.close()
+            if (root.closeWhenSettled)
+                root.close()
         }
     }
 
@@ -72,7 +95,8 @@ LogosDialog {
     onBusyChanged: {
         if (!root.busy && root.confirmationPending) {
             root.confirmationPending = false
-            root.close()
+            if (root.closeWhenSettled)
+                root.close()
         }
     }
 
@@ -97,9 +121,9 @@ LogosDialog {
 
         LogosSpinner {
             Layout.alignment: Qt.AlignHCenter
-            visible: root.busy
-            running: root.busy
-            Accessible.name: qsTr("Submitting transaction")
+            visible: root.showInlineBusyIndicator && root.actionPending
+            running: visible
+            Accessible.name: root.busy ? root.busyText : root.activityText
         }
     }
 
@@ -119,8 +143,8 @@ LogosDialog {
             id: confirmButton
             objectName: "transactionConfirmButton"
             variant: LogosButton.Variant.Primary
-            text: root.busy ? qsTr("Submitting...") : root.confirmText
-            enabled: !root.busy
+            text: root.busy ? root.busyText : root.confirmText
+            enabled: !root.actionPending && root.confirmEnabled
             Accessible.name: text
             onClicked: root.confirm()
         }

@@ -46,6 +46,8 @@ logos_module(
         Qt6::Gui
     LINK_TARGETS
         logos_wallet_access
+    EXTERNAL_LIBS
+        wallet_idl_decoder
 )
 
 if(BUILD_TESTING)

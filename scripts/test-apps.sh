@@ -22,6 +22,15 @@ if [[ "${1:-}" != "--in-shell" ]]; then
       *) echo "Unknown app '${app}' (expected wallet, amm or token)" >&2; exit 1 ;;
     esac
   done
+  if [[ " ${apps} " == *" wallet "* ]]; then
+    LOGOS_WALLET_IDL_DECODER_LIBRARY="$(
+      cd "${repo_root}"
+      cargo build --locked -p wallet-idl-decoder --message-format=json-render-diagnostics |
+        jq -er 'select(.reason == "compiler-artifact" and .target.name == "wallet_idl_decoder")
+                | .filenames[] | select(endswith(".so") or endswith(".dylib"))'
+    )"
+    export LOGOS_WALLET_IDL_DECODER_LIBRARY
+  fi
   design_system_qml="${LOGOS_DESIGN_SYSTEM_QML:-}"
   if [[ -z "${design_system_qml}" ]]; then
     for rev in ${design_system_revs}; do
@@ -60,7 +69,8 @@ use_design_system "${design_systems[0]}"
 # The AMM and token QML tests import the wallet's built QML module.
 if [[ "${apps}" == *" wallet "* || "${apps}" == *" amm "* || "${apps}" == *" token "* ]]; then
   cmake -S apps/shared/wallet -B "${build_dir}/wallet" -G Ninja \
-    -DLOGOS_WALLET_BUILD_ACCESS=OFF -DLOGOS_WALLET_BUILD_QML=ON -DBUILD_TESTING=ON
+    -DLOGOS_WALLET_BUILD_ACCESS=OFF -DLOGOS_WALLET_BUILD_QML=ON -DBUILD_TESTING=ON \
+    -DLOGOS_WALLET_IDL_DECODER_LIBRARY="${LOGOS_WALLET_IDL_DECODER_LIBRARY:-}"
   cmake --build "${build_dir}/wallet"
 fi
 if [[ "${apps}" == *" amm "* ]]; then
@@ -88,6 +98,9 @@ run() {
 if [[ "${apps}" == *" wallet "* ]]; then
   run "wallet C++" "${build_dir}/wallet/logos_wallet_access_test"
   run "wallet actor C++" "${build_dir}/wallet/logos_wallet_actor_test"
+  run "wallet decoder C++" "${build_dir}/wallet/logos_wallet_idl_decoder_link_test"
+  run "wallet portfolio and sequencer C++" ctest --test-dir "${build_dir}/wallet" --output-on-failure \
+    -R '^logos_wallet_(portfolio_service|sequencer_.*)$'
 fi
 if [[ "${apps}" == *" amm "* ]]; then
   run "AMM C++" ctest --test-dir "${build_dir}/amm" --output-on-failure

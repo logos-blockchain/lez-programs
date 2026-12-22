@@ -3,6 +3,7 @@
 
 #include <memory>
 
+#include <QByteArray>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -16,10 +17,12 @@
 #include "WalletController.h"
 #include "logos_module_context.h"
 
-class LogosAPI;
 struct LogosModules;
 class LogosWalletProvider;
 class RegistryLoader;
+class SequencerIdentityProbe;
+class WalletPortfolioService;
+struct WalletPortfolioResult;
 
 // Source-side implementation of the AmmUiBackend .rep interface.
 // Inheriting from AmmUiBackendSimpleSource gives us the generated PROPs and
@@ -61,6 +64,8 @@ public slots:
     void cancelSync() override;
     void disconnectWallet() override;
     bool setFeePayer(QString accountId) override;
+    bool setAccountAlias(QString accountId, QString alias) override;
+    bool setPrimaryAccount(QString accountId) override;
 
     // AMM — all forwarded to the amm_module core module.
     QVariantMap resolvePoolAccount(QString defAHex, QString defBHex) override;
@@ -137,6 +142,14 @@ private:
     // Copies the custom tokens and the registry cache the ui-host backend kept,
     // once each, where there are none here yet.
     void migrateLegacyData();
+    QStringList knownTokenIds() const;
+    void resetPortfolioPrograms();
+    bool resolveProgramIds();
+    QVariantList portfolioDefinitions(const QStringList& tokenIds);
+    void configureNetworkIdentity();
+    void publishNetworkState();
+    void refreshPortfolio();
+    void applyPortfolio(WalletPortfolioResult result);
 
     // Handle for the amm_module core module (resolvePool / swapExactInput /
     // resolveTokens). The module wraps the amm_ffi brain and
@@ -150,6 +163,12 @@ private:
     // Known-tokens / known-pools snapshot source (local files, fetched registry, or
     // disk cache).
     std::unique_ptr<RegistryLoader> m_registry;
+    std::unique_ptr<WalletPortfolioService> m_portfolio;
+    std::unique_ptr<SequencerIdentityProbe> m_networkProbe;
+
+    QString m_tokenProgramIdCache;
+    QByteArray m_tokenIdl;
+    QByteArray m_ammIdl;
 };
 
 #endif // AMM_UI_BACKEND_H

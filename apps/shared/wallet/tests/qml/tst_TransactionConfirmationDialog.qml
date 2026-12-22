@@ -103,6 +103,34 @@ Item {
             tryCompare(dialog, "opened", false)
         }
 
+        function test_activityStateDoesNotBlockCancellation() {
+            const dialog = createTemporaryObject(dialogComponent, root)
+            verify(dialog, "Dialog exists")
+            dialog.openWithSnapshot({ amount: "5" })
+            tryCompare(dialog, "opened", true)
+
+            dialog.activityBusy = true
+            const cancelButton = findChild(dialog, "transactionCancelButton")
+            const confirmButton = findChild(dialog, "transactionConfirmButton")
+            verify(cancelButton.enabled)
+            verify(!confirmButton.enabled)
+
+            dialog.cancel()
+            tryCompare(dialog, "opened", false)
+        }
+
+        function test_disabledConfirmationIsNotSubmitted() {
+            const dialog = createTemporaryObject(dialogComponent, root)
+            dialog.confirmEnabled = false
+            dialog.openWithSnapshot({ amount: "5" })
+            tryCompare(dialog, "opened", true)
+            verify(!findChild(dialog, "transactionConfirmButton").enabled)
+            dialog.confirm()
+            verify(dialog.opened)
+            dialog.updateSnapshot({ amount: "6" })
+            compare(findChild(dialog, "customSummaryText").text, "6")
+        }
+
         function test_keepsActionsInsideShortViewport() {
             const viewport = createTemporaryObject(viewportComponent, root)
             verify(viewport, "Short viewport exists")
@@ -118,6 +146,8 @@ Item {
             const confirmButton = findChild(dialog, "transactionConfirmButton")
             verify(confirmButton, "Confirm button exists")
             verify(confirmButton.visible)
+            dialog.cancel()
+            tryCompare(dialog, "opened", false)
         }
     }
 

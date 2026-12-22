@@ -185,6 +185,11 @@ jobs:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/install-nix
 
+      - uses: ./.github/actions/setup-rust
+        if: matrix.name == 'wallet'
+        with:
+          cache-key: wallet-decoder
+
       - name: Root flake outputs
         run: ./scripts/check-app-outputs.sh ${{ matrix.name }}
 
@@ -432,10 +437,10 @@ jobs:
           components: clippy
 
       - name: Clippy
-        run: cargo clippy -p idl-gen -p risc0-packager --all-targets -- -D warnings
+        run: cargo clippy -p idl-gen -p risc0-packager -p wallet-idl-decoder --all-targets -- -D warnings
 
       - name: Tests
-        run: cargo test -p idl-gen -p risc0-packager
+        run: cargo test -p idl-gen -p risc0-packager -p wallet-idl-decoder
 
   benchmark:
     name: Checks → benchmark lint

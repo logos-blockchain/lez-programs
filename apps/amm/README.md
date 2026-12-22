@@ -197,6 +197,21 @@ verifies no registry signature and does not check those labels or token/pool
 identities against chain state. Cache storage adds no authenticity guarantee;
 display labels alone do not establish which asset an account represents.
 
+### Wallet network identity
+
+The wallet checks block 10 against the bundled testnet checkpoint before
+showing portfolio data. To use a local sequencer, set the network to
+`devnet` and supply its expected channel ID in a JSON file. The file must
+contain a `channelId` field with 64 lowercase hexadecimal characters.
+
+```bash
+LOGOS_WALLET_NETWORK=devnet \
+LOGOS_WALLET_DEVNET_FILE=/abs/path/to/devnet.json \
+nix run .#amm-ui
+```
+
+The legacy names `AMM_UI_NETWORK` and `AMM_UI_DEVNET_FILE` are also accepted.
+
 ### AMM program id (without a registry)
 
 To execute a swap, the app must submit a transaction against the **exact AMM

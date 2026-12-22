@@ -23,6 +23,42 @@ if(LOGOS_WALLET_BUILD_ACCESS OR BUILD_TESTING)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Network)
 endif()
 
+if(LOGOS_WALLET_BUILD_ACCESS OR (BUILD_TESTING AND LOGOS_WALLET_IDL_DECODER_LIBRARY))
+    if(NOT LOGOS_WALLET_IDL_DECODER_LIBRARY)
+        # Older standalone builds cached an empty path, which skips discovery.
+        unset(LOGOS_WALLET_IDL_DECODER_LIBRARY CACHE)
+        find_library(LOGOS_WALLET_IDL_DECODER_LIBRARY
+            NAMES wallet_idl_decoder
+            HINTS "$ENV{LOGOS_EXT_ROOT_WALLET_IDL_DECODER}/lib" "${CMAKE_SOURCE_DIR}/lib"
+            DOC "wallet_idl_decoder library required by logos_wallet_access"
+        )
+    endif()
+    if(NOT LOGOS_WALLET_IDL_DECODER_INCLUDE_DIR)
+        find_path(LOGOS_WALLET_IDL_DECODER_INCLUDE_DIR
+            NAMES wallet_idl_decoder.h
+            HINTS
+                "$ENV{LOGOS_EXT_ROOT_WALLET_IDL_DECODER}/include"
+                "${CMAKE_SOURCE_DIR}/include"
+                "${CMAKE_SOURCE_DIR}/lib"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/wallet-idl-decoder/include"
+        )
+    endif()
+    if(NOT LOGOS_WALLET_IDL_DECODER_LIBRARY
+       OR NOT LOGOS_WALLET_IDL_DECODER_INCLUDE_DIR)
+        message(FATAL_ERROR
+            "logos_wallet_access requires wallet_idl_decoder library and headers"
+        )
+    endif()
+    qt_add_library(logos_wallet_decoder STATIC src/WalletIdlDecoder.h src/WalletIdlDecoder.cpp)
+    set_target_properties(logos_wallet_decoder PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_compile_features(logos_wallet_decoder PUBLIC cxx_std_17)
+    target_include_directories(logos_wallet_decoder
+        PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        PRIVATE "${LOGOS_WALLET_IDL_DECODER_INCLUDE_DIR}"
+    )
+    target_link_libraries(logos_wallet_decoder PUBLIC Qt6::Core PRIVATE "${LOGOS_WALLET_IDL_DECODER_LIBRARY}")
+endif()
+
 if(LOGOS_WALLET_BUILD_ACCESS)
     qt_add_library(logos_wallet_access STATIC
         src/WalletProvider.h
@@ -33,6 +69,14 @@ if(LOGOS_WALLET_BUILD_ACCESS)
         src/WalletAccountModel.cpp
         src/WalletController.h
         src/WalletController.cpp
+        src/SequencerNetworkContext.h
+        src/SequencerNetworkContext.cpp
+        src/SequencerNetworkSettings.h
+        src/SequencerNetworkSettings.cpp
+        src/SequencerIdentityProbe.h
+        src/SequencerIdentityProbe.cpp
+        src/WalletPortfolioService.h
+        src/WalletPortfolioService.cpp
     )
     set_target_properties(logos_wallet_access PROPERTIES
         POSITION_INDEPENDENT_CODE ON
@@ -47,7 +91,12 @@ if(LOGOS_WALLET_BUILD_ACCESS)
     )
     target_link_libraries(logos_wallet_access
         PUBLIC Qt6::Core
-        PRIVATE Qt6::Network
+        PRIVATE Qt6::Network logos_wallet_decoder
+    )
+    qt_add_resources(logos_wallet_access logos_wallet_access_network_data
+        PREFIX "/wallet"
+        FILES
+            config/networks.json
     )
 endif()
 
@@ -166,6 +215,58 @@ if(BUILD_TESTING)
     target_include_directories(logos_wallet_actor_test PRIVATE tests/cpp/fixtures src)
     target_link_libraries(logos_wallet_actor_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
     add_test(NAME logos_wallet_actor COMMAND logos_wallet_actor_test)
+
+    if(TARGET logos_wallet_decoder)
+        qt_add_executable(logos_wallet_idl_decoder_link_test
+            tests/cpp/WalletIdlDecoderLinkTest.cpp
+        )
+        target_compile_features(logos_wallet_idl_decoder_link_test PRIVATE cxx_std_17)
+        target_compile_definitions(logos_wallet_idl_decoder_link_test PRIVATE
+            TOKEN_IDL_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../../artifacts/token-idl.json"
+        )
+        target_link_libraries(logos_wallet_idl_decoder_link_test PRIVATE
+            Qt6::Core
+            Qt6::Test
+            logos_wallet_decoder
+        )
+        add_test(NAME logos_wallet_idl_decoder_link
+                 COMMAND logos_wallet_idl_decoder_link_test)
+    endif()
+
+    function(wallet_service_test name)
+        qt_add_executable(logos_wallet_${name}_test ${ARGN})
+        target_compile_features(logos_wallet_${name}_test PRIVATE cxx_std_17)
+        target_include_directories(logos_wallet_${name}_test PRIVATE src)
+        target_link_libraries(logos_wallet_${name}_test PRIVATE Qt6::Core Qt6::Test)
+        add_test(NAME logos_wallet_${name} COMMAND logos_wallet_${name}_test)
+    endfunction()
+
+    wallet_service_test(sequencer_network_context
+        tests/cpp/SequencerNetworkContextTest.cpp
+        src/SequencerNetworkContext.cpp
+    )
+    wallet_service_test(sequencer_network_settings
+        tests/cpp/SequencerNetworkSettingsTest.cpp
+        src/SequencerNetworkContext.cpp
+        src/SequencerNetworkSettings.cpp
+    )
+    qt_add_resources(logos_wallet_sequencer_network_settings_test
+        logos_wallet_access_network_data
+        PREFIX "/wallet"
+        FILES config/networks.json
+    )
+    wallet_service_test(sequencer_identity_probe
+        tests/cpp/SequencerIdentityProbeTest.cpp
+        src/SequencerIdentityProbe.cpp
+        src/SequencerNetworkContext.cpp
+    )
+    target_link_libraries(logos_wallet_sequencer_identity_probe_test PRIVATE Qt6::Network)
+
+    wallet_service_test(portfolio_service
+        tests/cpp/WalletPortfolioServiceTest.cpp
+        src/WalletPortfolioService.cpp
+        src/WalletProvider.cpp
+    )
 
     if(LOGOS_WALLET_BUILD_QML)
         find_package(Qt6 6.8 REQUIRED COMPONENTS QuickTest)

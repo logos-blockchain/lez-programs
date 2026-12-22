@@ -1,5 +1,6 @@
 #include "LogosWalletProvider.h"
 
+#include <algorithm>
 #include <utility>
 
 #include <QDir>
@@ -162,6 +163,7 @@ WalletAccountRead parsePublicAccount(const QString& accountId,
     // LEZ stores a nonzero native balance as a little-endian u128. An absent or
     // empty native-token state represents zero.
     QString nativeBalanceHex = ZERO_BALANCE_HEX;
+    QVector<WalletActorState> actorStates;
     for (const auto& value : actors.toArray()) {
         if (!value.isObject())
             return read;
@@ -175,15 +177,29 @@ WalletAccountRead parsePublicAccount(const QString& accountId,
         const QString data = state.toString();
         if (!isHex(program, 64) || data.size() % 2 != 0 || !isHex(data, data.size()))
             return read;
-        if (program == NATIVE_TOKEN_PROGRAM_ID && !data.isEmpty()) {
+        if (data.isEmpty())
+            continue;
+        if (program == NATIVE_TOKEN_PROGRAM_ID) {
             if (data.size() != 32 || data == ZERO_BALANCE_HEX)
                 return read;
             nativeBalanceHex = data;
+        } else {
+            actorStates.append({program, data});
         }
     }
     read.balanceHex = nativeBalanceHex;
+    read.actorStates = std::move(actorStates);
     read.status = QStringLiteral("ok");
     return read;
+}
+
+void applyPublicRead(WalletAccount& account, const WalletAccountRead& read)
+{
+    account.readStatus = read.status;
+    if (read.ok() && read.actorStates.isEmpty())
+        account.programOwner = NATIVE_TOKEN_PROGRAM_ID;
+    else if (read.actorStates.size() == 1)
+        account.programOwner = read.actorStates.first().program;
 }
 }
 
@@ -511,17 +527,53 @@ WalletAccountCreation LogosWalletProvider::createAccount(bool isPublic)
         return creation;
     }
 
+    ++m_generation;
     if (isPublic)
         creation.publicAccount = readPublicAccount(creation.accountId);
 
-    clearSnapshot();
-    creation.snapshot = snapshot(true);
+    if (m_snapshotReady) {
+        WalletAccount account;
+        account.address = creation.accountId;
+        account.displayAddress =
+            m_impl->logos->lez_core.account_id_to_base58(creation.accountId);
+        account.isPublic = isPublic;
+        if (isPublic) {
+            applyPublicRead(account, creation.publicAccount);
+            auto read = std::find_if(
+                m_snapshot.publicAccountReads.begin(),
+                m_snapshot.publicAccountReads.end(),
+                [&creation](const WalletAccountRead& existing) {
+                    return existing.accountId == creation.accountId;
+                });
+            if (read == m_snapshot.publicAccountReads.end())
+                m_snapshot.publicAccountReads.append(creation.publicAccount);
+            else
+                *read = creation.publicAccount;
+        } else {
+            account.readStatus = QStringLiteral("private");
+        }
+        if (isPublic && creation.publicAccount.ok())
+            account.balance = littleEndianU128ToDecimal(creation.publicAccount.balanceHex);
+        else
+            account.balance = m_impl->logos->lez_core.get_balance(
+                creation.accountId, isPublic);
+        auto existing = std::find_if(
+            m_snapshot.accounts.begin(), m_snapshot.accounts.end(),
+            [&creation](const WalletAccount& candidate) {
+                return candidate.address == creation.accountId;
+            });
+        if (existing == m_snapshot.accounts.end())
+            m_snapshot.accounts.append(account);
+        else
+            *existing = account;
+        creation.snapshot = m_snapshot;
+    }
     return creation;
 }
 
 WalletAccountRead LogosWalletProvider::readPublicAccount(const QString& accountId) const
 {
-    if (!m_impl->logos)
+    if (!m_impl->logos || !isHex(accountId, 64))
         return WalletAccountRead { accountId };
     return parsePublicAccount(
         accountId,
@@ -551,11 +603,14 @@ WalletSnapshot LogosWalletProvider::loadSnapshot()
     WalletSnapshot result;
     result.currentBlockHeight = static_cast<quint64>(
         qMax(0, m_impl->logos->lez_core.get_current_block_height()));
-    if (result.currentBlockHeight > 0
-        && m_impl->logos->lez_core.sync_to_block(result.currentBlockHeight)
-            != WALLET_FFI_SUCCESS) {
-        result.failure = WalletFailure::ReadFailed;
-        return result;
+    const auto previousBlock = static_cast<quint64>(qMax(0, m_impl->logos->lez_core.get_last_synced_block()));
+    if (result.currentBlockHeight > previousBlock) {
+        // A sync can advance the in-memory height before a disk write fails.
+        m_savePending = true;
+        if (m_impl->logos->lez_core.sync_to_block(result.currentBlockHeight) != WALLET_FFI_SUCCESS) {
+            result.failure = WalletFailure::ReadFailed;
+            return result;
+        }
     }
     result.lastSyncedBlock = static_cast<quint64>(
         qMax(0, m_impl->logos->lez_core.get_last_synced_block()));
@@ -574,20 +629,23 @@ WalletSnapshot LogosWalletProvider::loadSnapshot()
 
         WalletAccount account;
         account.address = address;
+        account.displayAddress = m_impl->logos->lez_core.account_id_to_base58(address);
         account.isPublic = entry.value(QStringLiteral("is_public"), true).toBool();
         if (account.isPublic) {
             const WalletAccountRead read = readPublicAccount(address);
             result.publicAccountReads.append(read);
+            applyPublicRead(account, read);
             account.balance = read.ok()
                 ? littleEndianU128ToDecimal(read.balanceHex)
                 : m_impl->logos->lez_core.get_balance(address, true);
         } else {
+            account.readStatus = QStringLiteral("private");
             account.balance = m_impl->logos->lez_core.get_balance(address, false);
         }
         result.accounts.append(account);
     }
 
-    if (!save())
+    if (m_savePending && !save())
         result.failure = WalletFailure::SaveFailed;
     return result;
 }
@@ -647,7 +705,8 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                                 state->snapshot.accounts.resize(entries.size());
                                 state->publicReads.resize(entries.size());
                                 state->publicFlags.resize(entries.size());
-                                state->remaining = entries.size();
+                                // The display address and the balance are fetched independently.
+                                state->remaining = 2 * entries.size();
 
                                 for (qsizetype index = 0; index < entries.size(); ++index) {
                                     const QVariantMap entry = entries.at(index).toMap();
@@ -676,18 +735,22 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                                             state->snapshot.publicAccountReads.append(
                                                 state->publicReads.at(index));
                                     }
-                                    m_impl->logos->lez_core.saveAsync(
-                                        [this, alive, generation, state, completed](int result) mutable {
-                                            if (!alive || generation != m_generation)
-                                                return;
-                                            if (result != WALLET_FFI_SUCCESS)
-                                                state->snapshot.failure = WalletFailure::SaveFailed;
-                                            if (state->snapshot.ok()) {
-                                                m_snapshot = state->snapshot;
-                                                m_snapshotReady = true;
-                                            }
-                                            (*completed)(std::move(state->snapshot));
-                                        });
+                                    auto finish = [this, alive, generation, state, completed](int result) mutable {
+                                        if (!alive || generation != m_generation)
+                                            return;
+                                        m_savePending = result != WALLET_FFI_SUCCESS;
+                                        if (m_savePending)
+                                            state->snapshot.failure = WalletFailure::SaveFailed;
+                                        if (state->snapshot.ok()) {
+                                            m_snapshot = state->snapshot;
+                                            m_snapshotReady = true;
+                                        }
+                                        (*completed)(std::move(state->snapshot));
+                                    };
+                                    if (m_savePending)
+                                        m_impl->logos->lez_core.saveAsync(std::move(finish));
+                                    else
+                                        finish(WALLET_FFI_SUCCESS);
                                 };
 
                                 if (entries.isEmpty()) {
@@ -698,7 +761,15 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
 
                                 for (qsizetype index = 0; index < entries.size(); ++index) {
                                     const WalletAccount account = state->snapshot.accounts.at(index);
+                                    m_impl->logos->lez_core.account_id_to_base58Async(
+                                        account.address,
+                                        [state, finishOne, index](QString displayAddress) {
+                                            state->snapshot.accounts[index].displayAddress =
+                                                std::move(displayAddress);
+                                            (*finishOne)();
+                                        });
                                     if (!account.isPublic) {
+                                        state->snapshot.accounts[index].readStatus = QStringLiteral("private");
                                         m_impl->logos->lez_core.get_balanceAsync(
                                             account.address, false,
                                             [state, finishOne, index](QString balance) {
@@ -718,6 +789,7 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                                             const WalletAccountRead read =
                                                 parsePublicAccount(accountId, payload);
                                             state->publicReads[index] = read;
+                                            applyPublicRead(state->snapshot.accounts[index], read);
                                             if (read.ok()) {
                                                 state->snapshot.accounts[index].balance =
                                                     littleEndianU128ToDecimal(read.balanceHex);
@@ -772,6 +844,7 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
                         }
 
                         const quint64 next = qMin(target, current + SNAPSHOT_SYNC_CHUNK_BLOCKS);
+                        m_savePending = true;
                         // Keep recursion alive only while the SDK owns a pending callback.
                         m_impl->logos->lez_core.sync_to_blockAsync(
                             static_cast<int>(next),
@@ -792,8 +865,9 @@ void LogosWalletProvider::loadSnapshotAsync(quint64 generation,
         });
 }
 
-bool LogosWalletProvider::save() const
+bool LogosWalletProvider::save()
 {
-    return m_impl->logos
-        && m_impl->logos->lez_core.save() == WALLET_FFI_SUCCESS;
+    m_savePending = !m_impl->logos
+        || m_impl->logos->lez_core.save() != WALLET_FFI_SUCCESS;
+    return !m_savePending;
 }

@@ -1,5 +1,7 @@
 #include "AmmUiBackend.h"
 
+#include <utility>
+
 #include <QByteArray>
 #include <QDebug>
 #include <QDir>
@@ -13,12 +15,16 @@
 #include <QPointer>
 #include <QSettings>
 #include <QTimer>
+#include <QUrl>
 
 #include "LogosWalletProvider.h"
 #include "LegacyData.h"
 #include "RegistryLoader.h"
 #include "SwapConfirmation.h"
+#include "SequencerIdentityProbe.h"
+#include "SequencerNetworkSettings.h"
 #include "WalletController.h"
+#include "WalletPortfolioService.h"
 #include "logos_sdk.h"
 
 namespace {
@@ -29,6 +35,23 @@ const char SETTINGS_ORG[] = "Logos";
 const char SETTINGS_APP[] = "AmmUI";
 const char REGISTRY_URL_KEY[] = "registryUrl";
 
+constexpr char WALLET_NETWORK_ENV[] = "LOGOS_WALLET_NETWORK";
+constexpr char LEGACY_NETWORK_ENV[] = "AMM_UI_NETWORK";
+constexpr char WALLET_DEVNET_FILE_ENV[] = "LOGOS_WALLET_DEVNET_FILE";
+constexpr char LEGACY_DEVNET_FILE_ENV[] = "AMM_UI_DEVNET_FILE";
+
+QByteArray resource(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+QString environmentValue(const char* primary, const char* fallback)
+{
+    const QByteArray value = qgetenv(primary);
+    return QString::fromLocal8Bit(value.isEmpty() ? qgetenv(fallback) : value).trimmed();
+}
+
 bool walletReady(const AmmUiBackend& backend)
 {
     return backend.isWalletOpen() && backend.walletStateReady();
@@ -37,9 +60,16 @@ bool walletReady(const AmmUiBackend& backend)
 
 AmmUiBackend::AmmUiBackend(QObject* parent)
     : AmmUiBackendSimpleSource(parent),
-      m_registry(std::make_unique<RegistryLoader>())
+      m_registry(std::make_unique<RegistryLoader>()),
+      m_portfolio(std::make_unique<WalletPortfolioService>()),
+      m_networkProbe(std::make_unique<SequencerIdentityProbe>(this)),
+      m_tokenIdl(resource(QStringLiteral(":/amm/idl/token-idl.json"))),
+      m_ammIdl(resource(QStringLiteral(":/amm/idl/amm-idl.json")))
 {
     setWalletStateReady(false);
+    setAssets({});
+    setAssetStatus(QStringLiteral("idle"));
+    setAssetError({});
 }
 
 void AmmUiBackend::onContextReady()
@@ -54,6 +84,13 @@ void AmmUiBackend::onContextReady()
         m_registry->setCacheDir(data);
     migrateLegacyData();
 
+    connect(m_networkProbe.get(), &SequencerIdentityProbe::snapshotChanged,
+            this, [this]() {
+                publishNetworkState();
+                refreshPortfolio();
+            });
+    configureNetworkIdentity();
+
     // Whenever the known-tokens / known-pools snapshot refreshes: adopt the active
     // network's AMM program id on the module (empty ⇒ falls back to AMM_PROGRAM_ID)
     // so ops target that network without an env var, then bump registryRevision so QML
@@ -66,9 +103,11 @@ void AmmUiBackend::onContextReady()
         // (empty ⇒ the module falls back to AMM_CONFIG_ID).
         m_logos->amm_module.setConfigId(QVariantMap{
             {QStringLiteral("configId"), m_registry->activeAmmConfigId()}});
+        resetPortfolioPrograms();
         setNetworks(m_registry->networks());
         setActiveNetwork(m_registry->activeNetwork());
         setRegistryRevision(m_registry->revision());
+        refreshPortfolio();
     });
 
     connect(m_registry.get(), &RegistryLoader::statusChanged, this, [this]() {
@@ -84,6 +123,8 @@ void AmmUiBackend::onContextReady()
 
     connect(m_walletController.get(), &WalletController::stateChanged,
             this, &AmmUiBackend::syncWalletState);
+    connect(m_walletController.get(), &WalletController::snapshotChanged,
+            this, &AmmUiBackend::refreshPortfolio);
     syncWalletState();
     m_walletController->start();
     QTimer::singleShot(0, this, [this]() {
@@ -150,6 +191,16 @@ void AmmUiBackend::disconnectWallet()
     syncWalletState();
 }
 
+bool AmmUiBackend::setAccountAlias(QString accountId, QString alias)
+{
+    return m_walletController->setAccountAlias(accountId, alias);
+}
+
+bool AmmUiBackend::setPrimaryAccount(QString accountId)
+{
+    return m_walletController->setPrimaryAccount(accountId);
+}
+
 QString AmmUiBackend::createAccountPublic()
 {
     return m_walletController->createAccount(true);
@@ -178,6 +229,8 @@ QString AmmUiBackend::getBalance(QString accountIdHex, bool isPublic)
 void AmmUiBackend::syncWalletState()
 {
     const WalletUiState& state = m_walletController->state();
+    const bool endpointChanged = m_lastWalletState.sequencerAddress != state.sequencerAddress;
+    const bool statusChanged = m_lastWalletState.syncStatus != state.syncStatus;
 
     setWalletStateReady(state.readyForReads());
     if (SwapConfirmation::walletContextChanged(m_lastWalletState, state)) {
@@ -202,6 +255,20 @@ void AmmUiBackend::syncWalletState()
     setSyncCurrentBlock(state.syncCurrentBlock);
     setSyncTargetBlock(state.syncTargetBlock);
     setSyncRemainingBlocks(state.syncRemainingBlocks);
+    setPrimaryAccountAddress(state.primaryAccountAddress);
+    setPrimaryAccountName(state.primaryAccountName);
+
+    if (endpointChanged)
+        resetPortfolioPrograms();
+    m_networkProbe->setEndpoint(QUrl(state.sequencerAddress));
+    m_networkProbe->setSequencerAvailable(!state.sequencerAddress.isEmpty());
+    m_networkProbe->setReachable(state.sequencerReachable);
+    m_networkProbe->start();
+
+    // A successful sync emits snapshotChanged after stateChanged. Failed or
+    // pending syncs must clear the presentation without waiting for a snapshot.
+    if (statusChanged && state.syncStatus != QStringLiteral("ready"))
+        refreshPortfolio();
 }
 
 bool AmmUiBackend::setFeePayer(QString accountId)
@@ -234,6 +301,124 @@ QVariantMap AmmUiBackend::withFeePayer(QVariantMap request) const
 QVariantMap AmmUiBackend::resolvePoolAccount(QString defAHex, QString defBHex)
 {
     return m_logos->amm_module.resolvePoolAccount(defAHex, defBHex);
+}
+
+void AmmUiBackend::configureNetworkIdentity()
+{
+    const QString networkId = environmentValue(WALLET_NETWORK_ENV, LEGACY_NETWORK_ENV);
+    const QString devnetConfig = environmentValue(
+        WALLET_DEVNET_FILE_ENV, LEGACY_DEVNET_FILE_ENV);
+    const auto settings = SequencerNetworkSettingsLoader::load(networkId, devnetConfig);
+    if (!settings) {
+        qWarning() << "AmmUiBackend: shared network identity configuration is unavailable";
+        m_networkProbe->clearConfiguration();
+        return;
+    }
+
+    SequencerIdentityProbe::Request request;
+    if (settings->identityMethod == SequencerIdentityMethod::ChannelId) {
+        request.method = QStringLiteral("getChannelId");
+        request.identityFromResult = SequencerIdentityProbe::stringIdentity;
+    } else {
+        request.method = QStringLiteral("getBlock");
+        request.params = QJsonArray { 10 };
+        request.identityFromResult = SequencerIdentityProbe::checkpointBlockHash;
+    }
+    m_networkProbe->configure(settings->context, std::move(request));
+}
+
+void AmmUiBackend::resetPortfolioPrograms()
+{
+    m_tokenProgramIdCache.clear();
+    m_portfolio = std::make_unique<WalletPortfolioService>();
+}
+
+bool AmmUiBackend::resolveProgramIds()
+{
+    if (!m_tokenProgramIdCache.isEmpty())
+        return true;
+    const QVariantMap config = m_logos->amm_module.configAccount();
+    if (config.value(QStringLiteral("status")).toString() != QStringLiteral("ok"))
+        return false;
+    const QString amm = m_logos->lez_core.account_id_from_base58(
+        config.value(QStringLiteral("ammProgramId")).toString());
+    const QString token = m_logos->lez_core.account_id_from_base58(
+        config.value(QStringLiteral("tokenProgramId")).toString());
+    if (amm.isEmpty() || token.isEmpty())
+        return false;
+    m_portfolio->registerProgram(amm.toLower(), QStringLiteral("AMM"), m_ammIdl);
+    m_tokenProgramIdCache = token.toLower();
+    return true;
+}
+
+QVariantList AmmUiBackend::portfolioDefinitions(const QStringList& tokenIds)
+{
+    // Holdings come from the same wallet snapshot as the account model. Ask the
+    // module for definitions only, with no second read of the wallet.
+    return m_logos->amm_module.resolveTokens(
+        QVariantMap{{QStringLiteral("tokenIds"), tokenIds}}, false);
+}
+
+void AmmUiBackend::publishNetworkState()
+{
+    const SequencerNetworkSnapshot& network = m_networkProbe->snapshot();
+    setWalletNetwork(network.id);
+    setNetworkStatus(network.status);
+    setNetworkFingerprint(network.fingerprint);
+}
+
+void AmmUiBackend::refreshPortfolio()
+{
+    const auto clearPortfolio = [this](const QString& status, const QString& error = {}) {
+        WalletPortfolioResult result;
+        result.status = status;
+        result.error = error;
+        applyPortfolio(std::move(result));
+    };
+    const WalletUiState& walletState = m_walletController->state();
+    if (!walletState.isWalletOpen) {
+        clearPortfolio(QStringLiteral("idle"));
+        return;
+    }
+    if (walletState.syncStatus == QStringLiteral("error")) {
+        // The controller retains its last successful snapshot after a failed
+        // sync. Do not publish those cached balances as current holdings.
+        clearPortfolio(QStringLiteral("error"), walletState.syncError);
+        return;
+    }
+
+    const QString networkStatus = walletState.syncStatus == QStringLiteral("ready")
+        ? m_networkProbe->snapshot().status : QStringLiteral("loading");
+    if (networkStatus != QStringLiteral("ready")) {
+        clearPortfolio(QStringLiteral("blocked"), networkStatus);
+        return;
+    }
+    if (m_tokenIdl.isEmpty()) {
+        clearPortfolio(QStringLiteral("error"), QStringLiteral("token_idl_missing"));
+        return;
+    }
+    const QStringList tokenIds = knownTokenIds();
+    if (tokenIds.isEmpty() || !resolveProgramIds()) {
+        clearPortfolio(QStringLiteral("blocked"), QStringLiteral("config_missing"));
+        return;
+    }
+
+    WalletPortfolioRequest request(m_walletController->snapshot());
+    request.tokenDefinitionIds = tokenIds;
+    request.tokens = portfolioDefinitions(tokenIds);
+    request.tokenProgramId = m_tokenProgramIdCache;
+    request.tokenIdl = m_tokenIdl;
+    setAssetStatus(QStringLiteral("loading"));
+    setAssetError({});
+    applyPortfolio(m_portfolio->refresh(request));
+}
+
+void AmmUiBackend::applyPortfolio(WalletPortfolioResult result)
+{
+    m_walletController->applyAccountPresentations(result.presentations);
+    setAssets(std::move(result.assets));
+    setAssetStatus(result.status);
+    setAssetError(result.error);
 }
 
 QVariantMap AmmUiBackend::configAccount()
@@ -442,19 +627,9 @@ QVariantList AmmUiBackend::resolveTokens()
     // holdingId/balance for whichever of these ids the wallet does hold.
     const bool wallet_open = walletReady(*this);
 
-    QVariantList ids;
     const QVariantList configured = m_registry->tokens();
-    for (const QVariant& entry : configured) {
-        const QString id = entry.toMap().value(QStringLiteral("definitionId")).toString();
-        if (!id.isEmpty())
-            ids.append(id);
-    }
-    const QStringList custom = loadCustomTokenIds();
-    for (const QString& id : custom)
-        ids.append(id);
-
     QVariantMap request;
-    request.insert(QStringLiteral("tokenIds"), ids);
+    request.insert(QStringLiteral("tokenIds"), knownTokenIds());
     QVariantList rows = m_logos->amm_module.resolveTokens(request, wallet_open);
 
     // The module resolves on-chain fields (definitionId/name/holding/balance) but
@@ -511,6 +686,7 @@ QVariantMap AmmUiBackend::addCustomToken(QString tokenId)
         if (!saveCustomTokenIds(custom))
             return QVariantMap{{QStringLiteral("ok"), false},
                                {QStringLiteral("error"), QStringLiteral("backend_error")}};
+        refreshPortfolio();
     }
     return QVariantMap{{QStringLiteral("ok"), true}, {QStringLiteral("token"), token}};
 }
@@ -563,6 +739,21 @@ QStringList AmmUiBackend::loadCustomTokenIds() const
     for (const QJsonValue& value : doc.array()) {
         const QString id = value.toString().trimmed();
         if (!id.isEmpty() && !ids.contains(id))
+            ids.append(id);
+    }
+    return ids;
+}
+
+QStringList AmmUiBackend::knownTokenIds() const
+{
+    QStringList ids;
+    for (const QVariant& entry : m_registry->tokens()) {
+        const QString id = entry.toMap().value(QStringLiteral("definitionId")).toString();
+        if (!id.isEmpty() && !ids.contains(id))
+            ids.append(id);
+    }
+    for (const QString& id : loadCustomTokenIds()) {
+        if (!ids.contains(id))
             ids.append(id);
     }
     return ids;

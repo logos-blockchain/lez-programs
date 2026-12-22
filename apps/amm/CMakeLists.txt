@@ -51,6 +51,36 @@ logos_module(
         Qt6::Network
     LINK_TARGETS
         logos_wallet_access
+    EXTERNAL_LIBS
+        wallet_idl_decoder
+)
+
+set(LEZ_IDL_ARTIFACTS_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../artifacts"
+    CACHE PATH "Path to committed LEZ program IDL artifacts"
+)
+set(AMM_TOKEN_IDL "${LEZ_IDL_ARTIFACTS_DIR}/token-idl.json")
+set(AMM_IDL "${LEZ_IDL_ARTIFACTS_DIR}/amm-idl.json")
+
+foreach(idl_file IN ITEMS "${AMM_TOKEN_IDL}" "${AMM_IDL}")
+    if(NOT EXISTS "${idl_file}")
+        message(FATAL_ERROR "Committed IDL artifact not found: ${idl_file}")
+    endif()
+endforeach()
+
+set_source_files_properties(
+    "${AMM_TOKEN_IDL}"
+    PROPERTIES QT_RESOURCE_ALIAS "idl/token-idl.json"
+)
+set_source_files_properties(
+    "${AMM_IDL}"
+    PROPERTIES QT_RESOURCE_ALIAS "idl/amm-idl.json"
+)
+qt_add_resources(${MODULE_NAME}_module_plugin amm_ui_wallet_data
+    PREFIX "/amm"
+    FILES
+        "${AMM_TOKEN_IDL}"
+        "${AMM_IDL}"
 )
 
 if(BUILD_TESTING)
