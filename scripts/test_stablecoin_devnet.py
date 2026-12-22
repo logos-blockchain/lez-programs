@@ -74,6 +74,7 @@ class Journey:
         self.wallet_dir.mkdir()
         self.events = []
         self.processes = []
+        self.daemon = None
         self.logs = []
         self.rpc = deployment.Rpc({"sequencer_addr": f"http://127.0.0.1:{args.port}"})
         self.env = dict(
@@ -209,7 +210,7 @@ class Journey:
         modules = self.state / "modules"
         for name, source in (("lez_core", self.args.wallet_module), ("token_module", self.args.token_module), ("stablecoin_module", self.args.stablecoin_module)):
             stage_module(source, name, modules)
-        self.spawn([self.args.logoscore_bin, "--config-dir", str(self.cli_config), "-D", "-m", str(modules), "--persistence-path", str(self.state / "module-data")], "logoscore")
+        self.daemon = self.spawn([self.args.logoscore_bin, "--config-dir", str(self.cli_config), "-D", "-m", str(modules), "--persistence-path", str(self.state / "module-data")], "logoscore")
         wait_for(lambda: self.cli("status", allow_error=True).get("daemon", {}).get("status") == "running", "Isolated logoscore daemon did not start")
         for name in ("lez_core", "token_module", "stablecoin_module"):
             self.cli("load-module", name)
@@ -264,6 +265,12 @@ class Journey:
         self.tx("stablecoin_module", "openPosition", dict(request, userCollateralHoldingId=holding, initialCollateralAmount="1000"))
         self.tx("stablecoin_module", "depositCollateral", dict(request, userCollateralHoldingId=holding, amount="500"))
         self.tx("stablecoin_module", "generateDebt", dict(request, userStablecoinHoldingId=stable_holding, amount="100"))
+        position = self.call("stablecoin_module", "positionAccount", request)["position"]
+        require(
+            position["ownerId"] == owner and position["positionNonce"] == "0"
+            and position["collateralAmount"] == "1500" and position["normalizedDebtAmount"] == "100",
+            "Unexpected stored position after borrowing",
+        )
         health = self.call("stablecoin_module", "positionHealth", request)
         require(health["collateralAmount"] == "1500" and health["nominalDebt"] == "100" and health["isCollateralized"], "Unexpected post-mint health")
         minted = self.call("token_module", "inspectHolding", stable_holding)
@@ -295,7 +302,8 @@ class Journey:
         self.call("stablecoin_module", "updateRedemptionRate", owner, expected_error="oracle_stale")
         self.tx("stablecoin_module", "refreshGlobals", owner)
         self.tx("stablecoin_module", "setTimingParameters", {"adminId": owner, "newMinimumMillisecondsBetweenRateUpdates": "1", "newMaximumOraclePriceAgeMilliseconds": "900000"})
-        self.call("stablecoin_module", "redemptionRateUpdateQuote")
+        recovered = self.call("stablecoin_module", "redemptionRateUpdateQuote")
+        require(recovered["canSubmit"], "Oracle quote remains blocked after restoring the freshness limit")
         replacement = self.call("lez_core", "create_account_public")
         self.core_tx("register_public_account", replacement)
         self.tx("stablecoin_module", "setAdmin", {"adminId": owner, "newAdminId": replacement})
@@ -318,10 +326,12 @@ class Journey:
         print(f"PASS full position lifecycle, maintenance, admin, freeze and stale-oracle recovery; evidence: {self.state}", flush=True)
 
     def stop(self):
-        try:
-            self.cli("stop")
-        except (RuntimeError, subprocess.SubprocessError):
-            pass
+        if self.daemon and self.daemon.poll() is None:
+            try:
+                self.cli("stop")
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                # Fall through to process-group cleanup if the CLI is unavailable.
+                pass
         for process in reversed(self.processes):
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)

@@ -907,14 +907,14 @@ The test performs these operations:
 3. Stage and load the pinned wallet module and the current token/stablecoin
    modules in an isolated Logos configuration directory. Open and sync that
    wallet through `lez_core`.
-4. Exercise all 26 stablecoin methods exposed by this stack. `initializeProgram`
+4. Exercise all 27 stablecoin methods exposed by this stack. `initializeProgram`
    is checked for duplicate rejection after the script's initial bootstrap.
-5. Open a position, deposit, borrow, check exact health/holding/supply values,
-   withdraw, freeze, repay, unfreeze, withdraw the remaining collateral, and
-   close. Confirm every submitted transaction through `getTransaction`.
+5. Open a position, deposit, borrow, and check stored position data, health,
+   holdings, and supply. Withdraw, freeze, repay, unfreeze, withdraw the
+   remaining collateral, and close. Confirm every submitted transaction through `getTransaction`.
 6. Exercise maintenance and all parameter setters, expire the oracle through a
    timing change, verify strict-update rejection and best-effort fee refresh,
-   then restore the freshness limit.
+   then restore the freshness limit and verify the quote is ready.
 7. Initialize another identity, rotate admin and freeze authority, prove the
    old identities lose their permissions, and restore the original authorities.
 
@@ -1024,6 +1024,8 @@ module_tx stablecoin_module depositCollateral \
   "json:{\"ownerId\":\"$ADMIN_ID\",\"positionNonce\":\"1\",\"userCollateralHoldingId\":\"$COLLATERAL_HOLDING_ID\",\"amount\":\"500\"}"
 module_tx stablecoin_module generateDebt \
   "json:{\"ownerId\":\"$ADMIN_ID\",\"positionNonce\":\"1\",\"userStablecoinHoldingId\":\"$STABLECOIN_HOLDING_ID\",\"amount\":\"100\"}"
+lc call stablecoin_module positionAccount \
+  "json:{\"ownerId\":\"$ADMIN_ID\",\"positionNonce\":\"1\"}"
 lc call stablecoin_module positionHealth \
   "json:{\"ownerId\":\"$ADMIN_ID\",\"positionNonce\":\"1\"}"
 lc call token_module inspectHolding "$STABLECOIN_HOLDING_ID"
@@ -1093,13 +1095,20 @@ read-only.
 
 ### 16.8. Restart, resume, and stop
 
-The deployment manifest and binary snapshots live under
-`$DEVNET_STATE/deployment`. To verify deployment resume against the running
-sequencer, use a fresh shell so the exported program IDs do not change the
-manifest's managed/reused program interpretation:
+The deployment manifest lives under `$DEVNET_STATE/deployment`. It records
+paths to the binaries in `target/guest`, which subsequent builds can replace.
+Archive those binaries separately if you need to retain the exact build.
+
+To verify deployment resume against the running sequencer, load the fixture's
+wallet and endpoint before clearing program overrides. Use the state directory
+selected in section 16.3.
 
 ```bash
 (
+  export DEVNET_STATE="$PWD/target/stablecoin-devnet/full"
+  source "$DEVNET_STATE/runtime.env" || exit 1
+  source scripts/workspace-env.sh || exit 1
+  export RISC0_DEV_MODE=1
   unset TOKEN_PROGRAM_ID TWAP_ORACLE_PROGRAM_ID STABLECOIN_PROGRAM_ID
   unset TOKEN_PROGRAM_BIN TWAP_ORACLE_PROGRAM_BIN STABLECOIN_PROGRAM_BIN
   export MINIMUM_MILLISECONDS_BETWEEN_RATE_UPDATES=1
@@ -1107,8 +1116,8 @@ manifest's managed/reused program interpretation:
 )
 ```
 
-Preserve the wallet, sequencer database, deployment directory, and exact binary
-snapshots together. The runner's deployment manifests are bound to its channel.
+Preserve the wallet, sequencer database, deployment directory, and archived
+binaries together. The runner's deployment manifests are bound to its channel.
 For a full reset, choose a fresh state directory and rerun the test rather than
 reusing wallet synchronization state against another chain.
 
