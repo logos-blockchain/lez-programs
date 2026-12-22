@@ -643,20 +643,8 @@ class Deployment:
         )
         return raw, owner, data, empty
 
-    def initialize_admin_identity(self):
+    def initialize_admin_identity(self, admin):
         """Claim a fresh administrative identity before its first protocol use."""
-        admin = self.accounts["admin"]
-        _, owner, _, empty = self.raw_account(admin)
-        if owner != "0" * 64:
-            if "initialize-admin" in self.transactions:
-                self.confirm("initialize-admin")
-            return
-        if not empty:
-            raise DeploymentError(
-                "Admin has default program ownership but nonempty state; "
-                "select an initialized public ADMIN_ID. Identity initialization "
-                "must precede the first transaction using that account."
-            )
         # SPEL currently filters nonempty default-owner signer accounts from
         # guest outputs. A bare key works once, then its incremented nonce makes
         # later maintenance/admin transactions fail the runtime coverage rule.
@@ -714,13 +702,13 @@ class Deployment:
                 f"{role}: current wallet cannot sign for this account or account lookup failed"
             )
 
-    def wallet_account(self, role, signer=False, persist=True):
+    def wallet_account(self, role, signer=False):
         explicit = os.environ.get(f"{role.upper()}_ID")
         if explicit:
             value = account_id(explicit)
             if signer:
                 self.require_signer(role, value)
-            return self.bind_account(role, value) if persist else value
+            return value
         if role in self.accounts:
             if signer:
                 self.require_signer(role, self.accounts[role])
@@ -743,9 +731,10 @@ class Deployment:
             raise DeploymentError(
                 f"wallet account id did not return one account for {label}"
             )
+        value = account_id(candidates[0])
         if signer:
-            self.require_signer(role, candidates[0])
-        return self.bind_account(role, candidates[0]) if persist else candidates[0]
+            self.require_signer(role, value)
+        return value
 
     def external_account(self, role, verify):
         """Validate an explicit account before persisting its binding/ownership."""
@@ -855,7 +844,10 @@ class Deployment:
             self.verify_globals(states, fresh=False)
             self.verify_collateral()
             self.verify_oracle()
-            self.deploy_programs()
+            # Matching account owners establish deployment even if the sequencer
+            # no longer serves the original program deployment receipts.
+            for program in self.programs.values():
+                program["ready"] = True
             return
 
         if self.manifest.get("settingsOrigin") == "adopted":
@@ -863,15 +855,19 @@ class Deployment:
                 "Previously adopted protocol is missing from this sequencer"
             )
         admin = self.wallet_account("admin", signer=True)
-        self.bind_account(
-            "freeze_authority",
-            os.environ.get(
-                "FREEZE_AUTHORITY_ID", self.accounts.get("freeze_authority", admin)
-            ),
-        )
+        _, owner, _, fresh_admin = self.raw_account(admin)
+        if owner == "0" * 64 and not fresh_admin:
+            raise DeploymentError(
+                "Admin has default program ownership but nonempty state; "
+                "select an initialized public ADMIN_ID. Identity initialization "
+                "must precede the first transaction using that account."
+            )
         external_collateral = self.external_account("collateral_definition", self.verify_collateral)
         if not external_collateral:
-            self.wallet_account("collateral_definition")
+            definition = self.wallet_account("collateral_definition")
+            if definition == admin:
+                raise DeploymentError("Collateral definition must be distinct from the admin")
+            self.bind_account("collateral_definition", definition)
         collateral = self.decode(
             "collateral_definition", "TokenDefinition", "token", pids["token"]
         )
@@ -882,23 +878,35 @@ class Deployment:
                 )
             self.require_signer("collateral_definition", self.accounts["collateral_definition"])
             holding = self.wallet_account("collateral_holding", signer=True)
+            if holding in (admin, self.accounts["collateral_definition"]):
+                raise DeploymentError(
+                    "Collateral holding must be distinct from the admin and definition"
+                )
             if not self.raw_account(holding)[3]:
                 raise DeploymentError(
                     "Collateral holding is occupied but definition is uninitialized"
                 )
-            self.bind_account(
-                "collateral_mint_authority",
-                os.environ.get(
-                    "COLLATERAL_MINT_AUTHORITY_ID",
-                    self.accounts.get("collateral_mint_authority", admin),
-                ),
+            authority = os.environ.get(
+                "COLLATERAL_MINT_AUTHORITY_ID",
+                self.accounts.get("collateral_mint_authority", admin),
             )
+            if id_bytes(authority) == bytes(32):
+                raise DeploymentError("COLLATERAL_MINT_AUTHORITY_ID must be nonzero")
+            self.bind_account("collateral_holding", holding)
+            self.bind_account("collateral_mint_authority", authority)
         else:
             self.verify_collateral()
 
+        self.bind_account("admin", admin)
+        self.bind_account(
+            "freeze_authority",
+            os.environ.get(
+                "FREEZE_AUTHORITY_ID", self.accounts.get("freeze_authority", admin)
+            ),
+        )
         external_oracle = self.external_account("market_price_oracle", self.verify_oracle)
         if not external_oracle:
-            source = self.wallet_account("oracle_source", persist=False)
+            source = self.wallet_account("oracle_source")
             pdas = self.example(
                 "twap_oracle_program",
                 "twap_oracle_pdas",
@@ -924,7 +932,8 @@ class Deployment:
 
         # Every required signer and reused account is validated before the first
         # program deployment, collateral mint, oracle seed, or initialization.
-        self.initialize_admin_identity()
+        if fresh_admin:
+            self.initialize_admin_identity(admin)
         self.deploy_programs()
         if collateral is None:
             self.instruction(
@@ -998,7 +1007,7 @@ class Deployment:
             )
         authority = os.environ.get(
             "COLLATERAL_MINT_AUTHORITY_ID",
-            self.accounts.get("collateral_mint_authority", self.accounts["admin"]),
+            self.accounts.get("collateral_mint_authority", self.accounts.get("admin")),
         )
         if "COLLATERAL_MINT_AUTHORITY_ID" in os.environ:
             self.require_fields(token["Fungible"], {"authority": account_id(authority)}, "collateral_definition")
@@ -1087,9 +1096,12 @@ class Deployment:
         if fresh:
             fields["total_supply"] = "0"
         self.require_fields(definition, fields, "stablecoin_definition")
+        fields = {"definition_id": self.accounts["stablecoin_definition"]}
+        if fresh:
+            fields["balance"] = "0"
         self.require_fields(
             (states["stablecoin_master_holding"] or {}).get("Fungible"),
-            {"definition_id": self.accounts["stablecoin_definition"], "balance": "0"},
+            fields,
             "stablecoin_master_holding",
         )
         if fresh:

@@ -256,6 +256,40 @@ class DeploymentTests(unittest.TestCase):
         result = self.run_script(success=False, ADMIN_ID=admin)
         self.assertIn("default program ownership but nonempty state", result.stdout)
         self.assertEqual(self.tx_calls(), [])
+        self.assertNotIn("admin", self.manifest()["accounts"])
+        self.run_script()
+        self.assertTrue(self.manifest()["complete"])
+
+    def test_fresh_admin_cannot_also_be_the_new_collateral_holding(self):
+        admin = address("fresh admin")
+        self.change(owned_accounts=[admin])
+        result = self.run_script(success=False, ADMIN_ID=admin, COLLATERAL_HOLDING_ID=admin)
+        self.assertIn("Collateral holding must be distinct", result.stdout)
+        self.assertEqual(self.tx_calls(), [])
+        self.assertNotIn("collateral_holding", self.manifest()["accounts"])
+        self.assertNotIn("admin", self.manifest()["accounts"])
+        self.run_script()
+        self.assertTrue(self.manifest()["complete"])
+
+    def test_fresh_admin_cannot_claim_the_collateral_definition(self):
+        label = f"stablecoin-{PROGRAMS['stablecoin'][:12]}-collateral-definition"
+        admin = address(label)
+        (self.home / "storage.json").write_text(json.dumps({"labels": {label: admin}}))
+        self.change(owned_accounts=[admin])
+        result = self.run_script(success=False, ADMIN_ID=admin)
+        self.assertIn("Collateral definition must be distinct", result.stdout)
+        self.assertEqual(self.tx_calls(), [])
+        self.assertNotIn("admin", self.manifest()["accounts"])
+        self.run_script()
+        self.assertTrue(self.manifest()["complete"])
+
+    def test_zero_mint_authority_is_rejected_before_submission(self):
+        result = self.run_script(success=False, COLLATERAL_MINT_AUTHORITY_ID="1" * 32)
+        self.assertIn("COLLATERAL_MINT_AUTHORITY_ID must be nonzero", result.stdout)
+        self.assertEqual(self.tx_calls(), [])
+        self.assertNotIn("collateral_mint_authority", self.manifest()["accounts"])
+        self.run_script()
+        self.assertTrue(self.manifest()["complete"])
 
     def test_explicit_programs_need_no_build_or_deployment(self):
         self.run_script(
@@ -578,6 +612,30 @@ class DeploymentTests(unittest.TestCase):
         result = self.run_script(success=False, COLLATERAL_MINT_AUTHORITY_ID=address("other faucet"))
         self.assertIn("collateral_definition", result.stdout)
         self.assertEqual(self.manifest()["accounts"], before)
+
+    def test_adoption_needs_no_deployment_receipts_or_explicit_program_ids(self):
+        self.run_script()
+        self.change(hide_receipts=True)
+        directory = self.root / "adopted"
+        self.run_script(DEPLOYMENT_DIR=str(directory))
+        adopted = json.loads((directory / "deployment.json").read_text())
+        self.assertTrue(all(program["ready"] for program in adopted["programs"].values()))
+        self.assertEqual(adopted["transactions"], {})
+        self.assertEqual(len(self.tx_calls()), 7)
+
+    def test_resume_accepts_tokens_transferred_to_the_master_holding(self):
+        self.run_script()
+        accounts = self.state()["accounts"]
+        for role, key in (("stablecoin_definition", "total_supply"),
+                          ("stablecoin_master_holding", "balance")):
+            account = accounts[address(role)]
+            data = json.loads(bytes(account["data"]))
+            data["Fungible"][key] = "1"
+            account["data"] = list(json.dumps(data).encode())
+        self.change(accounts=accounts)
+        self.run_script()
+        self.assertTrue(self.manifest()["complete"])
+        self.assertEqual(len(self.tx_calls()), 7)
 
     def test_read_only_adoption_does_not_require_wallet_signers(self):
         self.run_script()
