@@ -9,7 +9,9 @@ use super::{
     holding::{select_holding, wallet_holdings},
     ResolveTokensRequest,
 };
-use crate::account::{account_id_from_hex, decode_account, parse_program_id, AccountRead};
+use crate::account::{
+    account_id_from_hex, account_id_hex, decode_account, parse_program_id, AccountRead,
+};
 
 /// Resolves an explicit, app-provided set of token ids into selector rows. The app owns the
 /// id set (its configured tokens plus any custom/pasted ids it remembers), so there is no
@@ -18,8 +20,8 @@ use crate::account::{account_id_from_hex, decode_account, parse_program_id, Acco
 ///
 /// `token_ids` are hex (the module normalizes base58→hex at the boundary); `token_definitions`
 /// are the corresponding read accounts, keyed by hex id. Every returned row has the same shape —
-/// `{ definitionId (base58), name, totalSupply, holdingId, balance }` — so the app never branches
-/// per row; when the wallet doesn't hold the token, `holdingId` is `""` and `balance` is `"0"`.
+/// `{ definitionId (base58), definitionIdHex, name, totalSupply, holdingId, balance }`.
+/// When the wallet doesn't hold the token, `holdingId` is `""` and `balance` is `"0"`.
 /// A requested id whose definition is unreadable or non-fungible is omitted; the app treats a
 /// requested id with no returned row as unresolved/unavailable.
 pub(super) fn resolve_tokens(request: ResolveTokensRequest) -> Result<Value, String> {
@@ -57,6 +59,7 @@ pub(super) fn resolve_tokens(request: ResolveTokensRequest) -> Result<Value, Str
         let selected = select_holding(&holdings, token_id);
         rows.push(json!({
             "definitionId": token_id.to_string(),
+            "definitionIdHex": account_id_hex(token_id),
             "name": name,
             "totalSupply": total_supply.to_string(),
             "holdingId": selected.as_ref().map(|holding| holding.id.to_string()).unwrap_or_default(),

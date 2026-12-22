@@ -82,8 +82,10 @@
         mkHostFfi =
           {
             package,
+            library ? package,
             sourceDir,
             header,
+            headerPath ? "${sourceDir}/include/${header}",
           }:
           let
             commonArgs = {
@@ -104,13 +106,13 @@
               postInstall =
                 ''
                   mkdir -p $out/include
-                  cp ${sourceDir}/include/${header} $out/include/
+                  cp ${headerPath} $out/include/${header}
                 ''
                 + pkgs.lib.optionalString pkgs.stdenv.isDarwin ''
                   # Use an absolute store install-name because the module
                   # builder does not stage external dylibs beside the plugin.
-                  if [ -f $out/lib/lib${package}.dylib ]; then
-                    install_name_tool -id "$out/lib/lib${package}.dylib" $out/lib/lib${package}.dylib
+                  if [ -f $out/lib/lib${library}.dylib ]; then
+                    install_name_tool -id "$out/lib/lib${library}.dylib" $out/lib/lib${library}.dylib
                   fi
                 '';
             }
@@ -145,6 +147,14 @@
           sourceDir = "modules/stablecoin/ffi";
           header = "stablecoin_ffi.h";
         };
+
+        walletDecoder = mkHostFfi {
+          package = "wallet-idl-decoder";
+          library = "wallet_idl_decoder";
+          sourceDir = "tools/wallet-idl-decoder";
+          header = "wallet_idl_decoder.h";
+          headerPath = ./tools/wallet-idl-decoder/include/wallet_idl_decoder.h;
+        };
       in
       {
         packages.default = ammFfi;
@@ -153,6 +163,7 @@
         packages.stablecoin_ffi = stablecoinFfi;
         packages.token_ffi = tokenFfi;
         packages.nft_ffi = nftFfi;
+        packages.wallet_idl_decoder = walletDecoder;
       }
     );
 
@@ -172,15 +183,16 @@
         # wallet instance. The launcher passes each dependency's source to
         # Basecamp as `--dep <name>=path:<outPath>`, so give it the module's.
         flakeInputs = inputs // { amm_module = ammModuleOutputs // { outPath = "${self}/modules/amm"; }; };
-        # The UI links no external lib of its own — the AMM brain (amm_ffi) is
-        # linked by amm_module, which the UI reaches via modules().amm_module.
-        externalLibInputs = { };
+        externalLibInputs = {
+          wallet_idl_decoder = { input = self; packages.default = "wallet_idl_decoder"; };
+        };
         # The AMM UI links the shared C++ wallet access lib and bundles the
         # Logos.Wallet QML module (apps/shared/wallet). apps/amm/flake.nix wires
         # these via its `shared_wallet` input; when built from this root flake
         # the source lives in-tree, so point CMake straight at it and stage the
         # built QML module the same way. Keep in sync with apps/amm/flake.nix.
         preConfigure = ''
+          cmakeFlagsArray+=("-DLEZ_IDL_ARTIFACTS_DIR=${./artifacts}")
           cmakeFlagsArray+=("-DLOGOS_WALLET_SOURCE_DIR=${./apps/shared/wallet}")
           cmakeFlagsArray+=("-DLOGOS_WALLET_GENERATED_DIR=$PWD/generated_code/include")
         '';
@@ -220,7 +232,9 @@
           token_module = tokenModuleOutputs // { outPath = "${self}/modules/token"; };
           nft_module = nftModuleOutputs // { outPath = "${self}/modules/nft"; };
         };
-        externalLibInputs = { };
+        externalLibInputs = {
+          wallet_idl_decoder = { input = self; packages.default = "wallet_idl_decoder"; };
+        };
         preConfigure = ''
           cmakeFlagsArray+=("-DLOGOS_WALLET_SOURCE_DIR=${./apps/shared/wallet}")
           cmakeFlagsArray+=("-DLOGOS_WALLET_GENERATED_DIR=$PWD/generated_code/include")
@@ -449,10 +463,11 @@
         let
           pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
           ammFfi = crateOutputs.packages.${system}.amm_ffi;
+          walletDecoder = crateOutputs.packages.${system}.wallet_idl_decoder;
         in
         app // {
           program = "${pkgs.writeShellScript "run-amm-ui" ''
-            export DYLD_FALLBACK_LIBRARY_PATH="${ammFfi}/lib''${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+            export DYLD_FALLBACK_LIBRARY_PATH="${ammFfi}/lib:${walletDecoder}/lib''${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
             exec ${app.program} "$@"
           ''}";
         };

@@ -13,17 +13,18 @@ Item {
     id: root
 
     property var wallet: null
+    property var portfolio: null
+    property var network: null
     property var accountModel: null
     property var watchCall: null
     property bool compact: false
     property real viewportWidth: width
-    property int selectedIndex: 0
+    property int selectedIndex: -1
     property bool busy: false
     property bool waitingForWallet: false
     property bool submittingWalletPassword: false
     property bool cancellationRequested: false
 
-    readonly property bool connected: root.wallet !== null && root.wallet.isWalletOpen
     readonly property bool synchronizing: root.wallet !== null
         && root.wallet.initialSync === true
         && (root.wallet.syncStatus === "opening" || root.wallet.syncStatus === "syncing")
@@ -42,11 +43,24 @@ Item {
         }
         return qsTr("Synchronizing wallet…")
     }
-    // Shorter labels, set by the host where its bar is narrow.
+    property bool openPending: false
+    property bool advancedExpanded: false
+    property bool availableExpanded: false
+    property string postCreationWarning: ""
+    property bool createdWalletAwaitingAcknowledgement: false
+
+    readonly property bool connected: root.wallet !== null && root.wallet.isWalletOpen
+    readonly property string syncStatus: root.wallet
+                                         ? String(root.wallet.syncStatus || "closed")
+                                         : "closed"
     readonly property bool compactLayout: root.compact
+    readonly property bool walletOpening: root.wallet !== null
+        && (root.wallet.syncStatus === "opening"
+            || root.wallet.syncStatus === "syncing")
     readonly property string selectedAddress: root.accountAt(root.selectedIndex, "address")
-    readonly property string selectedName: root.accountAt(root.selectedIndex, "name")
+    readonly property string selectedDisplayAddress: root.accountAt(root.selectedIndex, "displayAddress")
     readonly property string selectedBalance: root.accountAt(root.selectedIndex, "balance")
+    readonly property string selectedName: root.accountAt(root.selectedIndex, "name")
     readonly property bool selectedIsPublic: root.accountAt(root.selectedIndex, "isPublic") === true
     // The account paying transaction fees, chosen by the backend (LEZ charges public
     // transactions). Empty when no public account is funded.
@@ -54,6 +68,27 @@ Item {
                                          ? String(root.wallet.feePayerId).toLowerCase() : ""
     // Bumped whenever the account rows change, so bindings over them re-evaluate.
     property int accountsRevision: 0
+    readonly property var portfolioProvider: root.portfolio ? root.portfolio : root.wallet
+    readonly property var networkProvider: root.network ? root.network : root.wallet
+    readonly property string activeNetwork: root.networkProvider
+        && root.networkProvider.walletNetwork !== undefined
+        ? root.networkProvider.walletNetwork
+        : root.networkProvider && root.networkProvider.activeNetwork
+            ? root.networkProvider.activeNetwork : ""
+    readonly property string networkStatus: root.networkProvider
+        && root.networkProvider.networkStatus !== undefined
+        ? root.networkProvider.networkStatus : ""
+    readonly property string assetStatus: root.portfolioProvider
+        && root.portfolioProvider.assetStatus !== undefined
+        ? root.portfolioProvider.assetStatus : ""
+    readonly property string assetError: root.portfolioProvider && root.portfolioProvider.assetError
+        ? root.portfolioProvider.assetError : ""
+    readonly property var walletAssets: root.portfolioProvider && root.portfolioProvider.assets
+        ? root.portfolioProvider.assets : []
+    readonly property var heldAssets: root.walletAssets.filter(asset => asset.section === "assets")
+    readonly property var availableAssets: root.walletAssets.filter(asset => asset.section === "available")
+    readonly property string primaryName: root.wallet && root.wallet.primaryAccountName
+        ? root.wallet.primaryAccountName : root.selectedName
 
     implicitWidth: root.synchronizing
         ? cancelSyncButton.implicitWidth
@@ -66,13 +101,17 @@ Item {
         model: root.accountModel
         delegate: QtObject {
             required property string address
+            required property string displayAddress
             required property string name
-            required property string balance
             required property bool isPublic
             required property bool canPayFees
+            required property string balance
+            required property bool isPrimary
+            required property bool canBePrimary
+            required property string kind
         }
-        onCountChanged: root.clampSelection()
-        onObjectAdded: root.accountsRevision++
+        onCountChanged: root.syncPrimarySelection()
+        onObjectAdded: { root.accountsRevision++; Qt.callLater(root.syncPrimarySelection) }
         onObjectRemoved: root.accountsRevision++
     }
 
@@ -113,30 +152,39 @@ Item {
     }
 
     function accountAt(index, field) {
+        root.accountsRevision
         const entry = index >= 0 && index < accounts.count ? accounts.objectAt(index) : null
         return entry ? entry[field] : (field === "isPublic" ? false : "")
     }
 
-    function clampSelection() {
-        if (accounts.count === 0) {
-            root.selectedIndex = 0
-        } else {
-            root.selectedIndex = Math.max(0, Math.min(root.selectedIndex, accounts.count - 1))
+    function syncPrimarySelection() {
+        const requested = root.wallet && root.wallet.primaryAccountAddress
+        let firstEligible = -1
+        for (let index = 0; root.connected && index < accounts.count; ++index) {
+            const account = accounts.objectAt(index)
+            if (!account || !account.canBePrimary)
+                continue
+            if (requested ? account.address === requested : account.isPrimary) {
+                root.selectedIndex = index
+                return
+            }
+            if (firstEligible < 0 && account.kind === "user")
+                firstEligible = index
         }
+        root.selectedIndex = firstEligible
     }
 
     function shortAddress(address) {
         return address && address.length > 13
-            ? address.substring(0, 6) + "..." + address.substring(address.length - 4)
+            ? address.substring(0, 6) + "…" + address.substring(address.length - 4)
             : address || ""
     }
 
     function watchResult(result, success, failure) {
-        if (root.watchCall) {
+        if (root.watchCall)
             root.watchCall(result, success, failure)
-        } else {
+        else
             success(result)
-        }
     }
 
     function showError(message) {
@@ -144,37 +192,86 @@ Item {
         messageDialog.open()
     }
 
-    // Tries without a password first, even after a wrong one: another app may have opened the
-    // shared wallet since. The password prompt follows only if the wallet is still locked.
-    function openWallet() {
-        if (!root.wallet || root.busy)
-            return
-        root.submitOpenWallet()
+    function walletRefreshWarning(subject) {
+        if (!root.wallet || root.wallet.syncStatus !== "error")
+            return ""
+        return qsTr("%1 was created, but could not be refreshed. Reconnect the wallet to refresh it.")
+            .arg(subject)
     }
 
-    function submitOpenWallet(password) {
+    function finishOpen() {
+        root.waitingForWallet = false
+        root.openPending = false
+        root.busy = false
+    }
+
+    function failOpen(message) {
+        if (!root.openPending)
+            return
+        root.finishOpen()
+        root.showError(message)
+    }
+
+    // The replica delivers the status and its reason separately. Read both once
+    // the signals settle and never treat an accepted call as a completed open.
+    function showOpenFailure() {
+        if (!root.wallet || root.connected || createWalletDialog.opened)
+            return
+        const error = root.wallet.syncError
+        if (root.syncStatus === "closed" && error === "wrong_password") {
+            if (root.submittingWalletPassword)
+                root.showError(qsTr("Incorrect wallet password. Try again."))
+            else
+                unlockWalletDialog.open()
+        } else if (root.syncStatus === "error" || root.syncStatus === "closed") {
+            root.showError(error ? qsTr("Wallet could not be opened: %1").arg(error)
+                                 : qsTr("Wallet could not be opened."))
+        }
+    }
+
+    function cancelSync() {
+        root.finishOpen()
+        root.cancellationRequested = true
+        if (root.wallet)
+            root.wallet.cancelSync ? root.wallet.cancelSync() : root.wallet.disconnectWallet()
+    }
+
+    // Another app may already have unlocked the shared wallet.
+    function openWallet(password) {
+        if (!root.wallet || root.busy || root.walletOpening)
+            return
         root.busy = true
         root.waitingForWallet = true
         root.cancellationRequested = false
+        root.openPending = true
         root.submittingWalletPassword = password !== undefined
         try {
             const call = root.submittingWalletPassword
                 ? root.wallet.openExistingWithPassword(password) : root.wallet.openExisting()
             root.watchResult(call, function(ok) {
-                if (!ok) {
-                    root.waitingForWallet = false
-                    root.busy = false
-                    root.showError(qsTr("Wallet could not be opened."))
-                }
+                if (!ok)
+                    root.failOpen(qsTr("Wallet could not be opened."))
             }, function(error) {
-                root.waitingForWallet = false
-                root.busy = false
-                root.showError(qsTr("Wallet could not be opened: %1").arg(error))
+                root.failOpen(qsTr("Wallet could not be opened: %1").arg(error))
             })
         } catch (error) {
-            root.waitingForWallet = false
-            root.busy = false
-            root.showError(qsTr("Wallet could not be opened: %1").arg(error))
+            root.failOpen(qsTr("Wallet could not be opened: %1").arg(error))
+        }
+    }
+
+    function makePrimary(address) {
+        if (!root.wallet || !address)
+            return
+        try {
+            root.watchResult(root.wallet.setPrimaryAccount(address), function(ok) {
+                if (!ok)
+                    root.showError(qsTr("This account cannot be primary."))
+                root.syncPrimarySelection()
+            }, function(error) {
+                root.showError(qsTr("Primary account could not be changed: %1").arg(error))
+            })
+        } catch (error) {
+            root.showError(qsTr("Primary account could not be changed: %1").arg(error))
         }
     }
 
@@ -210,53 +307,42 @@ Item {
     Connections {
         target: root.accountModel
         ignoreUnknownSignals: true
-        function onModelReset() { root.clampSelection(); root.accountsRevision++ }
-        function onRowsInserted() { root.clampSelection(); root.accountsRevision++ }
-        function onRowsRemoved() { root.clampSelection(); root.accountsRevision++ }
-        function onDataChanged() { root.accountsRevision++ }
+        function onModelReset() { Qt.callLater(root.syncPrimarySelection) }
+        function onRowsInserted() { Qt.callLater(root.syncPrimarySelection) }
+        function onRowsRemoved() { Qt.callLater(root.syncPrimarySelection) }
+        function onDataChanged() {
+            root.accountsRevision++
+            Qt.callLater(root.syncPrimarySelection)
+        }
     }
 
     Connections {
         target: root.wallet
         ignoreUnknownSignals: true
 
+        function onPrimaryAccountAddressChanged() { root.syncPrimarySelection() }
+
         function onSyncStatusChanged() {
-            if (!root.wallet)
-                return
-            if (root.wallet.syncStatus !== "closed")
-                unlockWalletDialog.close()  // the wallet opened, or is opening, without it
-            if (root.wallet.syncStatus === "ready") {
-                root.waitingForWallet = false
-                root.busy = false
+            const status = root.wallet.syncStatus
+            if (status !== "closed")
+                unlockWalletDialog.close()
+            if (status === "ready" || status === "error" || status === "closed") {
+                if (status !== "ready" && (root.openPending || root.cancellationRequested))
+                    Qt.callLater(root.showOpenFailure)
+                if (root.waitingForWallet)
+                    root.finishOpen()
                 root.cancellationRequested = false
-            } else if (root.wallet.syncStatus === "error"
-                       || root.wallet.syncStatus === "closed") {
-                const wasWaiting = root.waitingForWallet
-                root.waitingForWallet = false
-                root.busy = false
-                if (wasWaiting || root.cancellationRequested) {
-                    root.cancellationRequested = false
-                    if (!(createWalletDialog.opened
-                          && createWalletDialog.mnemonic.length > 0)) {
-                        if (root.wallet.syncError === "wrong_password") {
-                            if (root.submittingWalletPassword)
-                                root.showError(qsTr("Incorrect wallet password. Try again."))
-                            else if (root.wallet.openExistingWithPassword)
-                                unlockWalletDialog.open()
-                        } else
-                            root.showError(root.wallet.syncError
-                                ? qsTr("Wallet synchronization failed: %1").arg(root.wallet.syncError)
-                                : qsTr("Wallet could not be opened."))
-                    }
-                }
             }
         }
     }
 
     onConnectedChanged: {
         if (!root.connected) {
-            root.selectedIndex = 0
+            root.selectedIndex = -1
             walletMenu.close()
+            renameDialog.close()
+        } else {
+            root.syncPrimarySelection()
         }
     }
 
@@ -315,13 +401,7 @@ Item {
             visible: root.syncProgressKnown
         }
 
-        onClicked: {
-            root.waitingForWallet = false
-            root.busy = false
-            root.cancellationRequested = true
-            if (root.wallet)
-                root.wallet.cancelSync ? root.wallet.cancelSync() : root.wallet.disconnectWallet()
-        }
+        onClicked: root.cancelSync()
     }
 
     LogosButton {
@@ -333,7 +413,7 @@ Item {
         enabled: root.wallet !== null && !root.busy
         compact: true
         variant: LogosButton.Variant.Primary
-        text: root.busy ? qsTr("Connecting...") : qsTr("Connect")
+        text: root.busy || root.walletOpening ? qsTr("Connecting...") : qsTr("Connect")
         Accessible.name: qsTr("Connect wallet")
 
         onClicked: {
@@ -352,10 +432,10 @@ Item {
         visible: root.connected && !root.synchronizing && !root.syncFailed
         enabled: !root.busy && !root.synchronizing
         implicitHeight: Theme.touch ? Theme.size.touchTarget : Theme.size.controlLarge
-        implicitWidth: implicitContentWidth + leftPadding + rightPadding
+        implicitWidth: Math.min(root.compactLayout ? 138 : 220, implicitContentWidth + leftPadding + rightPadding)
         leftPadding: Theme.spacing.medium
         rightPadding: Theme.spacing.medium
-        Accessible.name: qsTr("Wallet account %1").arg(root.selectedAddress)
+        Accessible.name: qsTr("Wallet account %1").arg(root.primaryName || root.selectedDisplayAddress)
 
         background: Rectangle {
             color: connectedButton.pressed ? Theme.palette.border : Theme.palette.backgroundTertiary
@@ -371,13 +451,18 @@ Item {
                 Layout.preferredWidth: Theme.spacing.small
                 Layout.preferredHeight: Theme.spacing.small
                 radius: width / 2
-                color: Theme.palette.success
+                objectName: "walletNetworkStatusIndicator"
+                color: !root.networkStatus || root.networkStatus === "ready"
+                    ? Theme.palette.success
+                    : root.networkStatus === "loading" ? Theme.palette.warning : Theme.palette.error
             }
 
             LogosText {
                 id: accountButtonLabel
                 Layout.fillWidth: true
-                text: root.shortAddress(root.selectedAddress) || qsTr("Connected")
+                text: root.primaryName || root.shortAddress(root.selectedDisplayAddress) || qsTr("Connected")
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
                 color: Theme.palette.text
                 horizontalAlignment: Text.AlignHCenter
             }
@@ -396,6 +481,64 @@ Item {
                 walletMenu.close()
             else
                 walletMenu.open()
+        }
+    }
+
+    component AssetCard: Rectangle {
+        id: assetCard
+
+        required property var modelData
+        readonly property string tokenId: modelData.displayDefinitionId || modelData.definitionId
+        readonly property string balanceText: modelData.status === "ready"
+            ? modelData.balance : qsTr("Unavailable")
+        Layout.fillWidth: true
+        implicitHeight: assetRow.implicitHeight + 2 * Theme.spacing.medium
+        color: Theme.palette.backgroundTertiary
+        radius: Theme.spacing.radiusMedium
+        border.width: Theme.size.borderWidth
+        border.color: Theme.palette.border
+        Accessible.name: qsTr("%1 token, balance %2").arg(modelData.name).arg(balanceText)
+
+        RowLayout {
+            id: assetRow
+            anchors.fill: parent
+            anchors.margins: Theme.spacing.medium
+            spacing: Theme.spacing.small
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spacing.tiny
+
+                LogosText {
+                    Layout.fillWidth: true
+                    text: assetCard.modelData.name
+                    textFormat: Text.PlainText
+                    font.weight: Theme.typography.weightBold
+                    elide: Text.ElideRight
+                }
+
+                LogosText {
+                    Layout.fillWidth: true
+                    text: root.shortAddress(assetCard.tokenId)
+                    color: Theme.palette.textSecondary
+                    font.family: Theme.typography.mono
+                    font.pixelSize: Theme.typography.secondaryText
+                    elide: Text.ElideMiddle
+                }
+            }
+
+            LogosText {
+                objectName: "walletAssetBalance"
+                Layout.maximumWidth: assetRow.width / 2
+                text: assetCard.balanceText
+                font.family: Theme.typography.mono
+                wrapMode: Text.WrapAnywhere
+            }
+
+            LogosCopyButton {
+                value: assetCard.tokenId
+                Accessible.name: qsTr("Copy token ID")
+            }
         }
     }
 
@@ -425,6 +568,7 @@ Item {
         height: Math.min(implicitHeight, availableMenuHeight)
         margins: Theme.spacing.medium
         padding: Theme.spacing.medium
+        focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         function updateAnchor() {
@@ -457,6 +601,7 @@ Item {
         contentItem: StackView {
             id: walletStack
             objectName: "walletStack"
+            clip: true
             width: walletMenu.availableWidth
             height: walletMenu.availableHeight
             implicitWidth: walletMenu.availableWidth
@@ -480,19 +625,27 @@ Item {
 
                 ColumnLayout {
                     id: overviewColumn
+                    objectName: "walletOverviewContent"
                     width: overview.width
                     spacing: Theme.spacing.medium
 
                     RowLayout {
                         Layout.fillWidth: true
 
-                        Item { Layout.fillWidth: true }
+                        LogosText {
+                            objectName: "walletNetworkName"
+                            Layout.fillWidth: true
+                            text: root.activeNetwork || qsTr("Wallet")
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            color: Theme.palette.textSecondary
+                        }
 
                         WalletIconButton {
                             objectName: "walletAccountsButton"
                             iconSource: Qt.resolvedUrl("icons/account.svg")
                             accessibleName: qsTr("Accounts")
-                            onClicked: walletStack.push(accountList)
+                            onClicked: walletStack.push(accountList, StackView.Immediate)
                         }
 
                         WalletIconButton {
@@ -529,13 +682,16 @@ Item {
                                     LogosText {
                                         Layout.fillWidth: true
                                         Layout.maximumWidth: implicitWidth
-                                        text: root.selectedName || qsTr("Account")
+                                        text: root.primaryName || qsTr("No primary account")
+                                        textFormat: Text.PlainText
                                         color: Theme.palette.text
                                         font.weight: Theme.typography.weightBold
                                         elide: Text.ElideRight
                                     }
 
                                     LogosBadge {
+                                        objectName: "walletPrimaryAccountType"
+                                        visible: root.selectedIndex >= 0
                                         text: root.selectedIsPublic ? qsTr("Public") : qsTr("Private")
                                         color: Theme.palette.textSecondary
                                     }
@@ -544,8 +700,10 @@ Item {
                                 }
 
                                 meta: LogosText {
-                                    Layout.preferredWidth: implicitWidth
-                                    text: root.selectedBalance || "-"
+                                    Layout.maximumWidth: accountCard.width / 3
+                                    visible: root.selectedBalance.length > 0
+                                    elide: Text.ElideRight
+                                    text: root.selectedBalance
                                     color: Theme.palette.text
                                     font.weight: Theme.typography.weightBold
                                 }
@@ -557,7 +715,7 @@ Item {
 
                                 LogosText {
                                     Layout.fillWidth: true
-                                    text: root.selectedAddress
+                                    text: root.selectedDisplayAddress
                                     color: Theme.palette.textSecondary
                                     font.family: Theme.typography.mono
                                     font.pixelSize: Theme.typography.secondaryText
@@ -565,12 +723,60 @@ Item {
                                 }
 
                                 LogosCopyButton {
-                                    visible: root.selectedAddress.length > 0
-                                    value: root.selectedAddress
+                                    objectName: "walletCopyAddressButton"
+                                    visible: root.selectedDisplayAddress.length > 0
+                                    value: root.selectedDisplayAddress
                                     Accessible.name: qsTr("Copy address")
                                 }
                             }
                         }
+                    }
+
+                    LogosText {
+                        visible: root.portfolioProvider !== null && root.portfolioProvider.assets !== undefined
+                        text: qsTr("Assets")
+                        font.weight: Theme.typography.weightBold
+                    }
+
+                    LogosText {
+                        objectName: "walletAssetsLoadingLabel"
+                        visible: root.assetStatus === "loading"
+                        text: qsTr("Loading balances…")
+                        color: Theme.palette.textSecondary
+                    }
+
+                    LogosText {
+                        Layout.fillWidth: true
+                        visible: root.assetError.length > 0
+                            || (root.assetStatus === "ready" && root.walletAssets.length === 0)
+                        text: root.assetError
+                            ? qsTr("Some balances are unavailable (%1)").arg(root.assetError)
+                            : qsTr("No assets yet")
+                        textFormat: Text.PlainText
+                        color: root.assetError ? Theme.palette.warning : Theme.palette.textSecondary
+                        wrapMode: Text.Wrap
+                    }
+
+                    Repeater {
+                        objectName: "walletAssetRepeater"
+                        model: root.heldAssets
+                        delegate: AssetCard { objectName: "walletAssetBox" }
+                    }
+
+                    LogosButton {
+                        objectName: "walletAvailableAssetsButton"
+                        Layout.fillWidth: true
+                        compact: true
+                        visible: root.availableAssets.length > 0
+                        text: root.availableExpanded ? qsTr("Hide available tokens")
+                                                     : qsTr("Available tokens")
+                        onClicked: root.availableExpanded = !root.availableExpanded
+                    }
+
+                    Repeater {
+                        objectName: "walletAvailableAssetRepeater"
+                        model: root.availableExpanded ? root.availableAssets : []
+                        delegate: AssetCard { objectName: "walletAvailableAssetBox" }
                     }
 
                     Rectangle {
@@ -687,11 +893,9 @@ Item {
                     // Private accounts and balances below the fee reserve cannot pay; they collapse to nothing.
                     delegate: Item {
                         id: payerRow
-                        required property int index
                         required property string name
                         required property string address
                         required property string balance
-                        required property bool isPublic
                         required property bool canPayFees
                         readonly property bool eligible: payerRow.canPayFees
 
@@ -699,14 +903,21 @@ Item {
                         height: payerRow.eligible ? payerDelegate.implicitHeight + 6 : 0
                         visible: payerRow.eligible
 
-                        AccountDelegate {
+                        ItemDelegate {
                             id: payerDelegate
                             width: parent.width
-                            index: payerRow.index
-                            name: payerRow.name
-                            address: payerRow.address
-                            balance: payerRow.balance
-                            isPublic: payerRow.isPublic
+                            text: qsTr("%1 · %2").arg(payerRow.name).arg(payerRow.balance)
+                            contentItem: LogosText {
+                                text: payerDelegate.text
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                color: payerDelegate.highlighted ? Theme.palette.primary : Theme.palette.text
+                            }
+                            background: Rectangle {
+                                color: payerDelegate.hovered || payerDelegate.highlighted
+                                    ? Theme.palette.backgroundTertiary : Theme.palette.backgroundSecondary
+                                radius: Theme.spacing.radiusMedium
+                            }
                             highlighted: payerRow.address.toLowerCase() === root.feePayerId
                             onClicked: root.chooseFeePayer(payerRow.address)
                         }
@@ -717,19 +928,16 @@ Item {
 
         Component {
             id: accountList
-
             ColumnLayout {
                 spacing: Theme.spacing.medium
-
                 RowLayout {
                     Layout.fillWidth: true
-
                     WalletIconButton {
+                        objectName: "walletAccountsBackButton"
                         iconSource: Qt.resolvedUrl("icons/back.svg")
                         accessibleName: qsTr("Back")
-                        onClicked: walletStack.pop()
+                        onClicked: walletStack.pop(null, StackView.Immediate)
                     }
-
                     LogosText {
                         Layout.fillWidth: true
                         text: qsTr("Accounts")
@@ -737,35 +945,90 @@ Item {
                         font.weight: Theme.typography.weightBold
                     }
                 }
-
+                LogosText {
+                    Layout.fillWidth: true
+                    visible: walletMenu.availableMenuHeight >= 280
+                    text: qsTr("Choose the account used as your wallet identity. Program records stay under Advanced.")
+                    color: Theme.palette.textSecondary
+                    font.pixelSize: Theme.typography.secondaryText
+                    wrapMode: Text.Wrap
+                }
                 ListView {
                     id: accountListView
                     objectName: "walletAccountList"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumHeight: 0
-                    Layout.preferredHeight: Math.min(contentHeight, 260)
+                    Layout.preferredHeight: Math.min(contentHeight, 300)
                     clip: true
-                    spacing: Theme.spacing.small
+                    spacing: 0
                     model: root.accountModel
                     ScrollBar.vertical: LogosScrollBar { }
+                    delegate: Item {
+                        id: accountWrapper
+                        required property string balance
+                        required property string name
+                        required property string alias
+                        required property string address
+                        required property string displayAddress
+                        required property string kind
+                        required property string section
+                        required property string programName
+                        required property string accountType
+                        required property string decodedData
+                        required property string visibility
+                        required property bool canBePrimary
+                        required property bool isPrimary
 
-                    delegate: AccountDelegate {
+                        readonly property bool shown: section === "accounts"
+                            || (root.advancedExpanded && section === "advanced")
                         width: ListView.view.width
-                        highlighted: index === root.selectedIndex
-                        onClicked: {
-                            root.selectedIndex = index
-                            walletStack.pop()
+                        height: shown ? accountDelegate.implicitHeight + 6 : 0
+                        visible: shown
+
+                        AccountDelegate {
+                            id: accountDelegate
+                            width: parent.width
+                            name: accountWrapper.name
+                            balance: accountWrapper.balance
+                            alias: accountWrapper.alias
+                            address: accountWrapper.address
+                            displayAddress: accountWrapper.displayAddress
+                            kind: accountWrapper.kind
+                            section: accountWrapper.section
+                            programName: accountWrapper.programName
+                            accountType: accountWrapper.accountType
+                            decodedData: accountWrapper.decodedData
+                            visibility: accountWrapper.visibility
+                            canBePrimary: accountWrapper.canBePrimary
+                            isPrimary: accountWrapper.isPrimary
+                            onMakePrimaryRequested: function(address) { root.makePrimary(address) }
+                            onRenameRequested: function(address, alias) {
+                                renameDialog.accountAddress = address
+                                renameField.text = alias
+                                renameDialog.open()
+                            }
                         }
                     }
                 }
-
-                LogosButton {
-                    objectName: "walletAddAccountButton"
+                RowLayout {
                     Layout.fillWidth: true
-                    text: qsTr("Add account")
-                    enabled: !root.busy
-                    onClicked: createAccountDialog.open()
+                    spacing: Theme.spacing.small
+                    LogosButton {
+                        objectName: "walletAdvancedAccountsButton"
+                        Layout.fillWidth: true
+                        text: root.advancedExpanded ? qsTr("Hide advanced") : qsTr("Advanced")
+                        compact: true
+                        onClicked: root.advancedExpanded = !root.advancedExpanded
+                    }
+                    LogosButton {
+                        objectName: "walletAddAccountButton"
+                        Layout.fillWidth: true
+                        compact: true
+                        text: qsTr("Add account")
+                        enabled: !root.busy
+                        onClicked: createAccountDialog.open()
+                    }
                 }
             }
         }
@@ -784,7 +1047,7 @@ Item {
         function unlock() {
             const password = unlockPassword.text
             unlockWalletDialog.close()
-            root.submitOpenWallet(password)
+            root.openWallet(password)
         }
 
         body: LogosFormField {
@@ -819,6 +1082,53 @@ Item {
         ]
     }
 
+    LogosDialog {
+        id: renameDialog
+        objectName: "walletRenameDialog"
+        property string accountAddress: ""
+        parent: Overlay.overlay
+        preferredWidth: 360
+        title: qsTr("Rename account")
+        onOpened: renameField.forceActiveFocus()
+        body: LogosTextField {
+            id: renameField
+            objectName: "walletAliasField"
+            textInput.maximumLength: 40
+            placeholderText: qsTr("Account name")
+            textInput.Accessible.name: renameField.placeholderText
+            Keys.onReturnPressed: renameDialog.accept()
+        }
+        leftActions: [
+            LogosButton {
+                text: qsTr("Cancel")
+                onClicked: renameDialog.close()
+            }
+        ]
+        rightActions: [
+            LogosButton {
+                objectName: "walletSaveAliasButton"
+                text: qsTr("Save")
+                variant: LogosButton.Variant.Primary
+                onClicked: renameDialog.accept()
+            }
+        ]
+        onAccepted: {
+            if (!root.wallet)
+                return
+            try {
+                root.watchResult(root.wallet.setAccountAlias(accountAddress, renameField.text),
+                    function(ok) {
+                        if (!ok)
+                            root.showError(qsTr("Account name could not be saved."))
+                    }, function(error) {
+                        root.showError(qsTr("Account name could not be saved: %1").arg(error))
+                    })
+            } catch (error) {
+                root.showError(qsTr("Account name could not be saved: %1").arg(error))
+            }
+        }
+    }
+
     CreateWalletDialog {
         id: createWalletDialog
         objectName: "createWalletDialog"
@@ -834,13 +1144,17 @@ Item {
         onCreateRequested: function(password) {
             if (!root.wallet || root.busy)
                 return
+            root.postCreationWarning = ""
+            root.createdWalletAwaitingAcknowledgement = false
             root.busy = true
             try {
                 root.watchResult(root.wallet.createNewDefault(password), function(mnemonic) {
                     root.busy = false
-                    if (mnemonic && mnemonic.length > 0)
+                    if (mnemonic && mnemonic.length > 0) {
                         createWalletDialog.mnemonic = mnemonic
-                    else
+                        root.createdWalletAwaitingAcknowledgement = true
+                        root.postCreationWarning = root.walletRefreshWarning(qsTr("Wallet"))
+                    } else
                         createWalletDialog.errorText = qsTr("Wallet could not be created.")
                 }, function(error) {
                     root.busy = false
@@ -851,14 +1165,16 @@ Item {
                 createWalletDialog.errorText = qsTr("Wallet could not be created: %1").arg(error)
             }
         }
-
         onCopyRequested: function(text) { root.copyToClipboard(text) }
-        onCancelSyncRequested: {
-            root.waitingForWallet = false
-            root.busy = false
-            root.cancellationRequested = true
-            if (root.wallet)
-                root.wallet.cancelSync ? root.wallet.cancelSync() : root.wallet.disconnectWallet()
+        onCancelSyncRequested: root.cancelSync()
+        onClosed: {
+            const warning = root.postCreationWarning.length > 0 ? root.postCreationWarning
+                : root.createdWalletAwaitingAcknowledgement
+                    ? root.walletRefreshWarning(qsTr("Wallet")) : ""
+            root.postCreationWarning = ""
+            root.createdWalletAwaitingAcknowledgement = false
+            if (warning.length > 0)
+                root.showError(warning)
         }
     }
 
@@ -866,22 +1182,24 @@ Item {
         id: createAccountDialog
         objectName: "createAccountDialog"
         busy: root.busy
-
         onCreateRequested: function(isPublic) {
             if (!root.wallet || root.busy)
                 return
             root.busy = true
             try {
-                const request = isPublic
-                    ? root.wallet.createAccountPublic()
-                    : root.wallet.createAccountPrivate()
+                const request = isPublic ? root.wallet.createAccountPublic()
+                                         : root.wallet.createAccountPrivate()
                 root.watchResult(request, function(accountId) {
                     root.busy = false
                     if (accountId && accountId.length > 0) {
                         createAccountDialog.close()
-                    } else {
+                        Qt.callLater(function() {
+                            const warning = root.walletRefreshWarning(qsTr("Account"))
+                            if (warning.length > 0)
+                                root.showError(warning)
+                        })
+                    } else
                         root.showError(qsTr("Account could not be created."))
-                    }
                 }, function(error) {
                     root.busy = false
                     root.showError(qsTr("Account could not be created: %1").arg(error))

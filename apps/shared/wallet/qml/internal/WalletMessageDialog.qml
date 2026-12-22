@@ -13,8 +13,11 @@ LogosDialog {
     preferredWidth: 380
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    onOpened: closeButton.forceActiveFocus()
+
     rightActions: [
         LogosButton {
+            id: closeButton
             text: qsTr("Close")
             onClicked: root.close()
         }

@@ -28,11 +28,18 @@ struct WalletPaths {
     bool requirePasswordCheck = false;
 };
 
+struct WalletActorState {
+    QString program;
+    QString dataHex;
+};
+
 struct WalletAccountRead {
     QString accountId;
     QString status = QStringLiteral("read_failed");
     // The native balance, a little-endian u128.
     QString balanceHex;
+    // Non-native actors with state, addressed by their deployed program.
+    QVector<WalletActorState> actorStates;
 
     bool ok() const { return status == QStringLiteral("ok"); }
 };
@@ -41,6 +48,10 @@ struct WalletAccount {
     QString address;
     QString balance;
     bool isPublic = true;
+    QString readStatus;
+    // Native-only accounts use the native program id. Multiple actors have no single owner.
+    QString programOwner;
+    QString displayAddress;
 };
 
 // The smallest fee reserve LEZ admits a wallet-built public transaction with:

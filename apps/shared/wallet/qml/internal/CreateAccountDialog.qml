@@ -19,6 +19,7 @@ LogosDialog {
     closePolicy: root.busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     onAboutToShow: privateSwitch.checked = false
+    onOpened: privateSwitch.forceActiveFocus()
 
     body: LogosItemLayout {
         ColumnLayout {

@@ -3,9 +3,13 @@
 #include <limits>
 #include <utility>
 
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -27,6 +31,11 @@ constexpr int SNAPSHOT_RETRY_MAX_MS = 10000;
 // Failed background refreshes in a row before the wallet reports an error.
 constexpr int REFRESH_FAILURES_BEFORE_ERROR = 3;
 
+const char WALLET_SETTINGS_GROUP[] = "wallets";
+const char ALIASES_KEY[] = "aliases";
+const char PRIMARY_ACCOUNT_KEY[] = "primaryAccount";
+constexpr qsizetype MAX_ALIAS_LENGTH = 40;
+
 int blockValue(quint64 value)
 {
     return value > static_cast<quint64>(std::numeric_limits<int>::max())
@@ -38,6 +47,27 @@ QString toLocalPath(const QString& path)
     if (path.startsWith(QStringLiteral("file://")) || path.contains(QLatin1Char('/')))
         return QUrl::fromUserInput(path).toLocalFile();
     return path;
+}
+
+QString configuredSequencer(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isObject())
+        return {};
+    return document.object().value(QStringLiteral("sequencer")).toObject()
+        .value(QStringLiteral("sequencer_addr")).toString();
+}
+
+QString canonicalStoragePath(const QString& path)
+{
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    return canonical.isEmpty()
+        ? QDir::cleanPath(info.absoluteFilePath())
+        : canonical;
 }
 }
 
@@ -55,7 +85,10 @@ WalletController::WalletController(WalletProvider& wallet,
       m_snapshotPollTimer(new QTimer(this))
 {
     m_state.walletHome = defaultWalletHome();
+    m_state.configPath = defaultConfigPath();
+    m_state.storagePath = defaultStoragePath();
     m_state.walletExists = QFileInfo::exists(defaultStoragePath());
+    m_state.sequencerAddress = configuredSequencer(defaultConfigPath());
 
     m_reachabilityTimer->setObjectName(QStringLiteral("walletReachabilityTimer"));
     m_reachabilityTimer->setInterval(10000);
@@ -93,7 +126,6 @@ void WalletController::start()
     if (m_started)
         return;
     m_started = true;
-    m_reachabilityTimer->start();
     QTimer::singleShot(0, this, &WalletController::openOnStartup);
 }
 
@@ -116,7 +148,7 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
     if (m_state.isWalletOpen
         || m_state.syncStatus == QStringLiteral("opening")
         || m_state.syncStatus == QStringLiteral("syncing")) {
-    return false;
+        return false;
     }
 
     const quint64 generation = ++m_operationGeneration;
@@ -126,6 +158,7 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
     m_state.syncCurrentBlock = 0;
     m_state.syncTargetBlock = 0;
     m_state.syncRemainingBlocks = 0;
+    m_state.sequencerAddress = configuredSequencer(config);
     m_state.initialSync = true;
     m_state.syncStatus = QStringLiteral("opening");
     m_state.syncError.clear();
@@ -140,8 +173,8 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
     });
 
     m_wallet.connectAsync({ config, storage, password, requirePasswordCheck },
-        [this, generation, config, storage, onStartup](WalletSession session) {
-            if (generation != m_operationGeneration)
+        [this, alive = QPointer<WalletController>(this), generation, config, storage, onStartup](WalletSession session) {
+            if (!alive || generation != m_operationGeneration)
                 return;
             const bool locked = session.failure == WalletFailure::WrongPassword;
             if (session.failure == WalletFailure::WalletMissing || locked) {
@@ -169,8 +202,8 @@ bool WalletController::beginOpen(const QString& config, const QString& storage,
             m_state.walletExists = QFileInfo::exists(storage) || session.adopted;
             m_state.isWalletOpen = true;
             applySnapshot(session.snapshot, true);
-        }, [this, generation](WalletSyncProgress progress) {
-            if (generation != m_operationGeneration)
+        }, [this, alive = QPointer<WalletController>(this), generation](WalletSyncProgress progress) {
+            if (!alive || generation != m_operationGeneration)
                 return;
             applySyncProgress(progress);
         });
@@ -186,6 +219,7 @@ QString WalletController::createWallet(const QString& configPath,
                                        const QString& storagePath,
                                        const QString& password)
 {
+    const quint64 generation = ++m_operationGeneration;
     const QString config = toLocalPath(configPath);
     const QString storage = toLocalPath(storagePath);
     const QPointer<WalletController> alive(this);
@@ -197,19 +231,23 @@ QString WalletController::createWallet(const QString& configPath,
                    << walletFailureCode(creation.failure);
         return {};
     }
+    stopReachability();
 
     m_state.configPath = config;
     m_state.storagePath = storage;
-    m_state.walletExists = true;
     QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, false);
     if (!creation.ok()) {
         qWarning() << "WalletController: wallet creation failed"
                    << walletFailureCode(creation.failure);
+        m_state.walletExists = QFileInfo::exists(storage);
+        m_state.isWalletOpen = false;
+        m_state.syncStatus = QStringLiteral("error");
+        m_state.syncError = walletFailureCode(creation.failure);
         emit stateChanged();
         return creation.mnemonic;
     }
 
-    const quint64 generation = ++m_operationGeneration;
+    m_state.walletExists = true;
     m_snapshotPollTimer->stop();
     m_refreshInFlight = false;
     m_refreshFailures = 0;
@@ -223,8 +261,8 @@ QString WalletController::createWallet(const QString& configPath,
     m_state.syncError.clear();
     emit stateChanged();
     m_wallet.snapshotAsync(true,
-        [this, generation](WalletSnapshot snapshot) {
-            if (generation != m_operationGeneration)
+        [this, alive = QPointer<WalletController>(this), generation](WalletSnapshot snapshot) {
+            if (!alive || generation != m_operationGeneration)
                 return;
             if (snapshot.ok()) {
                 applySnapshot(snapshot, true);
@@ -237,8 +275,8 @@ QString WalletController::createWallet(const QString& configPath,
             m_state.syncStatus = QStringLiteral("error");
             m_state.syncError = walletFailureCode(snapshot.failure);
             emit stateChanged();
-        }, [this, generation](WalletSyncProgress progress) {
-            if (generation != m_operationGeneration)
+        }, [this, alive = QPointer<WalletController>(this), generation](WalletSyncProgress progress) {
+            if (!alive || generation != m_operationGeneration)
                 return;
             applySyncProgress(progress);
         });
@@ -267,6 +305,7 @@ void WalletController::cancelSync()
     m_snapshotPollTimer->stop();
     m_refreshInFlight = false;
     m_refreshFailures = 0;
+    stopReachability();
     m_wallet.disconnect();
     m_state.isWalletOpen = false;
     ++m_state.sessionRevision;
@@ -289,12 +328,16 @@ void WalletController::disconnect()
     m_snapshotPollTimer->stop();
     m_refreshInFlight = false;
     m_refreshFailures = 0;
+    stopReachability();
     m_wallet.disconnect();
     m_state.isWalletOpen = false;
     ++m_state.sessionRevision;
     m_accountIdentities.clear();
     m_state.feePayerId.clear();
-    m_accounts.clear();
+    m_state.primaryAccountAddress.clear();
+    m_state.primaryAccountName.clear();
+    m_snapshot = {};
+    m_aliases.clear();
     m_state.syncProgressKnown = false;
     m_state.syncCurrentBlock = 0;
     m_state.syncTargetBlock = 0;
@@ -305,6 +348,55 @@ void WalletController::disconnect()
     m_accountModel->replaceAccounts({}, m_minimumFeeBalance);
     QSettings(SETTINGS_ORG, m_settingsApplication).setValue(DISCONNECTED_KEY, true);
     emit stateChanged();
+    emit snapshotChanged();
+}
+
+bool WalletController::setAccountAlias(const QString& address, const QString& alias)
+{
+    if (!m_accountModel->contains(address))
+        return false;
+    const QString normalized = alias.trimmed();
+    if (normalized.size() > MAX_ALIAS_LENGTH)
+        return false;
+    if (normalized.isEmpty())
+        m_aliases.remove(address);
+    else
+        m_aliases.insert(address, normalized);
+    m_accountModel->setAlias(address, normalized);
+    storeAliases(m_aliases);
+    updatePrimaryState(m_state.primaryAccountAddress);
+    emit stateChanged();
+    return true;
+}
+
+bool WalletController::setPrimaryAccount(const QString& address)
+{
+    if (!m_accountModel->canBePrimary(address))
+        return false;
+    m_accountModel->setPrimaryAddress(address);
+    storePrimaryAccount(address);
+    updatePrimaryState(address);
+    emit stateChanged();
+    return true;
+}
+
+void WalletController::applyAccountPresentations(
+    const QVector<WalletAccountPresentation>& presentations)
+{
+    if (!m_accountModel->applyPresentations(presentations))
+        return;
+
+    const QString previousPrimary = m_state.primaryAccountAddress;
+    const QString previousPrimaryName = m_state.primaryAccountName;
+    QString primary = m_state.primaryAccountAddress;
+    if (!m_accountModel->canBePrimary(primary))
+        primary = m_accountModel->firstAutomaticPrimary();
+    m_accountModel->setPrimaryAddress(primary);
+    updatePrimaryState(primary);
+    if (m_state.primaryAccountAddress != previousPrimary
+        || m_state.primaryAccountName != previousPrimaryName) {
+        emit stateChanged();
+    }
 }
 
 QString WalletController::createAccount(bool isPublic)
@@ -318,12 +410,27 @@ QString WalletController::createAccount(bool isPublic)
                    << walletFailureCode(creation.failure);
         return {};
     }
+    const bool restartRefresh = m_refreshInFlight;
+    if (restartRefresh) {
+        // Supersede the old account snapshot. A height-only poll is still valid.
+        ++m_operationGeneration;
+        m_refreshInFlight = false;
+    }
     if (creation.snapshot.ok()) {
-        applySnapshot(creation.snapshot);
+        // Creation updates the account cache without completing a network sync.
+        applySnapshotData(creation.snapshot);
+        emit stateChanged();
+        emit snapshotChanged();
+        checkReachability();
     } else {
         qWarning() << "WalletController: account refresh failed"
                    << walletFailureCode(creation.snapshot.failure);
+        m_state.syncStatus = QStringLiteral("error");
+        m_state.syncError = walletFailureCode(creation.snapshot.failure);
+        emit stateChanged();
     }
+    if (restartRefresh)
+        refreshSnapshot();
     return creation.accountId;
 }
 
@@ -351,8 +458,8 @@ void WalletController::refreshSnapshot()
     m_snapshotPollTimer->stop();
     m_refreshInFlight = true;
     const quint64 generation = ++m_operationGeneration;
-    m_wallet.snapshotAsync(true, [this, generation](WalletSnapshot next) {
-        if (generation != m_operationGeneration)
+    m_wallet.snapshotAsync(true, [this, alive = QPointer<WalletController>(this), generation](WalletSnapshot next) {
+        if (!alive || generation != m_operationGeneration)
             return;
         m_refreshInFlight = false;
         if (next.ok()) {
@@ -385,7 +492,7 @@ QString WalletController::balance(const QString& accountId, bool isPublic)
 bool WalletController::setFeePayer(const QString& accountId)
 {
     const QString id = accountId.trimmed().toLower();
-    for (const WalletAccount& account : m_accounts) {
+    for (const WalletAccount& account : m_snapshot.accounts) {
         if (account.address.toLower() != id || !canPayFees(account, m_minimumFeeBalance))
             continue;
         QSettings(SETTINGS_ORG, m_settingsApplication).setValue(FEE_PAYER_KEY, id);
@@ -418,7 +525,7 @@ void WalletController::selectFeePayer(const QVector<WalletAccount>& accounts)
     m_state.feePayerId = best ? best->address.toLower() : QString();
 }
 
-void WalletController::applySnapshot(const WalletSnapshot& snapshot, bool newSession)
+void WalletController::applySnapshotData(const WalletSnapshot& snapshot, bool newSession)
 {
     // Balance-only refreshes keep the session; a new one or changed accounts end it.
     QStringList identities;
@@ -432,22 +539,36 @@ void WalletController::applySnapshot(const WalletSnapshot& snapshot, bool newSes
         ++m_state.sessionRevision;
     m_accountIdentities = std::move(identities);
 
-    m_accounts = snapshot.accounts;
-    selectFeePayer(m_accounts);
-    m_accountModel->replaceAccounts(snapshot.accounts, m_minimumFeeBalance);
+    selectFeePayer(snapshot.accounts);
+    m_snapshot = snapshot;
+    m_aliases = loadAliases();
+    QString primary = loadPrimaryAccount();
+    m_accountModel->replaceAccounts(snapshot.accounts, m_minimumFeeBalance, m_aliases, primary);
+    if (!m_accountModel->canBePrimary(primary))
+        primary = m_accountModel->firstAutomaticPrimary();
+    m_accountModel->setPrimaryAddress(primary);
+    updatePrimaryState(primary);
     m_state.lastSyncedBlock = blockValue(snapshot.lastSyncedBlock);
     m_state.currentBlockHeight = blockValue(snapshot.currentBlockHeight);
+    m_state.sequencerAddress = snapshot.sequencerAddress;
+}
+
+void WalletController::applySnapshot(const WalletSnapshot& snapshot, bool newSession)
+{
+    applySnapshotData(snapshot, newSession);
     m_state.syncProgressKnown = false;
     m_state.syncCurrentBlock = 0;
     m_state.syncTargetBlock = 0;
     m_state.syncRemainingBlocks = 0;
     m_state.initialSync = false;
-    m_state.sequencerAddress = snapshot.sequencerAddress;
     m_state.syncStatus = QStringLiteral("ready");
     m_state.syncError.clear();
     m_snapshotRetryDelayMs = SNAPSHOT_RETRY_INITIAL_MS;
     m_refreshFailures = 0;
     emit stateChanged();
+    emit snapshotChanged();
+    if (!m_reachabilityTimer->isActive())
+        m_reachabilityTimer->start();
     checkReachability();
     scheduleSnapshotPoll(false);
 }
@@ -478,8 +599,8 @@ void WalletController::pollSnapshot()
         return;
 
     const quint64 generation = m_operationGeneration;
-    m_wallet.currentBlockHeightAsync([this, generation](qint64 height) {
-        if (generation != m_operationGeneration || !m_state.isWalletOpen)
+    m_wallet.currentBlockHeightAsync([this, alive = QPointer<WalletController>(this), generation](qint64 height) {
+        if (!alive || generation != m_operationGeneration || !m_state.isWalletOpen)
             return;
         if (height > 0 && height <= m_state.lastSyncedBlock
             && m_state.syncStatus == QStringLiteral("ready")) {
@@ -502,16 +623,105 @@ void WalletController::scheduleSnapshotPoll(bool retry)
                                       SNAPSHOT_RETRY_MAX_MS);
 }
 
+QString WalletController::walletSettingsGroup() const
+{
+    const QByteArray hash = QCryptographicHash::hash(
+        canonicalStoragePath(m_state.storagePath).toUtf8(),
+        QCryptographicHash::Sha256).toHex();
+    return QStringLiteral("%1/%2")
+        .arg(QString::fromLatin1(WALLET_SETTINGS_GROUP), QString::fromLatin1(hash));
+}
+
+QHash<QString, QString> WalletController::loadAliases() const
+{
+    QSettings settings(SETTINGS_ORG, m_settingsApplication);
+    settings.beginGroup(walletSettingsGroup());
+    const QVariantMap stored = settings.value(ALIASES_KEY).toMap();
+    QHash<QString, QString> aliases;
+    for (auto iterator = stored.cbegin(); iterator != stored.cend(); ++iterator) {
+        const QString alias = iterator.value().toString().trimmed();
+        if (!alias.isEmpty() && alias.size() <= MAX_ALIAS_LENGTH)
+            aliases.insert(iterator.key(), alias);
+    }
+    return aliases;
+}
+
+QString WalletController::loadPrimaryAccount() const
+{
+    QSettings settings(SETTINGS_ORG, m_settingsApplication);
+    settings.beginGroup(walletSettingsGroup());
+    return settings.value(PRIMARY_ACCOUNT_KEY).toString();
+}
+
+void WalletController::storeAliases(const QHash<QString, QString>& aliases) const
+{
+    QVariantMap stored;
+    for (auto iterator = aliases.cbegin(); iterator != aliases.cend(); ++iterator)
+        stored.insert(iterator.key(), iterator.value());
+    QSettings settings(SETTINGS_ORG, m_settingsApplication);
+    settings.beginGroup(walletSettingsGroup());
+    settings.setValue(ALIASES_KEY, stored);
+}
+
+void WalletController::storePrimaryAccount(const QString& address) const
+{
+    QSettings settings(SETTINGS_ORG, m_settingsApplication);
+    settings.beginGroup(walletSettingsGroup());
+    if (address.isEmpty())
+        settings.remove(PRIMARY_ACCOUNT_KEY);
+    else
+        settings.setValue(PRIMARY_ACCOUNT_KEY, address);
+}
+
+void WalletController::updatePrimaryState(const QString& address)
+{
+    m_state.primaryAccountAddress = address;
+    m_state.primaryAccountName.clear();
+    const int row = m_accountModel->indexOf(address);
+    if (row >= 0) {
+        m_state.primaryAccountName = m_accountModel->data(
+            m_accountModel->index(row), WalletAccountModel::NameRole).toString();
+    }
+}
+
+void WalletController::stopReachability()
+{
+    m_reachabilityTimer->stop();
+    ++m_reachabilityGeneration;
+    if (m_reachabilityReply) {
+        QNetworkReply* reply = m_reachabilityReply;
+        m_reachabilityReply = nullptr;
+        m_reachabilityEndpoint.clear();
+        reply->abort();
+    }
+}
+
 void WalletController::checkReachability()
 {
     if (!m_state.isWalletOpen || m_state.sequencerAddress.isEmpty())
         return;
 
-    QNetworkRequest request{QUrl(m_state.sequencerAddress)};
+    const QString endpoint = m_state.sequencerAddress;
+    if (m_reachabilityReply && endpoint == m_reachabilityEndpoint)
+        return;
+
+    const quint64 generation = ++m_reachabilityGeneration;
+    if (m_reachabilityReply)
+        m_reachabilityReply->abort();
+    QNetworkRequest request{QUrl(endpoint)};
     request.setTransferTimeout(4000);
     QNetworkReply* reply = m_network->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        if (!m_state.isWalletOpen) {
+    m_reachabilityReply = reply;
+    m_reachabilityEndpoint = endpoint;
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, generation, endpoint]() {
+        if (m_reachabilityReply == reply) {
+            m_reachabilityReply = nullptr;
+            m_reachabilityEndpoint.clear();
+        }
+        if (!m_state.isWalletOpen
+            || generation != m_reachabilityGeneration
+            || endpoint != m_state.sequencerAddress) {
             reply->deleteLater();
             return;
         }

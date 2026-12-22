@@ -241,6 +241,7 @@ fn resolve_tokens_returns_lean_rows_held_first_and_omits_unresolvable() {
         json!([
             {
                 "definitionId": held.to_string(),
+                "definitionIdHex": account_id_hex(held),
                 "name": "Held",
                 "totalSupply": "1000",
                 "holdingId": AccountId::new([6; 32]).to_string(),
@@ -248,6 +249,7 @@ fn resolve_tokens_returns_lean_rows_held_first_and_omits_unresolvable() {
             },
             {
                 "definitionId": listed.to_string(),
+                "definitionIdHex": account_id_hex(listed),
                 "name": "Listed",
                 "totalSupply": "2000",
                 "holdingId": "",

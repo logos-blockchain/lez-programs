@@ -34904,6 +34904,10 @@
     "root": {
       "inputs": {
         "lez_core": "lez_core",
+        "lez_programs": [
+          "token_module",
+          "lez_programs"
+        ],
         "logos-module-builder": "logos-module-builder_2",
         "nft_module": "nft_module",
         "shared_wallet": "shared_wallet",

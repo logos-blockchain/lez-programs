@@ -74,7 +74,10 @@ def app(name, *paths, label=None, package=None):
         "kind": "app",
         "name": name,
         "label": label or name,
-        "paths": [*paths, "scripts/test-apps.sh", "scripts/check-app-outputs.sh"],
+        "paths": [
+            *paths, "scripts/test-apps.sh", "scripts/check-app-outputs.sh",
+            "tools/wallet-idl-decoder/", "artifacts/token-idl.json", "artifacts/amm-idl.json",
+        ],
     }
     if package:
         entry["package"] = package
@@ -194,7 +197,7 @@ COMPONENTS = [
         # It runs the TWAP guest, through twap-oracle-methods.
         "paths": ["programs/benchmark/", "programs/twap_oracle/"],
     },
-    {"kind": "single", "name": "tools", "paths": ["tools/"]},
+    {"kind": "single", "name": "tools", "paths": ["tools/", "artifacts/token-idl.json", "artifacts/amm-idl.json"]},
     {
         "kind": "single",
         "name": "lez-core-version",

@@ -20,6 +20,7 @@ members = [
     "programs/integration_tests/methods",
     "tools/risc0-packager",
     "tools/idl-gen",
+    "tools/wallet-idl-decoder",
     "modules/token/ffi",
     "modules/nft/ffi",
     "modules/stablecoin/ffi",

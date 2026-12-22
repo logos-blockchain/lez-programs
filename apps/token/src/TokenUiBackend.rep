@@ -19,6 +19,8 @@ class TokenUiBackend
     // public transactions). Empty when none is funded; submits then fail with
     // fee_payer_required. Defaults to the best-funded account.
     PROP(QString feePayerId READONLY)
+    PROP(QString primaryAccountAddress READONLY)
+    PROP(QString primaryAccountName READONLY)
     // Wallet startup and refresh state. `initialSync` blocks use of a newly
     // opened or created wallet until its first snapshot completes; background
     // refreshes retain the last usable wallet state.
@@ -33,6 +35,8 @@ class TokenUiBackend
     // Account management
     SLOT(QString createAccountPublic())
     SLOT(QString createAccountPrivate())
+    SLOT(bool setAccountAlias(QString accountId, QString alias))
+    SLOT(bool setPrimaryAccount(QString accountId))
     SLOT(void refreshAccounts())
     SLOT(void refreshBalances())
     SLOT(QString getBalance(QString accountIdHex, bool isPublic))
