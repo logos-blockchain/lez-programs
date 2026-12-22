@@ -66,6 +66,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || (cd "$SCRIPT_DIR/../../../.." && pwd))}"
 cd "$REPO_ROOT"
+# shellcheck disable=SC1091
+source "$REPO_ROOT/scripts/workspace-env.sh"
 
 ###############################################################################
 # TEST WALLET — isolated + deterministic
@@ -177,8 +179,7 @@ guest_bin() {
 TOKEN_BIN="${TOKEN_BIN:-$(guest_bin token)}"
 AMM_BIN="${AMM_BIN:-$(guest_bin amm)}"
 TWAP_BIN="${TWAP_BIN:-$(guest_bin twap_oracle)}"
-# The faucet (token-mint-authority) binary. Its ImageID determines the mint-authority
-# PDA every test token is minted against, so it MUST be the exact bin deployed below.
+# The deployed faucet and token header ids determine the mint-authority PDA.
 MINT_AUTHORITY_BIN="${MINT_AUTHORITY_BIN:-$(guest_bin token_mint_authority)}"
 STABLECOIN_BIN="${STABLECOIN_BIN:-$(guest_bin stablecoin)}"
 NFT_BIN="${NFT_BIN:-$(guest_bin nft)}"
@@ -203,7 +204,7 @@ TOKEN_D_NAME="TOKEN D"; TOKEN_D_SYMBOL="TKD"; TOKEN_D_SUPPLY="100000000000000000
 COLLATERAL_NAME="COLLATERAL"; COLLATERAL_SUPPLY="1000000000000000000000"
 
 # --- Stablecoin ---
-DEPLOY_STABLECOIN="${DEPLOY_STABLECOIN:-1}"
+DEPLOY_STABLECOIN="${DEPLOY_STABLECOIN-1}"
 # Explicit smoke-test fixtures in raw stablecoin atomic units. These small limits
 # exercise bounded borrowing; they are not deployment recommendations. Operators
 # invoking scripts/deploy-stablecoin.sh directly must choose both limits.
@@ -529,6 +530,10 @@ JSON
 # 0. Preflight + wallet bootstrap
 ###############################################################################
 sec "Preflight"
+case "$DEPLOY_STABLECOIN" in
+  0|1) ;;
+  *) die "DEPLOY_STABLECOIN must be 0 or 1" ;;
+esac
 require_cmd wallet
 require_cmd spel
 require_cmd cargo
@@ -537,6 +542,7 @@ require_file "$TOKEN_BIN"; require_file "$AMM_BIN"; require_file "$TWAP_BIN"; re
 require_file "$NFT_BIN"
 require_file "$TOKEN_IDL"; require_file "$AMM_IDL"; require_file "$MINT_AUTHORITY_IDL"
 if [ "$DEPLOY_STABLECOIN" = "1" ]; then
+  require_file "$DEPLOY_STABLECOIN_SCRIPT"
   require_file "$STABLECOIN_BIN"; require_file "$STABLECOIN_IDL"; require_file "$TWAP_IDL"
 fi
 kv "repo root"        "$REPO_ROOT"
@@ -594,8 +600,7 @@ done
 
 # Derived roles: the holding accounts sign creation and seed the pool; the AMM
 # authority is the A holding. Mint authority is deliberately NOT the holding — it's
-# the faucet PDA, set in step 3 once the faucet binary is deployed and its ImageID
-# (hence the PDA) is known.
+# the faucet PDA, set in step 3 once the faucet and token header ids are known.
 AMM_AUTHORITY="$TOKEN_A_HOLDING"
 # Namespace of the AMM instance: `amm-owner` signs initialize; the all-zero nonce is
 # its default instance. The config PDA (below) is derived from (AMM_OWNER, AMM_NONCE).
@@ -1015,6 +1020,8 @@ kv "wrote" "$CUSTOM_TOKEN_MANIFEST_OUT"
 # tokens. The token, twap_oracle and stablecoin programs are already deployed in
 # step 2, so it reuses all three, and the deploy payer pays its fees too.
 if [ "$DEPLOY_STABLECOIN" = "1" ]; then
+  # Keep standalone deployment overrides out of the isolated wallet and its oracle.
+  env -u MARKET_PRICE_ORACLE_ID -u DEPLOYMENT_DIR -u STABLECOIN_CHECKPOINT \
   STABLECOIN_ADMIN="$STABLECOIN_ADMIN_ID" \
   STABLECOIN_ORACLE_SOURCE="$STABLECOIN_ORACLE_SOURCE_ID" \
   STABLECOIN_MINIMUM_DEBT_AMOUNT="$STABLECOIN_MINIMUM_DEBT_AMOUNT" \

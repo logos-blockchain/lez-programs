@@ -56,6 +56,7 @@
 # Required inputs (base58 account id or wallet account label):
 #   STABLECOIN_ADMIN            initial admin; need not sign anything here
 #   STABLECOIN_ORACLE_SOURCE    the oracle's Key price source; signs its creation
+#                               (or MARKET_PRICE_ORACLE_ID to use an existing price)
 #   COLLATERAL_DEFINITION       the fungible collateral token definition
 # Required debt limits (raw stablecoin atomic units, exact decimal u128 values):
 #   STABLECOIN_MINIMUM_DEBT_AMOUNT   positive minimum debt per position
@@ -168,6 +169,9 @@ STABLECOIN_ORACLE_WINDOW_DURATION="${STABLECOIN_ORACLE_WINDOW_DURATION:-16384000
 
 # Everything a client, module or test needs to talk to this deployment.
 STABLECOIN_MANIFEST_OUT="${STABLECOIN_MANIFEST_OUT:-target/stablecoin-deployment.json}"
+MARKET_PRICE_ORACLE_ID="${MARKET_PRICE_ORACLE_ID:-}"
+MARKET_PRICE_ORACLE=""; ENGINE=""
+STABLECOIN_CHECKPOINT="${STABLECOIN_CHECKPOINT:-}"
 
 ###############################################################################
 # Helpers
@@ -231,13 +235,13 @@ tx() {
 # An actor's state as JSON, or nothing when the actor is empty.
 #   state <idl> <program_id> <account>
 state() {
-  spel --idl "$1" --program "$2" inspect "$3@$2" 2>/dev/null || true
+  spel --idl "$1" --program "$2" inspect "$3@$2"
 }
 
 # The variant an actor's state holds (e.g. Definition, Engine, Price), or nothing.
 #   variant <idl> <program_id> <account>
 variant() {
-  state "$1" "$2" "$3" | jq -r 'if type == "object" then keys[0] else empty end' 2>/dev/null || true
+  state "$1" "$2" "$3" | jq -r 'if . == null then empty else keys[0] end'
 }
 
 show() {
@@ -249,6 +253,8 @@ show() {
 # A fresh public wallet account's id.
 new_account() {
   local out id
+  local LEE_WALLET_HOME_DIR="${STABLECOIN_ACCOUNT_HOME:-${LEE_WALLET_HOME_DIR:-$HOME/.lee/wallet}}"
+  export LEE_WALLET_HOME_DIR
   out="$(wallet account new public 2>&1)" \
     || { echo "$out" >&2; die "failed to create a wallet account"; }
   id="$(printf '%s' "$out" | sed -n 's|.*account_id Public/\([1-9A-HJ-NP-Za-km-z]*\).*|\1|p' | head -n1)"
@@ -256,18 +262,21 @@ new_account() {
   printf '%s' "$id"
 }
 
-# Deploy a program through the program_loader to a fresh header and echo the header's
-# account id, the program's address. The wallet chunks the user ELF inside the .bin
+# Deploy a program through the program_loader to the selected header.
+# The wallet chunks the user ELF inside the .bin
 # into 96 KiB segments, so the file size only bounds the count; a dry run with that
 # bound either passes or names the exact count, before uploading anything.
 MAX_SEGMENT_DATA_LEN=98304
 deploy_program() {
-  local name="$1" bin="$2" size n exact out header i segs=()
+  local name="$1" bin="$2" header="$3" size n exact out i segs=()
   size="$(wc -c < "$bin" | tr -d ' ')"
   [ "$size" -gt 0 ] || die "program binary is empty: $bin"
   n=$(( (size + MAX_SEGMENT_DATA_LEN - 1) / MAX_SEGMENT_DATA_LEN ))
-  header="$(new_account)"
-  for i in $(seq 1 "$n"); do segs+=("Public/$(new_account)"); done
+  local segment
+  for i in $(seq 1 "$n"); do
+    segment="$(new_account)"
+    segs+=("Public/$segment")
+  done
   out="$(wallet program-loader deploy --dry-run --elf "$bin" --header "Public/$header" \
            --segments "${segs[@]}" --immutable --payer "Public/$FEE_PAYER_ID" 2>&1 || true)"
   exact="$(printf '%s' "$out" | sed -n 's/.*splits into \([0-9][0-9]*\) segment.*/\1/p' | head -1)"
@@ -276,7 +285,6 @@ deploy_program() {
   # Accounts are `Public/<id>`: a bare id is mistaken for a label.
   tx "deploy $name program" -- wallet program-loader deploy --elf "$bin" --header "Public/$header" \
     --segments "${segs[@]}" --immutable --payer "Public/$FEE_PAYER_ID"
-  printf '%s' "$header"
 }
 
 # Resolve an input that is either a base58 account id or a wallet label.
@@ -303,7 +311,11 @@ require_cmd spel
 require_cmd cargo
 require_cmd jq
 require_var STABLECOIN_ADMIN
-require_var STABLECOIN_ORACLE_SOURCE
+if [ -n "$MARKET_PRICE_ORACLE_ID" ]; then
+  for name in TOKEN_PROGRAM_ID TWAP_PROGRAM_ID STABLECOIN_PROGRAM_ID; do require_var "$name"; done
+else
+  require_var STABLECOIN_ORACLE_SOURCE
+fi
 require_var COLLATERAL_DEFINITION
 [ -n "$COLLATERAL_HOLDING" ] || [ -n "$TOKEN_PROGRAM_ID" ] \
   || die "TOKEN_PROGRAM_ID is required for an existing collateral token (or set COLLATERAL_HOLDING to create one)"
@@ -324,8 +336,13 @@ kv "wallet home"     "${LEE_WALLET_HOME_DIR:-<wallet default>}"
 ###############################################################################
 sec "Resolve accounts"
 ADMIN="$(resolve_account "$STABLECOIN_ADMIN")" || die "cannot resolve STABLECOIN_ADMIN=$STABLECOIN_ADMIN"
-ORACLE_SOURCE="$(resolve_account "$STABLECOIN_ORACLE_SOURCE")" \
-  || die "cannot resolve STABLECOIN_ORACLE_SOURCE=$STABLECOIN_ORACLE_SOURCE"
+ORACLE_SOURCE=""
+if [ -n "$MARKET_PRICE_ORACLE_ID" ]; then
+  MARKET_PRICE_ORACLE="$(resolve_account "$MARKET_PRICE_ORACLE_ID")" || die "cannot resolve MARKET_PRICE_ORACLE_ID"
+else
+  ORACLE_SOURCE="$(resolve_account "$STABLECOIN_ORACLE_SOURCE")" \
+    || die "cannot resolve STABLECOIN_ORACLE_SOURCE=$STABLECOIN_ORACLE_SOURCE"
+fi
 COLLATERAL_DEF="$(resolve_account "$COLLATERAL_DEFINITION")" \
   || die "cannot resolve COLLATERAL_DEFINITION=$COLLATERAL_DEFINITION"
 FREEZE_AUTHORITY="$ADMIN"
@@ -355,7 +372,7 @@ for v in TOKEN TWAP STABLECOIN; do
   pid="$(resolve_account "${!input}")" || die "cannot resolve $input=${!input}"
   printf -v "${v}_PID" '%s' "$pid"
 done
-for v in ADMIN ORACLE_SOURCE COLLATERAL_DEF FREEZE_AUTHORITY FEE_PAYER_ID; do
+for v in ADMIN COLLATERAL_DEF FREEZE_AUTHORITY FEE_PAYER_ID; do
   [ -n "${!v}" ] || die "failed to resolve account id for $v"
 done
 CLOCK_PROGRAM="$(spel inspect "$CLOCK_ACCOUNT" 2>/dev/null | jq -r 'keys[0] // empty' 2>/dev/null || true)"
@@ -372,12 +389,181 @@ if [ -n "$COLLATERAL_HOLDING_ID" ]; then
 fi
 kv "clock"                 "$CLOCK_ACTOR"
 
+derive_stablecoin() {
+  sec "Stablecoin PDAs (stablecoin_pdas example)"
+  log "${DIM}\$ cargo run -q -p stablecoin_program --example stablecoin_pdas -- $STABLECOIN_PID${RST}"
+  PDAS="$(RISC0_DEV_MODE=1 RISC0_SKIP_BUILD=1 cargo run -q -p stablecoin_program --example stablecoin_pdas -- \
+            "$STABLECOIN_PID")"
+  printf '%s\n' "$PDAS" >&2
+  ENGINE="$(field engine "$PDAS")"
+  STABLECOIN_DEFINITION="$(field stablecoin_definition "$PDAS")"
+  SURPLUS_HOLDING="$(field surplus_holding "$PDAS")"
+  for v in ENGINE STABLECOIN_DEFINITION SURPLUS_HOLDING; do
+    [ -n "${!v}" ] || die "failed to parse PDA $v from example output"
+  done
+}
+
+derive_oracle() {
+  # A Key source's current-tick actor lives on the source's own account.
+  sec "Market price oracle (twap_oracle_pdas example)"
+  log "${DIM}\$ cargo run -q -p twap_oracle_program --example twap_oracle_pdas -- $TWAP_PID $ORACLE_SOURCE key $STABLECOIN_ORACLE_WINDOW_DURATION${RST}"
+  ORACLE_PDAS="$(RISC0_DEV_MODE=1 RISC0_SKIP_BUILD=1 cargo run -q -p twap_oracle_program --example twap_oracle_pdas -- \
+                   "$TWAP_PID" "$ORACLE_SOURCE" key "$STABLECOIN_ORACLE_WINDOW_DURATION")"
+  printf '%s\n' "$ORACLE_PDAS" >&2
+  ORACLE_CURRENT_TICK="$(field current_tick_account "$ORACLE_PDAS")"
+  ORACLE_OBSERVATIONS="$(field price_observations "$ORACLE_PDAS")"
+  MARKET_PRICE_ORACLE="$(field oracle_price_account "$ORACLE_PDAS")"
+  for v in ORACLE_CURRENT_TICK ORACLE_OBSERVATIONS \
+           MARKET_PRICE_ORACLE; do
+    [ -n "${!v}" ] || die "failed to parse PDA $v from example output"
+  done
+  [ "$ORACLE_CURRENT_TICK" = "$ORACLE_SOURCE" ] \
+    || die "a Key source's current-tick actor should be its own account ($ORACLE_SOURCE), got $ORACLE_CURRENT_TICK"
+}
+
+# The standalone runner supplies a locked, channel-scoped checkpoint. Persist
+# the intended header before uploading segments and confirm its ImageID after.
+programs='{}'
+checkpoint() {
+  [ -n "$STABLECOIN_CHECKPOINT" ] || return 0
+  jq -n --arg channelId "$STABLECOIN_CHANNEL" --argjson inputs "$STABLECOIN_INPUTS" \
+    --argjson programs "$programs" '$ARGS.named' > "$STABLECOIN_CHECKPOINT.tmp"
+  mv "$STABLECOIN_CHECKPOINT.tmp" "$STABLECOIN_CHECKPOINT"
+}
+
+record_program() {
+  programs="$(jq --arg name "$1" --arg id "$2" --arg image "$3" --argjson pending "$4" \
+    '.[$name] = {id: $id, image: $image, pending: $pending}' <<< "$programs")"
+}
+
+verify_program() {
+  local name="$1" id="$2" expected="$3" image
+  image="$(spel program-info "$id" --format json | jq -er --arg id "$id" 'select(.address == $id) | .image_id')" \
+    || die "no $name program at $id"
+  [[ "$image" =~ ^[0-9a-fA-F]{64}$ ]] || die "invalid $name ImageID"
+  [ -z "$expected" ] || [ "$image" = "$expected" ] || die "$name ImageID differs from this deployment"
+  record_program "$name" "$id" "$image" false
+}
+
+# Check every required signature and existing actor before the first transaction.
+# An already initialized engine is read-only. An admin need not be in the deploying wallet.
+signers=""
+require_signer() {
+  local role="$1" id="$2"
+  if [ -z "$signers" ]; then
+    signers="$(wallet account list | awk '{sub(/ \[.*/, ""); print $NF}')"
+  fi
+  grep -Fxq "Public/$id" <<< "$signers" || die "$role is not a public account in this wallet"
+}
+
+for name in TOKEN TWAP STABLECOIN; do
+  pid="${name}_PID"; image="${name}_IMAGE_ID"; bin="${name}_BIN"; pending="${name}_PENDING_HEADER"
+  if [ -n "${!pid}" ]; then
+    verify_program "$name" "${!pid}" "${!image:-}"
+  else
+    require_signer FEE_PAYER "$FEE_PAYER_ID"
+    actual="$(spel program-id "${!bin}" --format hex)"
+    [[ "$actual" =~ ^[0-9a-fA-F]{64}$ ]] || die "invalid local $name ImageID"
+    [ -z "${!image:-}" ] || [ "$actual" = "${!image}" ] || die "$name ImageID changed during deployment"
+    printf -v "$image" '%s' "$actual"
+    if [ -n "${!pending:-}" ]; then
+      require_signer "$pending" "${!pending}"
+      record_program "$name" "${!pending}" "$actual" true
+    fi
+  fi
+done
+
+engine_state=""
+if [ -n "$STABLECOIN_PID" ]; then
+  derive_stablecoin
+  engine_state="$(variant "$STABLECOIN_IDL" "$STABLECOIN_PID" "$ENGINE")"
+  if [ -z "$engine_state" ]; then
+    [ "$STABLECOIN_PID" != "$COLLATERAL_DEF" ] && [ "$STABLECOIN_PID" != "$COLLATERAL_HOLDING_ID" ] \
+      || die "the stablecoin header must not double as a collateral token account"
+    if [ -n "$TOKEN_PID" ]; then
+      header_state="$(variant "$TOKEN_IDL" "$TOKEN_PID" "$STABLECOIN_PID")"
+      [ -z "$header_state" ] || die "the stablecoin header's initial holding must be empty"
+    fi
+    require_signer STABLECOIN_PROGRAM_ID "$STABLECOIN_PID"
+    require_signer FEE_PAYER "$FEE_PAYER_ID"
+  else
+    [ "$engine_state" = Engine ] || die "unexpected state at engine"
+    [ -n "$TOKEN_PID" ] && [ -n "$TWAP_PID" ] || die "existing engine requires TOKEN_PROGRAM_ID and TWAP_PROGRAM_ID"
+  fi
+fi
+
+collateral_state=""
+if [ -n "$TOKEN_PID" ]; then
+  collateral_state="$(variant "$TOKEN_IDL" "$TOKEN_PID" "$COLLATERAL_DEF")"
+fi
+if [ -z "$collateral_state" ]; then
+  [ -z "$engine_state" ] && [ -n "$COLLATERAL_HOLDING_ID" ] || die "no token definition at COLLATERAL_DEFINITION=$COLLATERAL_DEF"
+  [ "$COLLATERAL_DEF" != "$COLLATERAL_HOLDING_ID" ] || die "collateral definition and holding must differ"
+  [ "$COLLATERAL_MINT_AUTHORITY_ID" != 11111111111111111111111111111111 ] || die "zero collateral mint authority"
+  if [ -n "$TOKEN_PID" ]; then
+    holding_state="$(variant "$TOKEN_IDL" "$TOKEN_PID" "$COLLATERAL_HOLDING_ID")"
+    [ -z "$holding_state" ] || die "collateral holding must be empty"
+  fi
+  require_signer COLLATERAL_DEFINITION "$COLLATERAL_DEF"
+  require_signer COLLATERAL_HOLDING "$COLLATERAL_HOLDING_ID"
+  require_signer FEE_PAYER "$FEE_PAYER_ID"
+elif [ "$collateral_state" != Definition ]; then
+  die "expected a fungible token definition at COLLATERAL_DEFINITION"
+elif [ -n "$COLLATERAL_HOLDING_ID" ]; then
+  state "$TOKEN_IDL" "$TOKEN_PID" "$COLLATERAL_HOLDING_ID" | jq -e --arg def "$COLLATERAL_DEF" \
+    '.Holding.definition_id == $def' >/dev/null || die "collateral holding belongs to another token"
+  state "$TOKEN_IDL" "$TOKEN_PID" "$COLLATERAL_DEF" | jq -e --arg auth "$COLLATERAL_MINT_AUTHORITY_ID" \
+    '.Definition.authority == $auth' >/dev/null || die "collateral mint authority does not match"
+fi
+
+verify_oracle() {
+  state "$TWAP_IDL" "$TWAP_PID" "$MARKET_PRICE_ORACLE" | jq -e \
+    --arg coin "$STABLECOIN_DEFINITION" --arg collateral "$COLLATERAL_DEF" --arg source "$ORACLE_SOURCE" \
+    '.Price | ($source == "" or .source_id == $source) and
+              ((.base_asset == $coin and .quote_asset == $collateral) or
+               (.quote_asset == $coin and .base_asset == $collateral)) and
+               (.price | type == "string" and test("^[1-9][0-9]*$"))' >/dev/null \
+    || die "the oracle must quote the stablecoin/collateral pair with a positive price"
+}
+
+tick_state=""; price_state=""; ORACLE_OBSERVATIONS=""
+if [ -n "$TWAP_PID" ]; then
+  if [ -n "$ORACLE_SOURCE" ]; then
+    derive_oracle
+    tick_state="$(variant "$TWAP_IDL" "$TWAP_PID" "$ORACLE_SOURCE")"
+    [ -z "$tick_state" ] || [ "$tick_state" = CurrentTick ] || die "invalid oracle source"
+  fi
+  price_state="$(variant "$TWAP_IDL" "$TWAP_PID" "$MARKET_PRICE_ORACLE")"
+fi
+if [ -n "$price_state" ]; then
+  [ -z "$ORACLE_SOURCE" ] || [ -n "$tick_state" ] || die "missing current tick for existing oracle"
+  [ -n "$STABLECOIN_PID" ] || die "existing oracle requires STABLECOIN_PROGRAM_ID"
+  verify_oracle
+elif [ -n "$MARKET_PRICE_ORACLE_ID" ] || [ -n "$engine_state" ]; then
+  die "no price at the requested oracle account"
+else
+  require_signer STABLECOIN_ORACLE_SOURCE "$ORACLE_SOURCE"
+  require_signer FEE_PAYER "$FEE_PAYER_ID"
+fi
+
 ###############################################################################
 # 2. Deploy programs
 ###############################################################################
-[ -n "$TOKEN_PID" ] || TOKEN_PID="$(deploy_program token "$TOKEN_BIN")"
-[ -n "$TWAP_PID" ] || TWAP_PID="$(deploy_program twap_oracle "$TWAP_BIN")"
-[ -n "$STABLECOIN_PID" ] || STABLECOIN_PID="$(deploy_program stablecoin "$STABLECOIN_BIN")"
+for name in TOKEN TWAP STABLECOIN; do
+  pid="${name}_PID"; image="${name}_IMAGE_ID"; bin="${name}_BIN"; pending="${name}_PENDING_HEADER"
+  [ -z "${!pid}" ] || continue
+  header="${!pending:-}"
+  [ -n "$header" ] || header="$(new_account)"
+  record_program "$name" "$header" "${!image}" true
+  checkpoint
+  deploy_program "$name" "${!bin}" "$header"
+  verify_program "$name" "$header" "${!image}"
+  printf -v "$pid" '%s' "$header"
+  checkpoint
+done
+if [ -z "$ENGINE" ]; then derive_stablecoin; fi
+if [ -z "$MARKET_PRICE_ORACLE" ]; then derive_oracle; fi
+if [ -z "$engine_state" ]; then checkpoint; fi
 
 sec "Program ids (deployed header accounts)"
 kv "stablecoin program id"  "$STABLECOIN_PID"
@@ -389,54 +575,25 @@ kv "token program id"       "$TOKEN_PID"
 ###############################################################################
 # The definition's token actor is the root; the definition and the holding both sign,
 # since the call initializes both.
-if [ "$(variant "$TOKEN_IDL" "$TOKEN_PID" "$COLLATERAL_DEF")" = Definition ]; then
+if [ "$collateral_state" = Definition ]; then
   sec "Collateral token (existing)"
   kv "found" "$COLLATERAL_DEF"
-elif [ -n "$COLLATERAL_HOLDING_ID" ]; then
+else
   tx "create collateral token: $COLLATERAL_NAME" -- \
     spel --idl "$TOKEN_IDL" --program "$TOKEN_PID" --fee-payer "$FEE_PAYER_ID" send \
       --root "$COLLATERAL_DEF" --signer "$COLLATERAL_DEF" --signer "$COLLATERAL_HOLDING_ID" \
       -- new-definition --name "$COLLATERAL_NAME" --total-supply "$COLLATERAL_SUPPLY" \
       --mint-authority "$COLLATERAL_MINT_AUTHORITY_ID" --holding "$COLLATERAL_HOLDING_ID"
-else
-  die "no token definition at COLLATERAL_DEFINITION=$COLLATERAL_DEF under token program $TOKEN_PID — set COLLATERAL_HOLDING (a wallet account) to create one"
 fi
 show "$TOKEN_IDL" "$TOKEN_PID" "$COLLATERAL_DEF"
 
 ###############################################################################
-# 4. Derive PDAs
-###############################################################################
-sec "Stablecoin PDAs (stablecoin_pdas example)"
-log "${DIM}\$ cargo run -q -p stablecoin_program --example stablecoin_pdas -- $STABLECOIN_PID${RST}"
-PDAS="$(RISC0_DEV_MODE=1 RISC0_SKIP_BUILD=1 cargo run -q -p stablecoin_program --example stablecoin_pdas -- \
-          "$STABLECOIN_PID")"
-printf '%s\n' "$PDAS" >&2
-ENGINE="$(field engine "$PDAS")"
-STABLECOIN_DEFINITION="$(field stablecoin_definition "$PDAS")"
-SURPLUS_HOLDING="$(field surplus_holding "$PDAS")"
-
-# A Key source's current-tick actor lives on the source's own account.
-sec "Market price oracle (twap_oracle_pdas example)"
-log "${DIM}\$ cargo run -q -p twap_oracle_program --example twap_oracle_pdas -- $TWAP_PID $ORACLE_SOURCE key $STABLECOIN_ORACLE_WINDOW_DURATION${RST}"
-ORACLE_PDAS="$(RISC0_DEV_MODE=1 RISC0_SKIP_BUILD=1 cargo run -q -p twap_oracle_program --example twap_oracle_pdas -- \
-                 "$TWAP_PID" "$ORACLE_SOURCE" key "$STABLECOIN_ORACLE_WINDOW_DURATION")"
-printf '%s\n' "$ORACLE_PDAS" >&2
-ORACLE_CURRENT_TICK="$(field current_tick_account "$ORACLE_PDAS")"
-ORACLE_OBSERVATIONS="$(field price_observations "$ORACLE_PDAS")"
-MARKET_PRICE_ORACLE="$(field oracle_price_account "$ORACLE_PDAS")"
-
-for v in ENGINE STABLECOIN_DEFINITION SURPLUS_HOLDING ORACLE_CURRENT_TICK ORACLE_OBSERVATIONS \
-         MARKET_PRICE_ORACLE; do
-  [ -n "${!v}" ] || die "failed to parse PDA $v from example output"
-done
-[ "$ORACLE_CURRENT_TICK" = "$ORACLE_SOURCE" ] \
-  || die "a Key source's current-tick actor should be its own account ($ORACLE_SOURCE), got $ORACLE_CURRENT_TICK"
-
-###############################################################################
-# 5. Create the market price oracle before initialization, so the controller can
+# 4. Create the market price oracle before initialization, so the controller can
 #    use it immediately. Initialization also permits a missing oracle.
 ###############################################################################
-if [ -n "$(variant "$TWAP_IDL" "$TWAP_PID" "$ORACLE_SOURCE")" ]; then
+if [ -n "$MARKET_PRICE_ORACLE_ID" ]; then
+  sec "External market price oracle"
+elif [ -n "$tick_state" ]; then
   sec "Oracle current-tick actor (existing)"
   kv "found" "$ORACLE_SOURCE@$TWAP_PID"
 else
@@ -446,7 +603,7 @@ else
       -- create-current-tick-account --initial-price "$STABLECOIN_ORACLE_INITIAL_PRICE"
 fi
 
-if [ "$(variant "$TWAP_IDL" "$TWAP_PID" "$MARKET_PRICE_ORACLE")" = Price ]; then
+if [ -n "$price_state" ]; then
   sec "Oracle price account (existing)"
   kv "found" "$MARKET_PRICE_ORACLE@$TWAP_PID"
 else
@@ -459,17 +616,14 @@ else
       --base-asset "$STABLECOIN_DEFINITION" --quote-asset "$COLLATERAL_DEF"
 fi
 show "$TWAP_IDL" "$TWAP_PID" "$MARKET_PRICE_ORACLE"
-ORACLE_PAIR="$(state "$TWAP_IDL" "$TWAP_PID" "$MARKET_PRICE_ORACLE" \
-                 | jq -r '.Price | "\(.base_asset) \(.quote_asset)"' 2>/dev/null || true)"
-[ "$ORACLE_PAIR" = "$STABLECOIN_DEFINITION $COLLATERAL_DEF" ] \
-  || die "the oracle price account quotes '$ORACLE_PAIR', not the stablecoin in the collateral"
+verify_oracle
 
 ###############################################################################
-# 6. Initialize the stablecoin program
+# 5. Initialize the stablecoin program
 ###############################################################################
 # The root is the program account, signed by the header's key; the signature marks both
 # program@stablecoin and program@token, the definition's empty initial holding (§10.1).
-if [ "$(variant "$STABLECOIN_IDL" "$STABLECOIN_PID" "$ENGINE")" = Engine ]; then
+if [ "$engine_state" = Engine ]; then
   sec "Stablecoin engine (existing, already initialized)"
   kv "found" "$ENGINE@$STABLECOIN_PID"
 else
@@ -499,15 +653,15 @@ else
 fi
 
 ###############################################################################
-# 7. Verify
+# 6. Verify
 ###############################################################################
 show "$STABLECOIN_IDL" "$STABLECOIN_PID" "$ENGINE"
 show "$TOKEN_IDL" "$TOKEN_PID" "$STABLECOIN_DEFINITION"
 show "$TOKEN_IDL" "$TOKEN_PID" "$SURPLUS_HOLDING"
 ENGINE_VIEW="$(state "$STABLECOIN_IDL" "$STABLECOIN_PID" "$ENGINE" \
-                 | jq -r '.Engine.parameters | "\(.stablecoin_definition_id) \(.collateral_definition_id) \(.market_price_oracle_id) \(.token_program_id)"' \
+                 | jq -r '.Engine.parameters | "\(.stablecoin_definition_id) \(.collateral_definition_id) \(.market_price_oracle_id) \(.market_price_oracle_program_id) \(.token_program_id)"' \
                    2>/dev/null || true)"
-[ "$ENGINE_VIEW" = "$STABLECOIN_DEFINITION $COLLATERAL_DEF $MARKET_PRICE_ORACLE $TOKEN_PID" ] \
+[ "$ENGINE_VIEW" = "$STABLECOIN_DEFINITION $COLLATERAL_DEF $MARKET_PRICE_ORACLE $TWAP_PID $TOKEN_PID" ] \
   || die "the engine's parameters ($ENGINE_VIEW) don't match this deployment"
 # The manifest records what the engine enforces. With an existing engine, `Initialize` was
 # skipped and these inputs were never applied; the admin may also have changed them since.
@@ -525,14 +679,17 @@ for pair in "admin:ADMIN:ENGINE_ADMIN" "freeze authority:FREEZE_AUTHORITY:ENGINE
   [ "${!requested}" = "${!enforced}" ] \
     || warn "the engine's $label is ${!enforced}, not $requested=${!requested}; the manifest records the engine's"
 done
-[ "$(variant "$TOKEN_IDL" "$TOKEN_PID" "$STABLECOIN_DEFINITION")" = Definition ] \
-  || die "no stablecoin definition at $STABLECOIN_DEFINITION"
-[ "$(variant "$TOKEN_IDL" "$TOKEN_PID" "$SURPLUS_HOLDING")" = Holding ] \
-  || die "no surplus holding at $SURPLUS_HOLDING"
+state "$TOKEN_IDL" "$TOKEN_PID" "$STABLECOIN_DEFINITION" | jq -e --arg def "$STABLECOIN_DEFINITION" \
+  '.Definition.authority == $def' >/dev/null || die "invalid stablecoin definition at $STABLECOIN_DEFINITION"
+state "$TOKEN_IDL" "$TOKEN_PID" "$SURPLUS_HOLDING" | jq -e --arg def "$STABLECOIN_DEFINITION" \
+  '.Holding.definition_id == $def' >/dev/null || die "invalid surplus holding at $SURPLUS_HOLDING"
+checkpoint
 
 ###############################################################################
-# 8. Write the deployment manifest
+# 7. Write the deployment manifest
 ###############################################################################
+ORACLE_WINDOW="$STABLECOIN_ORACLE_WINDOW_DURATION"
+[ -n "$ORACLE_SOURCE" ] || ORACLE_WINDOW=null
 sec "Write deployment manifest -> $STABLECOIN_MANIFEST_OUT"
 mkdir -p "$(dirname "$STABLECOIN_MANIFEST_OUT")"
 jq -n \
@@ -557,7 +714,7 @@ jq -n \
   --arg marketPriceOracle "$MARKET_PRICE_ORACLE" \
   --arg marketPriceOracleObservations "$ORACLE_OBSERVATIONS" \
   --arg marketPriceOracleSource "$ORACLE_SOURCE" \
-  --argjson marketPriceOracleWindowDuration "$STABLECOIN_ORACLE_WINDOW_DURATION" \
+  --argjson marketPriceOracleWindowDuration "$ORACLE_WINDOW" \
   --arg clock "$CLOCK_ACTOR" \
   '{schemaVersion: 3} + $ARGS.named | .marketPriceOracleProgramId = .twapOracleProgramId' \
   > "$STABLECOIN_MANIFEST_OUT"

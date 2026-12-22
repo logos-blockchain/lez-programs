@@ -1,8 +1,17 @@
-.PHONY: build-programs clippy clippy-guest clippy-all check-benchmark test integration-test e2e test-apps check-lez-core-version fmt idl changelog release
+.PHONY: build-programs setup-workspace-tools deploy-stablecoin test-deploy-scripts clippy clippy-guest clippy-all check-benchmark test integration-test e2e test-apps check-lez-core-version fmt idl changelog release
 
 # Builds every guest, or a subset: make build-programs PROGRAMS="amm token"
 build-programs:
 	./scripts/build-guests.sh $(PROGRAMS)
+
+setup-workspace-tools:
+	python3 scripts/setup-workspace-tools.py
+
+deploy-stablecoin:
+	./apps/stablecoin/tests/testnet/setup-stablecoin-testnet.sh
+
+test-deploy-scripts:
+	python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
 clippy:
 	RISC0_SKIP_BUILD=1 cargo clippy --workspace --all-targets -- -D warnings
@@ -22,7 +31,7 @@ clippy-all: clippy clippy-guest
 check-benchmark:
 	RISC0_SKIP_BUILD=1 cargo clippy --manifest-path programs/benchmark/Cargo.toml --all-targets -- -D warnings
 
-test:
+test: test-deploy-scripts
 	RISC0_DEV_MODE=1 cargo test --workspace
 
 integration-test:
