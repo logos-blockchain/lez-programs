@@ -21,10 +21,13 @@ const fwRoot =
   new URL("../result-mcp", import.meta.url).pathname;
 const { test, run } = await import(resolve(fwRoot, "test-framework/framework.mjs"));
 
+// What setup-amm-testnet.sh writes; screenshots go in its parent. `nix run
+// .#amm-ui-tests` runs a store copy of this file, and passes the checkout's directory.
+const TESTNET_DIR =
+  process.env.AMM_TESTNET_DIR || new URL("./testnet", import.meta.url).pathname;
+
 // The token config the app was launched with (same file the setup script writes).
-const TOKENS_CONFIG =
-  process.env.TOKENS_CONFIG ||
-  new URL("./testnet/amm-tokens.json", import.meta.url).pathname;
+const TOKENS_CONFIG = process.env.TOKENS_CONFIG || resolve(TESTNET_DIR, "amm-tokens.json");
 
 // --- small helpers (mirrors swap.mjs) --------------------------------------
 
@@ -58,6 +61,8 @@ async function formState(app, formId) {
   return {
     activePool: get("activePool"),
     missingPool: get("missingPool"),
+    quoteStale: get("quoteStale"),
+    quoteLoading: get("quoteLoading"),
     canConfirm: get("canConfirm"),
     amountA: get("amountA"),
     amountB: get("amountB"),
@@ -94,7 +99,7 @@ async function selectAccount(app, selectorObjectName) {
 async function saveShot(app, name) {
   const shot = await ignore(() => app.screenshot());
   if (shot && shot.image) {
-    const path = new URL(`./${name}.png`, import.meta.url).pathname;
+    const path = resolve(TESTNET_DIR, "..", `${name}.png`);
     await writeFile(path, Buffer.from(shot.image, "base64"));
     console.log(`    screenshot -> ${path}`);
   }
@@ -194,15 +199,27 @@ test("amm liquidity: create the A/C pool", async (app) => {
       },
       { timeout: 20000, interval: 500, description: "missing-pool quote" },
     );
-    await selectAccount(app, "newPositionAccountSelectorA");
-    await selectAccount(app, "newPositionAccountSelectorB");
     // The live app window persists across runs, so the form may carry leftover deposit
     // amounts and a stale "Position submitted" transactionId from a prior create — both
     // block a clean run (mismatched amounts keep canConfirm false; a stale txId would make
     // step 5's "submitted" wait pass instantly). resetPairDraft() clears the amounts/price
     // and re-quotes (price-only), so applyQuoteSideEffects re-fills the fresh minimum
-    // deposit, and its draftChanged() clears the stale transactionId. Holdings are kept.
+    // deposit, and its draftChanged() clears the stale transactionId.
     await evaluate(app, formId, "resetPairDraft()");
+    // The selectors are reloaded while the pool resolves again, which drops a pick (only a
+    // token with a single holding is picked again on its own): pick once it has settled.
+    await app.waitFor(
+      async () => {
+        const s = await formState(app, formId);
+        // The refilled minimum deposit shows the reset's quote has been applied.
+        if (!s.missingPool || s.quoteStale === true || s.quoteLoading === true || !s.amountA)
+          throw new Error(`reset quote not settled (missing=${s.missingPool} `
+            + `stale=${s.quoteStale} loading=${s.quoteLoading} A=${s.amountA})`);
+      },
+      { timeout: 20000, interval: 500, description: "missing-pool quote after the reset" },
+    );
+    await selectAccount(app, "newPositionAccountSelectorA");
+    await selectAccount(app, "newPositionAccountSelectorB");
     await app.waitFor(
       async () => {
         const s = await formState(app, formId);

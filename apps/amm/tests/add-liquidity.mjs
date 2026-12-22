@@ -21,10 +21,13 @@ const fwRoot =
   new URL("../result-mcp", import.meta.url).pathname;
 const { test, run } = await import(resolve(fwRoot, "test-framework/framework.mjs"));
 
+// What setup-amm-testnet.sh writes; screenshots go in its parent. `nix run
+// .#amm-ui-tests` runs a store copy of this file, and passes the checkout's directory.
+const TESTNET_DIR =
+  process.env.AMM_TESTNET_DIR || new URL("./testnet", import.meta.url).pathname;
+
 // The token config the app was launched with (same file the setup script writes).
-const TOKENS_CONFIG =
-  process.env.TOKENS_CONFIG ||
-  new URL("./testnet/amm-tokens.json", import.meta.url).pathname;
+const TOKENS_CONFIG = process.env.TOKENS_CONFIG || resolve(TESTNET_DIR, "amm-tokens.json");
 
 // Deposit added for token A (raw base units — the form treats amounts as raw). The
 // seeded A/B pool is 10000/10000, so 1000 mints a nonzero LP and is trivially funded.
@@ -94,7 +97,7 @@ async function selectAccount(app, selectorObjectName) {
 async function saveShot(app, name) {
   const shot = await ignore(() => app.screenshot());
   if (shot && shot.image) {
-    const path = new URL(`./${name}.png`, import.meta.url).pathname;
+    const path = resolve(TESTNET_DIR, "..", `${name}.png`);
     await writeFile(path, Buffer.from(shot.image, "base64"));
     console.log(`    screenshot -> ${path}`);
   }
@@ -207,10 +210,6 @@ test("amm liquidity: add to the A/B pool", async (app) => {
     { timeout: 20000, interval: 500, description: "active-pool quote" },
   );
 
-  // 4. Pick the funding account for each side (add mode shows the selectors).
-  await selectAccount(app, "newPositionAccountSelectorA");
-  await selectAccount(app, "newPositionAccountSelectorB");
-
   // 5. The CTA must be DISABLED when no deposit amounts are entered — even though the pool is
   //    active. canConfirm gates on the entered amounts (+ holdings), not on any quote-side
   //    flag. resetPairDraft() clears the amount fields (the live app window persists across
@@ -233,6 +232,12 @@ test("amm liquidity: add to the A/B pool", async (app) => {
     { timeout: 20000, interval: 500, description: "CTA disabled, pool re-resolved" },
   );
   console.log("    CTA correctly disabled with no amounts entered  ✓");
+
+  // 5b. Pick the funding account for each side now, after the re-resolve: the selectors are
+  //     reloaded while the pool resolves, which drops a pick, and only a token with a single
+  //     holding is picked again on its own.
+  await selectAccount(app, "newPositionAccountSelectorA");
+  await selectAccount(app, "newPositionAccountSelectorB");
 
   // 6. Enter a deposit for token A; token B ratio-fills. Then wait for a submittable quote.
   await evaluate(app, formId, `finishActiveAmount("A", "${DEPOSIT_A}")`);

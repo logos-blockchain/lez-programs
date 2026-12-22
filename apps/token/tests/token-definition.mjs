@@ -380,17 +380,27 @@ async function openFreshCreateView(app) {
 }
 
 // Pick a mint-authority option the way a user does: open the dropdown and click it.
+// LogosComboBox keeps a hidden copy of every entry to size its dropdown, and the
+// inspector's click-by-text takes the first match, visible or not: click the shown one.
 async function chooseAuthority(app, createPageId, index, label) {
   await clickObject(app, "tokenAuthoritySelector");
+  let optionId;
   await app.waitFor(
     async () => {
       const result = await app.findByProperty("text", label);
-      if (!result.matches || result.matches.length === 0)
-        throw new Error("authority options not shown");
+      for (const match of result.matches || []) {
+        if ((await prop(app, match.id, "visible")) === true) {
+          optionId = match.id;
+          return;
+        }
+      }
+      throw new Error("authority options not shown");
     },
     { timeout: 3000, interval: 150, description: "authority dropdown to open" },
   );
-  await app.click(label, { exact: true });
+  const clicked = await app.inspector.send("click", { objectId: optionId });
+  if (clicked.error)
+    throw new Error(`click "${label}": ${clicked.error}`);
   await waitForProperty(app, createPageId, "authorityMode", (value) => value === index, `authority "${label}"`);
 }
 
@@ -592,7 +602,9 @@ async function reviewAndSubmit(flow, app) {
   await shot("definition-submitted");
 }
 
-async function readBack(flow, app, definitionHex) {
+// Waits for the definition with `holdingHex` listed under it: a read still in progress can
+// show the definition before its holding.
+async function readBack(flow, app, definitionHex, holdingHex) {
   const { shot, phase } = flow;
   await selectTab(app, "tokenInspectTab", "tokenManagePage");
   await app.waitFor(
@@ -610,6 +622,8 @@ async function readBack(flow, app, definitionHex) {
       record = await networkDefinition(app, definitionHex);
       if (!record)
         throw new Error(`definition ${definitionHex} not read from the chain yet`);
+      if (!(record.holdings || []).some((item) => sameAccount(item.id, holdingHex)))
+        throw new Error(`holding ${holdingHex} not read from the chain yet`);
     },
     { timeout: 60000, interval: 1200, description: "created definition read back from the chain" },
   );
@@ -657,7 +671,7 @@ async function createFungibleAndVerify(app, authorityMode) {
   };
 
   await reviewAndSubmit(flow, app);
-  const record = await readBack(flow, app, definitionHex);
+  const record = await readBack(flow, app, definitionHex, expected.holdingHex);
   verifyFungibleRecord(record, expected);
   console.log(`    ${authorityMode}: app read back ${definitionHex}: ${record.name}, supply ${record.rawSupply}`);
 
@@ -696,7 +710,7 @@ async function createNftAndVerify(app) {
   };
 
   await reviewAndSubmit(flow, app);
-  const record = await readBack(flow, app, definitionHex);
+  const record = await readBack(flow, app, definitionHex, expected.holdingHex);
   verifyNftRecord(record, expected);
   console.log(`    nft: app read back ${definitionHex}: ${record.name}, ${record.printableCopies} printable`);
 

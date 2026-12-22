@@ -74,7 +74,7 @@ def app(name, *paths, label=None, package=None):
         "kind": "app",
         "name": name,
         "label": label or name,
-        "paths": [*paths, "scripts/test-apps.sh"],
+        "paths": [*paths, "scripts/test-apps.sh", "scripts/check-app-outputs.sh"],
     }
     if package:
         entry["package"] = package
@@ -157,7 +157,7 @@ COMPONENTS = [
         "apps/token/src/TokenUiBackend.rep",
         label="shared wallet",
     ),
-    app("amm", "apps/amm/", "apps/shared/wallet/"),
+    app("amm", "apps/amm/", "apps/shared/wallet/", "modules/amm/"),
     app(
         "token",
         "apps/token/",

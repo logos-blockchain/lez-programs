@@ -47,7 +47,7 @@ the Create view shows.
 ## Wallet / chain integration
 
 This app is a `ui_qml` module with a hand-written C++ backend
-(`src/TokenUiBackend.*`, plugin in `src/TokenUiPlugin.*`) that depends on the
+(`src/TokenUiBackend.*`, run as the core module `token_ui_backend`) that depends on the
 core **`lez_core`** wallet module, the **`token_module`** Token Program API
 and the **`nft_module`** NFT Program API. The backend exposes an async QtRO surface
 (`src/TokenUiBackend.rep`) plus an account list model to the QML view. Wallet
@@ -64,7 +64,8 @@ wallet uses LEZ's canonical home, `~/.lee/wallet/` (override with
 
 Account/keystore sharing follows the runtime:
 
-- **Standalone** (`nix run .#token-ui`): own core-module instance, but the canonical
+- **Standalone** (`nix run .#token-ui`, Basecamp's standalone mode: its dev launcher
+  hosting only this app): own core-module instance, but the canonical
   `~/.lee/wallet` keystore is shared with the LEZ wallet UI and any other LEZ
   app on the machine. A previously-created wallet auto-opens on launch.
 - **Inside Basecamp**: the core wallet module is a single shared instance, so on

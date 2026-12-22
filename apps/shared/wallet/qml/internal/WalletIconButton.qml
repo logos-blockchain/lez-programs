@@ -1,15 +1,17 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
+import Logos.Theme
+
 Button {
     id: root
 
     property url iconSource
     property string accessibleName: ""
-    property color iconColor: "#d4d4d8"
+    property color iconColor: Theme.palette.textSubtle
 
-    implicitWidth: 36
-    implicitHeight: 36
+    implicitWidth: Theme.touch ? Theme.size.touchTarget : Theme.size.controlMedium
+    implicitHeight: implicitWidth
     display: AbstractButton.IconOnly
     hoverEnabled: true
 
@@ -18,14 +20,14 @@ Button {
     ToolTip.visible: root.hovered && root.accessibleName.length > 0
 
     icon.source: root.iconSource
-    icon.width: 18
-    icon.height: 18
+    icon.width: Theme.size.iconMedium
+    icon.height: Theme.size.iconMedium
     icon.color: root.iconColor
 
     background: Rectangle {
-        color: root.pressed ? "#3f3f46" : root.hovered || root.activeFocus ? "#27272a" : "transparent"
-        radius: 6
-        border.width: root.activeFocus ? 1 : 0
-        border.color: "#f26a21"
+        color: root.pressed ? Theme.palette.border : root.hovered || root.activeFocus ? Theme.palette.backgroundTertiary : "transparent"
+        radius: Theme.spacing.radiusMedium
+        border.width: root.activeFocus ? Theme.size.borderWidth : 0
+        border.color: Theme.palette.primary
     }
 }

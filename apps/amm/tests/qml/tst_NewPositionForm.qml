@@ -293,15 +293,24 @@ TestCase {
         // bound). Keep the compactness guard, but make it footer-aware.
         verify(amountAInput.footerActive) // the holding-selector footer is present in missing_pool
         verify(amountBInput.footerActive)
-        verify(amountAInput.height <= 114 + amountAInput.footerHeight + 6)
-        verify(amountBInput.height <= 114 + amountBInput.footerHeight + 6)
+        // The design system's spacing and type sizes add 5 px to the old 114.
+        verify(amountAInput.height <= 119 + amountAInput.footerHeight + 6)
+        verify(amountBInput.height <= 119 + amountBInput.footerHeight + 6)
         verify(findChild(form, "priceAmountAField"))
         verify(findChild(form, "priceAmountBField"))
 
+        // Narrow, the price field stays inside its card and the minimum stays
+        // on screen, under the field rather than dropped.
         form.width = 328
         wait(0)
-        compare(amountAInput.adjustmentWidth, 100)
-        compare(amountBInput.adjustmentWidth, 100)
+        for (var name of ["priceAmountAField", "priceAmountBField"]) {
+            var field = findChild(form, name)
+            var card = name === "priceAmountAField" ? amountAInput : amountBInput
+            var right = field.mapToItem(card, field.width, 0).x
+            verify(right <= card.width, name + " ends at " + right + " in a card " + card.width + " wide")
+        }
+        compare(amountAInput.helperText, form.minimumAmountText("A"))
+        compare(amountBInput.helperText, form.minimumAmountText("B"))
     }
 
     function test_errorMessageStaysAbovePairAndMarksCausingControl() {
@@ -592,7 +601,7 @@ TestCase {
         var copyButton = findChild(form, "copySubmittedTransactionButton")
         verify(copyButton)
         copyButton.clicked()
-        verify(copyButton.copied)
+        verify(copyButton.recentlyCopied)
         sink.paste()
         tryCompare(sink, "text", submittedTransactionId)
     }
