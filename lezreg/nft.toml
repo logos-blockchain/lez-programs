@@ -1,7 +1,7 @@
 # lezreg/nft.toml: the nft program's listing in the LEZ Program Registry, a community-run
 # registry on the LEZ testnet (https://registry.nameswallet.app/). It is not run by Logos.
 # Merging this file sends nothing. Only the program's header key can register it, from a
-# checkout of the deployed commit 1a549ea9 with this folder copied in:
+# checkout of the deployed commit 1a549ea9 with this folder copied in (see the pull request):
 #   lezreg adopt DCRRy1brERFcJyHeUXHi84MLrwBB2gxM53kuT9Wxmw6w --config lezreg/nft.toml --network testnet --dry-run
 # then the same with --yes. Guide: https://registry.nameswallet.app/agents.md
 
@@ -29,6 +29,6 @@ binary = "nft"
 features = []
 
 [deploy]
-# author = "<account>"   # the proven author (default: the program's header key)
+author = "Public/DCRRy1brERFcJyHeUXHi84MLrwBB2gxM53kuT9Wxmw6w"   # the entry's author: this line links the repository to the entry. It may be your usual account instead (it then co-signs)
 immutable = false
 # program = "<id>"     # set by `lezreg publish` after the first deploy

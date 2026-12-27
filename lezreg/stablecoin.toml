@@ -1,7 +1,7 @@
 # lezreg/stablecoin.toml: the stablecoin program's listing in the LEZ Program Registry, a community-run
 # registry on the LEZ testnet (https://registry.nameswallet.app/). It is not run by Logos.
 # Merging this file sends nothing. Only the program's header key can register it, from a
-# checkout of the deployed commit 1a549ea9 with this folder copied in:
+# checkout of the deployed commit 1a549ea9 with this folder copied in (see the pull request):
 #   lezreg adopt 6nAHoNcC2DJhWKXe8zSx7uZHiM2XmavNN4jZPTE43d8X --config lezreg/stablecoin.toml --network testnet --dry-run
 # then the same with --yes. Guide: https://registry.nameswallet.app/agents.md
 
@@ -11,7 +11,7 @@ version = "0.1.0"
 label = ""           # free-text author name, shown as UNPROVEN
 description = "The Logos stablecoin program."
 tags = ["logos", "lez-programs"]            # at most 8, [a-z0-9-]
-idl = "../artifacts/stablecoin-idl.json"             # the program's IDL JSON, relative to this file
+idl = "idl/stablecoin.json"             # the program's IDL JSON, relative to this file
 
 [source]
 repo = "https://github.com/logos-blockchain/lez-programs"
@@ -29,6 +29,6 @@ binary = "stablecoin"
 features = []
 
 [deploy]
-# author = "<account>"   # the proven author (default: the program's header key)
+author = "Public/6nAHoNcC2DJhWKXe8zSx7uZHiM2XmavNN4jZPTE43d8X"   # the entry's author: this line links the repository to the entry. It may be your usual account instead (it then co-signs)
 immutable = false
 # program = "<id>"     # set by `lezreg publish` after the first deploy
