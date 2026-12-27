@@ -1,0 +1,34 @@
+# lezreg/token_mint_authority.toml: the token_mint_authority program's listing in the LEZ Program Registry, a community-run
+# registry on the LEZ testnet (https://registry.nameswallet.app/). It is not run by Logos.
+# Merging this file sends nothing. Only the program's header key can register it, from a
+# checkout of the deployed commit 1a549ea9 with this folder copied in:
+#   lezreg adopt 5xNv1AqdHaU7JyFSazAajNmT11RRXAuY6Ea4MieZetDx --config lezreg/token_mint_authority.toml --network testnet --dry-run
+# then the same with --yes. Guide: https://registry.nameswallet.app/agents.md
+
+[program]
+name = "token_mint_authority"            # immutable once registered: [a-z0-9][a-z0-9._-]*, at most 32 bytes
+version = "0.1.0"
+label = ""           # free-text author name, shown as UNPROVEN
+description = "The Logos mint authority program: a program-held authority that mints tokens under its rules."
+tags = ["logos", "lez-programs"]            # at most 8, [a-z0-9-]
+idl = "../artifacts/token_mint_authority-idl.json"             # the program's IDL JSON, relative to this file
+
+[source]
+repo = "https://github.com/logos-blockchain/lez-programs"
+docker_root = "."     # build context, relative to the repository root
+
+# The canonical build (`lezreg build`, `lezreg verify`). risc0-build 3.0.7 builds in
+# risczero/risc0-guest-builder:r0.1.91.1 (pinned by digest).
+[build]
+risc0_build = "3.0.7"
+image_tag = "r0.1.91.1"
+image_digest = "fafb377a44e1cfca415577c48d2f7012bda99ed36f2fae27f9a663b9fe6048f0"
+host_rust = "1.91.1"
+manifest_path = "programs/token_mint_authority/methods/guest/Cargo.toml"   # the guest's Cargo.toml, relative to docker_root
+binary = "token_mint_authority"
+features = []
+
+[deploy]
+# author = "<account>"   # the proven author (default: the program's header key)
+immutable = false
+# program = "<id>"     # set by `lezreg publish` after the first deploy
