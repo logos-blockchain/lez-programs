@@ -15,6 +15,6 @@ lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git
 borsh = { version = "1.5", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
 spel-attrs = { workspace = true, optional = true }
-risc0-zkvm = { version = "=3.1.0", default-features = false }
+risc0-zkvm = { version = "=3.2.0", default-features = false }
 uniswap_v3_math = "0.6.2"
 alloy-primitives = { version = "1", default-features = false }
