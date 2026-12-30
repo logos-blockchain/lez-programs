@@ -64,8 +64,10 @@ cargo risczero build --manifest-path programs/<program>/methods/guest/Cargo.toml
 `scripts/build-guests.Dockerfile` to compile every guest crate
 (`make build-programs PROGRAMS="token nft"` builds some) in one Docker
 BuildKit build. Cargo git, registry, and target artifacts are shared through
-BuildKit cache mounts. Each raw guest ELF is packaged into the deployable RISC
-Zero `.bin` format, and only those final program binaries are exported.
+BuildKit cache mounts; the workspace's own crates are rebuilt every time, so a
+cache filled by another checkout can't change a binary. Each raw guest ELF is
+packaged into the deployable RISC Zero `.bin` format, and only those final
+program binaries are exported.
 
 Built binaries output to:
 `target/guest/<program>.bin`

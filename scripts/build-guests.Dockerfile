@@ -18,6 +18,12 @@ RUN --mount=type=cache,id=${RISC0_BUILD_CACHE_ID}-cargo-git,sharing=locked,targe
     --mount=type=cache,id=${RISC0_BUILD_CACHE_ID}-target,sharing=locked,target=/src/target/risc0-guests <<'EOF'
 set -eu
 
+# The target cache is shared by every checkout, and cargo tells a changed crate
+# by its files' times. An older checkout's files can predate the cached build of
+# a newer one, which cargo would then reuse and give the wrong ImageID. New times
+# rebuild the workspace's own crates; the dependencies stay cached.
+find . -path ./target -prune -o -type f -exec touch {} +
+
 target_triple="riscv32im-risc0-zkvm-elf"
 programs="${PROGRAMS}"
 unit_separator="$(printf '\037')"
