@@ -71,7 +71,7 @@ token_mint_authority_core = { path = "programs/token_mint_authority/core" }
 token_mint_authority_program = { path = "programs/token_mint_authority" }
 serde = { version = "1.0", features = ["derive"] }
 borsh = { version = "1.5", features = ["derive"] }
-risc0-zkvm = { version = "=3.1.0" }
+risc0-zkvm = { version = "=3.2.0" }
 serde_json = "1.0"
 tokio = { version = "1.28.2", features = ["net", "rt-multi-thread", "sync", "macros"] }
 

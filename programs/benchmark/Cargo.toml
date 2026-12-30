@@ -23,4 +23,4 @@ borsh = "1"
 twap_oracle_core = { path = "../twap_oracle/core" }
 twap-oracle-methods = { path = "../twap_oracle/methods" }
 # `prove` exposes `ExecutorImpl`/`Session` (the cycle split); we only execute, never prove.
-risc0-zkvm = { version = "=3.1.0", features = ["prove"] }
+risc0-zkvm = { version = "=3.2.0", features = ["prove"] }
