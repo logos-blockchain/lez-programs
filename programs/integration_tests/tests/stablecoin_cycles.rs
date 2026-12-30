@@ -1,7 +1,7 @@
 //! What each stablecoin transaction is charged in zkVM cycles.
 //!
 //! A transaction's cycles are capped by its `gas_limit`, at most `MAX_GAS_EXEC` (10M), and shared
-//! by every handler run in it; the wallet declares 2M by default. The charge is what
+//! by every handler run in it; the wallet declares that maximum by default. The charge is what
 //! `ValidatedStateDiff::from_public_transaction_with_cycle_budget` reports for the whole
 //! transaction with the budget lifted, as in `programs/benchmark/tests/twap_cycle_bench.rs`,
 //! measured on the real guests just before each transaction is applied.
@@ -33,8 +33,6 @@ use lee_core::program::TransactionEvent;
 
 /// Lifted far above `MAX_GAS_EXEC`, to measure what does not fit.
 const UNLIMITED: u64 = 1 << 36;
-/// The wallet's default `gas_limit`.
-const WALLET_DEFAULT_GAS_LIMIT: u64 = 2_000_000;
 const SIX_DAYS: u64 = 6 * 24 * 60 * 60 * 1_000;
 
 thread_local! {
@@ -133,25 +131,17 @@ fn stablecoin_transactions_fit_the_cycle_budget() {
         update_redemption_rate(&mut world)
     });
 
+    println!("\nCharged cycles per transaction (MAX_GAS_EXEC = {MAX_GAS_EXEC}):\n");
     println!(
-        "\nCharged cycles per transaction (MAX_GAS_EXEC = {MAX_GAS_EXEC}, wallet default \
-         {WALLET_DEFAULT_GAS_LIMIT}):\n"
-    );
-    println!(
-        "| {:<50} | {:>10} | {:>12} | {:>9} |",
-        "transaction", "cycles", "share of 10M", "under 2M"
+        "| {:<50} | {:>10} | {:>12} |",
+        "transaction", "cycles", "share of 10M"
     );
     for (name, cycles) in &rows {
         let per_mille = cycles.saturating_mul(1_000) / MAX_GAS_EXEC;
         println!(
-            "| {name:<50} | {cycles:>10} | {:>9}.{}% | {:>9} |",
+            "| {name:<50} | {cycles:>10} | {:>9}.{}% |",
             per_mille / 10,
             per_mille % 10,
-            if *cycles < WALLET_DEFAULT_GAS_LIMIT {
-                "yes"
-            } else {
-                "no"
-            },
         );
     }
     println!();
