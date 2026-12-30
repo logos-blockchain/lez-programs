@@ -1804,8 +1804,8 @@ addressed, authorized and composed:
    | `RefreshGlobals { consult_oracle: true }` (6 days, price applied) | 242,217 | 2.4% |
    | `UpdateRedemptionRate` (1 s after the refresh) | 177,123 | 1.7% |
 
-   Every transaction is far below the wallet's default `gas_limit` of 2,000,000 and the
-   10,000,000 cap, so clients need not raise the default. The heaviest is `RepayDebt`
+   Every transaction is far below the 10,000,000 cap (`MAX_GAS_EXEC`), which is also the
+   wallet's default `gas_limit`, so clients need not raise the default. The heaviest is `RepayDebt`
    (291,360); the two oracle reads include the `AssertOracleReplied` self-check. Measured on LEZ
    `v0.4.1` and risc0 3.1.
 6. **Two-step admin / freeze rotation.** `SetAdmin` / `SetFreezeAuthority` rotate in one step.
